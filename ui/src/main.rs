@@ -3557,6 +3557,8 @@ impl App {
         let mut action = None;
         ui.horizontal(|ui| {
             tight_buttons(ui);
+            // 自繪標題列時工具列比按鈕高（圖示 32 加上下各 5 的留白），按鈕在這個高度裡垂直置中
+            ui.set_min_height(window_chrome::BAR_HEIGHT);
             // 設定鈕和三顆視窗按鈕固定靠右；其他群組依序排在圖示後面，
             // 放不下時從最後一組開始收進「更多」的下拉清單
             let full_clip = ui.clip_rect();
@@ -3571,7 +3573,7 @@ impl App {
             if window_chrome::CUSTOM {
                 let bar = egui::Rect::from_min_size(
                     ui.cursor().min,
-                    egui::vec2(ui.available_width(), icons::BUTTON_HEIGHT),
+                    egui::vec2(ui.available_width(), window_chrome::BAR_HEIGHT),
                 );
                 window_chrome::drag_area(ui, bar);
                 window_chrome::app_icon(ui);
@@ -3651,7 +3653,7 @@ impl App {
                 egui::pos2(left_limit, toolbar_rect.top()),
                 egui::pos2(
                     toolbar_rect.right(),
-                    toolbar_rect.top() + icons::BUTTON_HEIGHT,
+                    toolbar_rect.top() + window_chrome::BAR_HEIGHT,
                 ),
             );
             let right_builder = egui::UiBuilder::new()
@@ -7105,7 +7107,16 @@ impl eframe::App for App {
             }
         }
 
+        // 自繪標題列：視窗按鈕要貼齊視窗的上緣與右緣，滑過去的底色才會填滿整格，
+        // 所以工具列上、下、右不留內縮（高度由 BAR_HEIGHT 決定）
+        let mut toolbar_frame = egui::Frame::side_top_panel(ui.style());
+        if window_chrome::CUSTOM {
+            toolbar_frame.inner_margin.top = 0;
+            toolbar_frame.inner_margin.bottom = 0;
+            toolbar_frame.inner_margin.right = 0;
+        }
         egui::Panel::top("toolbar")
+            .frame(toolbar_frame)
             .show_separator_line(false)
             .show(ui, |ui| {
                 if let Some(a) = self.toolbar(ui) {

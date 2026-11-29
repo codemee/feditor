@@ -31,21 +31,28 @@ pub const RIGHT_WIDTH: f32 = if CUSTOM {
 /// 視窗按鈕的寬度（高度和工具列按鈕一樣）。
 const BUTTON_WIDTH: f32 = 40.0;
 /// 應用程式圖示的邊長。
-const ICON_SIZE: f32 = 24.0;
+const ICON_SIZE: f32 = 32.0;
+/// 圖示上下各留的空白。
+const ICON_MARGIN: f32 = 5.0;
+
+/// 工具列（兼標題列）的高度：自繪標題列時由圖示加上下留白決定，其他按鈕在這個高度裡垂直置中。
+pub const BAR_HEIGHT: f32 = if CUSTOM {
+    ICON_SIZE + 2.0 * ICON_MARGIN
+} else {
+    BUTTON_HEIGHT
+};
 /// 關閉鈕滑鼠移上去的底色（Windows 慣用的紅色）。
 const CLOSE_HOVER: Color32 = Color32::from_rgb(232, 17, 35);
 
 /// 工具列最左邊的應用程式圖示。
 pub fn app_icon(ui: &mut Ui) {
-    // 先配一個和按鈕等高的格子，圖示再畫在正中央（直接 add 會貼著列的上緣）
-    let (slot, _) = ui.allocate_exact_size(vec2(ICON_SIZE + 4.0, BUTTON_HEIGHT), Sense::hover());
+    // 先配一個和工具列等高的格子，圖示再畫在正中央（直接 add 會貼著列的上緣）
+    let (slot, _) = ui.allocate_exact_size(vec2(ICON_SIZE + 4.0, BAR_HEIGHT), Sense::hover());
     // 用 256 像素的大圖縮到這麼小，細線會糊掉；ico 裡有手工調過線條粗細的小尺寸，依實際像素數挑最接近的
     // （工作列、Alt+Tab 用的也是這些），而且圖放在整數像素的位置，才不會被插值弄糊
     let ppp = ui.ctx().pixels_per_point();
     let wanted = (ICON_SIZE * ppp).round();
-    let source = if wanted <= 24.0 {
-        egui::include_image!("../assets/icon-24.png")
-    } else if wanted <= 32.0 {
+    let source = if wanted <= 32.0 {
         egui::include_image!("../assets/icon-32.png")
     } else {
         egui::include_image!("../assets/icon-48.png")
@@ -90,6 +97,14 @@ enum Kind {
 
 /// 最小化、最大化（還原）、關閉三顆鈕。放在由右往左排的版面裡：先放的在最右邊，所以先畫關閉鈕。
 pub fn buttons(ui: &mut Ui) {
+    // 三顆鈕緊貼在一起（滑過去的底色填滿整格）
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        buttons_inner(ui);
+    });
+}
+
+fn buttons_inner(ui: &mut Ui) {
     let maximized = is_maximized(ui.ctx());
     if caption_button(ui, Kind::Close, t("關閉視窗")).clicked() {
         // 走一般的關閉流程：有未儲存的修改會先詢問
@@ -110,8 +125,7 @@ pub fn buttons(ui: &mut Ui) {
 }
 
 fn caption_button(ui: &mut Ui, kind: Kind, tip: &str) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(BUTTON_WIDTH, BUTTON_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(BUTTON_WIDTH, BAR_HEIGHT), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
@@ -135,8 +149,8 @@ fn caption_button(ui: &mut Ui, kind: Kind, tip: &str) -> Response {
             } else {
                 visuals.weak_bg_fill
             };
-            ui.painter()
-                .rect_filled(rect.shrink(1.0), CornerRadius::same(4), fill);
+            // 和 Windows 的標題列一樣：底色填滿整格，沒有圓角
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
         }
         let color = if close_hot {
             Color32::WHITE

@@ -2,6 +2,12 @@
 
 # Changelog
 
+## [0.13.29] - 2026-11-29
+
+### Changed
+- **Windows: the app icon is now 32×32 with 5 points of margin above and below**, which makes the toolbar 42 points high; the other buttons are vertically centered in it.
+- **Windows: the window buttons' hover effect now matches a Windows title bar**: the three buttons are as tall as the toolbar, flush with the top and right edges of the window, with no gaps between them, and the hover background fills the whole cell (no rounded corners); close is red with a white glyph, minimize and maximize (restore) are light gray.
+
 ## [0.13.28] - 2026-11-28
 
 ### Added
