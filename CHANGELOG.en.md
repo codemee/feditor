@@ -2,6 +2,16 @@
 
 # Changelog
 
+## [0.13.30] - 2026-11-29
+
+### Changed
+- **Larger toolbar buttons**: the frame of a normal button (the gray hover background) goes from 30×30 to 34×34, and the small drop-down next to a button from 18×30 to 20×34; the same inside the `»` panel.
+- **Less space between the bottom of the panes and the status bar**, just enough for a clear separation.
+
+### Fixed
+- **Pressing a drop-down arrow inside the `»` panel (terminal type, recent files, command-line arguments, word wrap) closed the whole panel**, so nothing could be chosen: egui can only have one popup open at a time. Inside the panel they are now sub-menus, and still open only when pressed.
+- **The terminal type list inside the `»` panel was too wide**: its width now follows the longest item.
+
 ## [0.13.29] - 2026-11-29
 
 ### Changed

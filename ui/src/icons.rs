@@ -100,7 +100,7 @@ enum Size {
 }
 
 /// 一般按鈕的外框高度；表單列裡要讓文字標籤和按鈕垂直置中時用。
-pub const BUTTON_HEIGHT: f32 = 30.0;
+pub const BUTTON_HEIGHT: f32 = 34.0;
 
 impl Size {
     /// （按鈕外框的寬與高, 圖示本體）邏輯像素。
@@ -108,7 +108,7 @@ impl Size {
         match self {
             Size::Normal => (Vec2::splat(BUTTON_HEIGHT), 18.0),
             Size::Small => (Vec2::splat(22.0), 14.0),
-            Size::Dropdown => (vec2(18.0, BUTTON_HEIGHT), 14.0),
+            Size::Dropdown => (vec2(20.0, BUTTON_HEIGHT), 14.0),
         }
     }
 }

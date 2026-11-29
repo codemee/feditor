@@ -18,7 +18,7 @@ macOS and Linux are **not** enabled yet: a custom title bar means handling edge 
 ![The toolbar in a wide window](images/titlebar-wide.png)
 
 - The app icon is on the far left; settings ("⋯") and the minimize, maximize (restore) and close buttons are on the far right.
-- The icon is 32×32 with 5 points of margin above and below, so the toolbar is 42 points high (`BAR_HEIGHT`); the other buttons (30 points high) are vertically centered in that height. Small sizes use the hand-tuned `icon-32.png` (`icon-48.png` when the scale is above 1).
+- The icon is 32×32 with 5 points of margin above and below, so the toolbar is 42 points high (`BAR_HEIGHT`); the other buttons (34×34; the small drop-down next to them 20×34) are vertically centered in that height. Small sizes use the hand-tuned `icon-32.png` (`icon-48.png` when the scale is above 1).
 - The three window buttons are as tall as the toolbar and flush with the top and right edges of the window; the hover background fills the whole cell with no rounded corners (red with a white glyph for close, light gray for the others), like a Windows title bar. For that the toolbar has no top, bottom or right padding.
 - Empty toolbar space drags the window; a double-click toggles maximize and restore.
 - The window title (what the taskbar and Alt+Tab show) is still set to "file name - FEditor"; it just isn't drawn inside the window. The version number lives on the "About" page of the settings panel.

@@ -389,6 +389,43 @@ const MACRO_TYPES_WIDTH: f32 = 120.0;
 /// 圖示按鈕之間的間距（像素）。
 const BUTTON_GAP: f32 = 4.0;
 
+/// 按下 `button` 展開的下拉清單。按鈕如果本身就在別的選單裡（工具列的「更多」面板），
+/// 要用子選單：egui 的一般彈出視窗同一時間只能開一個，再開一個會把外面那層收掉。
+fn menu_popup(
+    ui: &egui::Ui,
+    button: &egui::Response,
+    close: egui::PopupCloseBehavior,
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    if egui::containers::menu::is_in_menu(ui) {
+        // egui 的子選單滑鼠移上去就會展開；這裡要和工具列上一樣「按下才展開」，
+        // 所以自己記開關，沒按之前不呼叫 show（外面的面板收起來再開時也要重新來過）
+        let state_id = button.id.with("menu_popup_open");
+        let pass = ui.ctx().cumulative_pass_nr();
+        let (mut open, last_pass) = ui
+            .data(|d| d.get_temp::<(bool, u64)>(state_id))
+            .unwrap_or((false, 0));
+        if pass > last_pass + 1 {
+            open = false;
+        }
+        if button.clicked() {
+            open = !open;
+        }
+        if open {
+            let shown = egui::containers::menu::SubMenu::new()
+                .config(egui::containers::menu::MenuConfig::new().close_behavior(close))
+                .show(ui, button, content)
+                .is_some();
+            open = shown;
+        }
+        ui.data_mut(|d| d.insert_temp(state_id, (open, pass)));
+    } else {
+        egui::Popup::menu(button)
+            .close_behavior(close)
+            .show(content);
+    }
+}
+
 /// 把這一列的元件間距縮成 [`BUTTON_GAP`]。放圖示按鈕的橫列開頭呼叫。
 fn tight_buttons(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = BUTTON_GAP;
@@ -668,6 +705,10 @@ fn flat_list(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 
 /// 中央面板（放窗格的地方）的左右內縮。
 const CENTRAL_SIDE_MARGIN: i8 = 8;
+/// 窗格下緣和下方面板（狀態列）之間的空隙：有明顯的區隔就好，不要留太多。
+const CENTRAL_BOTTOM_MARGIN: i8 = 2;
+/// 下方面板（狀態列、輸出面板）上緣的內縮。
+const BOTTOM_PANEL_TOP_MARGIN: i8 = 2;
 
 /// 下方面板（狀態列、輸出面板）用的外框：預設的面板外框，但左右內縮改成和窗格卡片的外緣一樣
 ///（中央面板的內縮加上編輯區的空隙），內容的兩端才會和圓角框對齊。
@@ -678,7 +719,7 @@ fn aligned_panel_frame(style: &egui::Style) -> egui::Frame {
     frame.inner_margin(egui::Margin {
         left: side,
         right: side,
-        top: m.top,
+        top: BOTTOM_PANEL_TOP_MARGIN,
         bottom: m.bottom,
     })
 }
@@ -3701,9 +3742,11 @@ impl App {
                     !self.settings.recent_files.is_empty(),
                 );
                 ui.spacing_mut().item_spacing.x = gap_open;
-                egui::Popup::menu(&recent_button)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-                    .show(|ui| {
+                menu_popup(
+                    ui,
+                    &recent_button,
+                    egui::PopupCloseBehavior::CloseOnClick,
+                    |ui| {
                         ui.set_min_width(260.0);
                         let font = egui::TextStyle::Button.resolve(ui.style());
                         for path in &self.settings.recent_files {
@@ -3737,7 +3780,8 @@ impl App {
                         if ui.button(t("清除最近開啟的檔案")).clicked() {
                             action = Some(Action::ClearRecent);
                         }
-                    });
+                    },
+                );
                 if icons::button(ui, Icon::Save, t("儲存 (Ctrl+S)"), true).clicked() {
                     action = Some(Action::Save);
                 }
@@ -3779,9 +3823,11 @@ impl App {
                     t("用文字包住選取的內容（引號、括號、程式碼區塊…）；沒有選取就插入一對"),
                     editable,
                 );
-                egui::Popup::menu(&wrap_button)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
+                menu_popup(
+                    ui,
+                    &wrap_button,
+                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                    |ui| {
                         ui.set_min_width(230.0);
                         for preset in wrap_presets() {
                             if ui
@@ -3820,7 +3866,8 @@ impl App {
                             ));
                             ui.close();
                         }
-                    });
+                    },
+                );
             }
             2 => {
                 let find_tip = t("尋找與取代 (Ctrl+F，取代 Ctrl+H，在資料夾中尋找 Ctrl+Shift+F)");
@@ -3865,9 +3912,13 @@ impl App {
                         terminal::system_default_shell(),
                     );
                     let ctx = ui.ctx().clone();
-                    egui::Popup::menu(&choose).show(|ui| {
+                    menu_popup(ui, &choose, egui::PopupCloseBehavior::CloseOnClick, |ui| {
                         no_hover_outline(ui);
+                        // 寬度由最寬的那一項決定（放在「更多」面板裡時，可用寬度很大，不限制會被撐到整個視窗寬）
+                        let widest =
+                            shell_icons::rows_width(ui, self.shells.iter().map(|o| &*o.label));
                         flat_list(ui, |ui| {
+                            ui.set_max_width(widest);
                             for option in &self.shells {
                                 let selected =
                                     terminal::is_default_shell(option, &configured, &system); // 目前的預設終端機有選取的底色
@@ -3921,9 +3972,11 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 // 裡面有文字欄：點在欄位上不能收合，只有點到外面（或按 Esc、按「執行」）才關
-                egui::Popup::menu(&args_button)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
+                menu_popup(
+                    ui,
+                    &args_button,
+                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                    |ui| {
                         no_hover_outline(ui);
                         ui.label(t("命令列參數（接在檔案後面，交給終端機的 shell 解析）"));
                         let mut text = current_args.clone();
@@ -3949,7 +4002,8 @@ impl App {
                                 action = Some(Action::SetRunArgs(file_key.clone(), String::new()));
                             }
                         });
-                    });
+                    },
+                );
             }
             4 => {
                 let preview_on = self.preview_id().is_some();
@@ -7159,7 +7213,7 @@ impl eframe::App for App {
             left: CENTRAL_SIDE_MARGIN,
             right: CENTRAL_SIDE_MARGIN,
             top: 0,
-            bottom: 8,
+            bottom: CENTRAL_BOTTOM_MARGIN,
         });
         egui::CentralPanel::default().frame(central).show(ui, |ui| {
             if let Some(a) = self.panes_ui(ui) {

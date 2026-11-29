@@ -118,6 +118,19 @@ pub fn paint_icon(
     }
 }
 
+/// 一份清單（每列都是 [`shell_row`]）需要的寬度：最寬那一列的寬度。
+pub fn rows_width<'a>(ui: &Ui, labels: impl Iterator<Item = &'a str>) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    labels
+        .map(|label| {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE);
+            PAD * 3.0 + ICON_SIZE + galley.size().x
+        })
+        .fold(0.0, f32::max)
+}
+
 /// 清單上的一列：圖示加名稱，`selected` 時有選取的底色（和 `selectable_label` 的樣子一致）。
 /// `texture` 是 `None` 時畫程式自己的終端機圖示。
 pub fn shell_row(
