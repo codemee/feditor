@@ -71,7 +71,7 @@ Get-Content 提示.txt -Raw | feditor --send -t 2 --stdin --paste -e   # 同上�
   ![窄視窗的工具列](docs/images/titlebar-narrow.png)
 
 - 工作列與 Alt+Tab 仍顯示「檔名 - FEditor」；版本號在設定面板的「關於」頁。
-- macOS、Linux 目前仍使用系統標題列。技術細節見[自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)。
+- macOS 保留系統的紅黃綠按鈕，工具列疊在透明的標題列上，左邊空出按鈕的位置，見 [macOS：工具列兼任標題列](docs/macos-titlebar.md)；Linux 目前仍使用系統標題列。Windows 的技術細節見[自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)。
 
 狀態列左側是檔案路徑，右側是這個檔案的格式設定：**語言**（語法上色）、**編碼**（含 BOM）、**換行**、**重新載入**（自動偵測編碼錯誤時，改以指定編碼重新讀取），以及游標位置「行 X，欄 Y」（欄號裡全形字算 1 欄或 2 欄，可在設定面板選）。狀態列上方是**輸出面板**，放開檔訊息、警告、錯誤與巨集的輸出，預設收合成一條，出現錯誤時會暫時彈開。
 
@@ -210,6 +210,7 @@ Get-Content 提示.txt -Raw | feditor --send -t 2 --stdin --paste -e   # 同上�
 - [預覽外掛](docs/preview-plugins.md)：自己寫外掛，預覽更多檔案類型。
 - [自訂與設定檔](docs/customization.md)：自訂配色、自訂語法、設定檔格式、字型細節。
 - [編輯器內部運作](docs/internals.md)：編輯區繪製、輸入法、檔案監看、工作階段、終端機等設計與實作細節。
+- [macOS：工具列兼任標題列](docs/macos-titlebar.md)：透明標題列、紅黃綠按鈕對齊與全螢幕處理，可照著套用到其他 eframe 應用程式。
 - [自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)：標題列併進工具列、視窗邊緣縮放，以及讓貼齊版面選單出現的做法。
 - [開發指南](docs/development.md)：專案結構、設計決策、建置、測試、發佈。
 - [更新紀錄](CHANGELOG.md)。

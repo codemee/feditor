@@ -71,7 +71,7 @@ Operations are driven by **toolbar buttons**; there are no menus. Buttons show o
   ![The toolbar in a narrow window](docs/images/titlebar-narrow.png)
 
 - The taskbar and Alt+Tab still show "file name - FEditor"; the version number is on the "About" page of the settings panel.
-- macOS and Linux still use the system title bar for now. For the technical details see [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md).
+- macOS keeps the system red/yellow/green buttons, with the toolbar on a transparent title bar and room left for the buttons; see [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md). Linux still uses the system title bar for now. For the Windows details see [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md).
 
 The left of the status bar shows the file path; the right shows this file's format settings: **language** (syntax highlighting), **encoding** (with BOM), **line ending**, and **reload** (re-read the file with a chosen encoding when auto-detection got it wrong), plus the caret position "Line X, Col Y" (whether a full-width character counts as 1 or 2 columns is a setting). Above the status bar is the **output panel** for messages about opened files, warnings, errors and macro output; it is collapsed to one line by default and pops open temporarily when an error appears.
 
@@ -210,6 +210,7 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [Preview plugins](docs/preview-plugins.en.md): write plugins to preview more file types.
 - [Customization and settings file](docs/customization.en.md): custom color schemes, custom syntax, the settings file format, font details.
 - [How the editor works](docs/internals.en.md): design and implementation details of the editor area, IME, file watching, sessions, the terminal and more.
+- [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md): transparent title bar, aligning the traffic lights and full screen handling, written so it can be applied to other eframe apps.
 - [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md): folding the title bar into the toolbar, resizing from the window edges, and what it took to make the Snap Layouts flyout appear.
 - [Development guide](docs/development.en.md): project layout, design decisions, building, testing, releasing.
 - [Changelog](CHANGELOG.en.md).

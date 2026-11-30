@@ -9,9 +9,10 @@ On Windows the system title bar is removed and **the main toolbar doubles as the
 | Platform | Title bar | Resizing from the window edges |
 |---|---|---|
 | Windows | Custom (this document) | Handled by intercepting `WM_NCHITTEST` (`ui/src/win_frame.rs`) |
-| macOS, Linux | Native | Handled by the system |
+| macOS | System title bar made transparent, toolbar on top of it (see [macos-titlebar.en.md](macos-titlebar.en.md)) | Handled by the system |
+| Linux | Native | Handled by the system |
 
-macOS and Linux are **not** enabled yet: a custom title bar means handling edge resizing yourself, and only Windows has that. The switch is `CUSTOM` in `ui/src/window_chrome.rs`.
+Linux is **not** enabled yet (macOS uses a different approach that draws nothing itself): a custom title bar means handling edge resizing yourself, and only Windows has that. The switch is `CUSTOM` in `ui/src/window_chrome.rs`.
 
 ## Layout
 

@@ -1,11 +1,13 @@
-//! 自繪的視窗標題列（目前只有 Windows）：系統標題列拿掉，改由主工具列兼任。
+//! 主工具列兼任視窗標題列。
 //!
-//! - 最左邊是應用程式圖示，最右邊是最小化、最大化（還原）、關閉三顆鈕；
-//! - 工具列的空白處可以拖曳視窗，雙按切換最大化。
+//! - Windows：系統標題列拿掉自繪。最左邊是應用程式圖示，最右邊是最小化、最大化（還原）、關閉三顆鈕；
+//!   視窗邊緣縮放自己處理（見 `win_frame`）。技術細節見 `docs/windows-titlebar.md`。
+//! - macOS：保留系統的紅黃綠按鈕，標題列透明、內容延伸到它底下，工具列左邊空出按鈕的位置
+//!   （按鈕的垂直對齊與全螢幕偵測見 `mac_titlebar`）。技術細節見 `docs/macos-titlebar.md`。
+//! - Linux：保留系統標題列，不使用這裡的東西。
 //!
-//! 視窗標題（工作列、Alt+Tab 看到的檔名）仍然照常設定，只是不畫在視窗裡。
-//! macOS、Linux 保留系統標題列，不使用這裡的東西：自繪之後要自己處理視窗邊緣縮放，
-//! 目前只有 Windows 做了（見 `win_frame`）。技術細節見 `docs/windows-titlebar.md`。
+//! 工具列的空白處可以拖曳視窗，雙按切換最大化。
+//! 視窗標題（工作列、Alt+Tab、Dock 看到的檔名）仍然照常設定，只是不畫在視窗裡。
 
 use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rect, Response, Sense, Stroke, Ui, ViewportCommand, vec2,
@@ -14,12 +16,38 @@ use eframe::egui::{
 use crate::icons::BUTTON_HEIGHT;
 use feditor_core::i18n::t;
 
-/// 這個平台是否使用自繪標題列。
+/// 這個平台是否自繪視窗按鈕（Windows）：系統標題列拿掉，最小化、最大化、關閉都自己畫。
 pub const CUSTOM: bool = cfg!(windows);
+
+/// macOS：保留系統的紅黃綠按鈕，標題列改成透明，內容延伸到它底下，工具列兼任標題列。
+pub const MAC: bool = cfg!(target_os = "macos");
+
+/// 工具列是否兼任標題列（內容延伸到視窗最上緣）。
+pub const EXTENDED: bool = CUSTOM || MAC;
+
+/// macOS 工具列左邊留給紅黃綠按鈕的寬度（全螢幕時按鈕消失，不留）。
+pub const MAC_LEFT_WIDTH: f32 = 78.0;
+
+/// 記下目前是否全螢幕（原生查到的，egui 的全螢幕旗標在 macOS 的原生全螢幕不會更新）。回傳是否有變。
+pub fn set_fullscreen(ctx: &egui::Context, fs: bool) -> bool {
+    let id = egui::Id::new("mac_fullscreen");
+    let old = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    ctx.data_mut(|d| d.insert_temp(id, fs));
+    old != fs
+}
+
+/// 目前工具列左邊要留給系統按鈕的寬度。
+pub fn left_inset(ctx: &egui::Context) -> f32 {
+    if MAC && !ctx.data(|d| d.get_temp::<bool>(egui::Id::new("mac_fullscreen")).unwrap_or(false)) {
+        MAC_LEFT_WIDTH
+    } else {
+        0.0
+    }
+}
 
 /// 視窗的最小寬度：放得下應用程式圖示、「更多」鈕、一點可拖曳的空白和三顆視窗按鈕。
 /// 工具列放不下的按鈕會收進「更多」，所以不必寬到放下全部。
-pub const MIN_WINDOW_WIDTH: f32 = 480.0;
+pub const MIN_WINDOW_WIDTH: f32 = if MAC { 480.0 + MAC_LEFT_WIDTH } else { 480.0 };
 
 /// 工具列右邊固定留給三顆視窗按鈕的寬度（只有自繪標題列才有）。
 pub const RIGHT_WIDTH: f32 = if CUSTOM {
@@ -38,6 +66,8 @@ const ICON_MARGIN: f32 = 9.0;
 /// 工具列（兼標題列）的高度：自繪標題列時由圖示加上下留白決定，其他按鈕在這個高度裡垂直置中。
 pub const BAR_HEIGHT: f32 = if CUSTOM {
     ICON_SIZE + 2.0 * ICON_MARGIN
+} else if MAC {
+    BUTTON_HEIGHT + 4.0
 } else {
     BUTTON_HEIGHT
 };

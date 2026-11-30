@@ -20,6 +20,8 @@ mod jump_list;
 mod language;
 #[cfg(target_os = "macos")]
 mod macos_open;
+#[cfg(target_os = "macos")]
+mod mac_titlebar;
 mod macro_lib;
 mod macros;
 mod modal;
@@ -3611,13 +3613,20 @@ impl App {
                 - icons::BUTTON_HEIGHT;
             ui.set_clip_rect(full_clip.intersect(egui::Rect::everything_left_of(left_limit)));
             // 自繪標題列：整條工具列可以拖曳視窗（先登記，按鈕才會蓋在它上面），最左邊是應用程式圖示
-            if window_chrome::CUSTOM {
+            if window_chrome::EXTENDED {
                 let bar = egui::Rect::from_min_size(
                     ui.cursor().min,
                     egui::vec2(ui.available_width(), window_chrome::BAR_HEIGHT),
                 );
                 window_chrome::drag_area(ui, bar);
-                window_chrome::app_icon(ui);
+                if window_chrome::CUSTOM {
+                    window_chrome::app_icon(ui);
+                }
+                // macOS：左邊讓給紅黃綠按鈕
+                let inset = window_chrome::left_inset(ui.ctx());
+                if inset > 0.0 {
+                    ui.add_space(inset);
+                }
             }
 
             // 各群組的寬度記在上一個畫面：量過之後才知道放不放得下（第一個畫面全部照畫，下一個畫面就會收進「更多」）
@@ -6807,6 +6816,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        // macOS：紅黃綠按鈕對齊工具列；全螢幕時工具列左邊不用留位置
+        #[cfg(target_os = "macos")]
+        {
+            let fs = mac_titlebar::sync(_frame, window_chrome::BAR_HEIGHT);
+            if window_chrome::set_fullscreen(&ctx, fs) {
+                ctx.request_repaint();
+            }
+        }
+
         // Windows：視窗出現後把 exe 的圖示設成工作列用的大圖示（只做一次）
         #[cfg(windows)]
         win_icon::apply_once();
@@ -7164,8 +7182,11 @@ impl eframe::App for App {
         // 自繪標題列：視窗按鈕要貼齊視窗的上緣與右緣，滑過去的底色才會填滿整格，
         // 所以工具列上、下、右不留內縮（高度由 BAR_HEIGHT 決定）
         let mut toolbar_frame = egui::Frame::side_top_panel(ui.style());
+        if window_chrome::EXTENDED {
+            // macOS 在上方留一點空，讓工具列上下的空白看起來一樣多，也和紅黃綠按鈕對齊
+            toolbar_frame.inner_margin.top = if window_chrome::MAC { 3 } else { 0 };
+        }
         if window_chrome::CUSTOM {
-            toolbar_frame.inner_margin.top = 0;
             toolbar_frame.inner_margin.bottom = 0;
             toolbar_frame.inner_margin.right = 0;
         }
@@ -11452,6 +11473,9 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
             .with_decorations(!window_chrome::CUSTOM)
+            .with_fullsize_content_view(window_chrome::MAC)
+            .with_titlebar_shown(!window_chrome::MAC)
+            .with_title_shown(!window_chrome::MAC)
             .with_min_inner_size([window_chrome::MIN_WINDOW_WIDTH, 300.0]),
         ..Default::default()
     };

@@ -9,9 +9,10 @@ Windows 版把系統標題列拿掉，改由**主工具列兼任標題列**。�
 | 平台 | 標題列 | 視窗邊緣縮放 |
 |---|---|---|
 | Windows | 自繪（本文件） | 自己攔 `WM_NCHITTEST`（`ui/src/win_frame.rs`） |
-| macOS、Linux | 系統原生 | 系統處理 |
+| macOS | 系統標題列透明、工具列疊在上面（見 [macos-titlebar.md](macos-titlebar.md)） | 系統處理 |
+| Linux | 系統原生 | 系統處理 |
 
-macOS、Linux 目前**沒有**啟用：自繪標題列要自己處理視窗邊緣縮放，這部分只有 Windows 做了。開關是 `ui/src/window_chrome.rs` 的 `CUSTOM`。
+Linux 目前**沒有**啟用（macOS 用另一種做法，不自繪）：自繪標題列要自己處理視窗邊緣縮放，這部分只有 Windows 做了。開關是 `ui/src/window_chrome.rs` 的 `CUSTOM`。
 
 ## 版面
 

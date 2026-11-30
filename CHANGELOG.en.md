@@ -2,6 +2,12 @@
 
 # Changelog
 
+## [0.13.32] - 2026-11-30
+
+### Added
+- **macOS: the toolbar doubles as the title bar** (like VSCode): the system red/yellow/green buttons stay, the title bar becomes transparent, and the toolbar sits on top of it with room left for the buttons; empty toolbar space drags the window. The red/yellow/green buttons are vertically centered with the toolbar buttons, and the room at the left is given back in native full screen.
+- **Documentation**: new [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md), written as steps that can be applied to other eframe apps.
+
 ## [0.13.31] - 2026-11-30
 
 ### Changed
