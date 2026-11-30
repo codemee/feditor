@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [0.13.31] - 2026-11-30
+
+### Changed
+- **Windows: the app icon at the far left of the toolbar is now 24×24** (it was 32×32), using the hand-tuned 24-pixel frame; the toolbar stays 42 points high, with 9 points of margin above and below the icon.
+
 ## [0.13.30] - 2026-11-29
 
 ### Changed

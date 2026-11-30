@@ -31,9 +31,9 @@ pub const RIGHT_WIDTH: f32 = if CUSTOM {
 /// 視窗按鈕的寬度（高度和工具列按鈕一樣）。
 const BUTTON_WIDTH: f32 = 40.0;
 /// 應用程式圖示的邊長。
-const ICON_SIZE: f32 = 32.0;
+const ICON_SIZE: f32 = 24.0;
 /// 圖示上下各留的空白。
-const ICON_MARGIN: f32 = 5.0;
+const ICON_MARGIN: f32 = 9.0;
 
 /// 工具列（兼標題列）的高度：自繪標題列時由圖示加上下留白決定，其他按鈕在這個高度裡垂直置中。
 pub const BAR_HEIGHT: f32 = if CUSTOM {
@@ -52,7 +52,9 @@ pub fn app_icon(ui: &mut Ui) {
     // （工作列、Alt+Tab 用的也是這些），而且圖放在整數像素的位置，才不會被插值弄糊
     let ppp = ui.ctx().pixels_per_point();
     let wanted = (ICON_SIZE * ppp).round();
-    let source = if wanted <= 32.0 {
+    let source = if wanted <= 24.0 {
+        egui::include_image!("../assets/icon-24.png")
+    } else if wanted <= 32.0 {
         egui::include_image!("../assets/icon-32.png")
     } else {
         egui::include_image!("../assets/icon-48.png")
