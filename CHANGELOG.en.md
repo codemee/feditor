@@ -2,6 +2,12 @@
 
 # Changelog
 
+## [0.13.33] - 2026-11-30
+
+### Fixed
+- **macOS: the red/yellow/green buttons jumped or ended up too high when a terminal program (such as Codex CLI) updated a tab label**: it now uses the system's own approach, attaching an empty `NSToolbar` (`unifiedCompact` style) to the window, so the system centers the buttons vertically and nothing is moved by hand. The toolbar's top padding is now 1 point, matching the buttons' center line.
+- **Documentation**: [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md) now describes the alignment approach and why moving the buttons by hand does not work.
+
 ## [0.13.32] - 2026-11-30
 
 ### Added

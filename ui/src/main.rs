@@ -19,9 +19,9 @@ mod ime_case;
 mod jump_list;
 mod language;
 #[cfg(target_os = "macos")]
-mod macos_open;
-#[cfg(target_os = "macos")]
 mod mac_titlebar;
+#[cfg(target_os = "macos")]
+mod macos_open;
 mod macro_lib;
 mod macros;
 mod modal;
@@ -6819,7 +6819,7 @@ impl eframe::App for App {
         // macOS：紅黃綠按鈕對齊工具列；全螢幕時工具列左邊不用留位置
         #[cfg(target_os = "macos")]
         {
-            let fs = mac_titlebar::sync(_frame, window_chrome::BAR_HEIGHT);
+            let fs = mac_titlebar::sync(_frame);
             if window_chrome::set_fullscreen(&ctx, fs) {
                 ctx.request_repaint();
             }
@@ -7184,7 +7184,11 @@ impl eframe::App for App {
         let mut toolbar_frame = egui::Frame::side_top_panel(ui.style());
         if window_chrome::EXTENDED {
             // macOS 在上方留一點空，讓工具列上下的空白看起來一樣多，也和紅黃綠按鈕對齊
-            toolbar_frame.inner_margin.top = if window_chrome::MAC { 3 } else { 0 };
+            toolbar_frame.inner_margin.top = if window_chrome::MAC {
+                window_chrome::MAC_TOP_PAD
+            } else {
+                0
+            };
         }
         if window_chrome::CUSTOM {
             toolbar_frame.inner_margin.bottom = 0;

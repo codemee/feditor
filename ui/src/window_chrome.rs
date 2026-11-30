@@ -36,9 +36,18 @@ pub fn set_fullscreen(ctx: &egui::Context, fs: bool) -> bool {
     old != fs
 }
 
+/// macOS 工具列上方的內縮：系統把紅黃綠按鈕放在離視窗上緣約 20pt 的中線上（`unifiedCompact` 標題列），
+/// 工具列按鈕的中線是「內縮 + 工具列高的一半（19）」，所以內縮 1 才會對齊。
+pub const MAC_TOP_PAD: i8 = 1;
+
 /// 目前工具列左邊要留給系統按鈕的寬度。
 pub fn left_inset(ctx: &egui::Context) -> f32 {
-    if MAC && !ctx.data(|d| d.get_temp::<bool>(egui::Id::new("mac_fullscreen")).unwrap_or(false)) {
+    if MAC
+        && !ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::new("mac_fullscreen"))
+                .unwrap_or(false)
+        })
+    {
         MAC_LEFT_WIDTH
     } else {
         0.0

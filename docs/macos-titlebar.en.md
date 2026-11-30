@@ -18,7 +18,7 @@ The difference from the [Windows version](windows-titlebar.en.md): on macOS the 
 
 1. Turn on three macOS-only window options when creating the window: content extends under the title bar, the title bar has no background of its own, and no title text is drawn.
 2. Give the toolbar no padding at the top, and leave room at the left for the red/yellow/green buttons.
-3. Use `objc2-app-kit` to adjust the container the system puts the buttons in, so they are vertically centered with the toolbar.
+3. Use `objc2-app-kit` to attach an empty `NSToolbar` (`unifiedCompact` style) to the window, so the system vertically centers the buttons itself.
 4. Detect native full screen and give the room at the left back when entering it.
 
 ## Step 1: window options
@@ -53,46 +53,39 @@ Values:
 |---|---|---|
 | `MAC_LEFT_WIDTH` | 78 points | Width reserved at the left for the red/yellow/green buttons; enough in practice |
 | `BAR_HEIGHT` | button height + 4 (38 points) | Toolbar content height |
-| Toolbar top padding | 3 points | Makes the space above and below the toolbar look equal, and lines the toolbar buttons up with the red/yellow/green buttons |
+| `MAC_TOP_PAD` | 1 point | Toolbar top padding. The system puts the red/yellow/green buttons on a center line about 20 points below the top edge of the window; the toolbar buttons' center line is "padding + `BAR_HEIGHT` / 2 (19)", so a padding of 1 lines them up |
 | `MIN_WINDOW_WIDTH` | 480 + 78 | The minimum width has to include the room at the left |
 
 How the toolbar panel (`egui::Panel::top`) is set up:
 
-- Top inner margin 3 (0 on Windows); the other sides keep their defaults.
+- Top inner margin `MAC_TOP_PAD` (0 on Windows); the other sides keep their defaults.
 - The toolbar starts with `ui.add_space(left_inset)` before the first button. `left_inset()` returns 0 in full screen.
 - The whole toolbar registers a drag area (`window_chrome::drag_area`), **before the other buttons**, so buttons sit on top and clicking one does not drag the window. The drag area starts at the far left of the padding, covering the reserved room too, so that room drags the window as well.
 - macOS draws no app icon (the Dock has it); that spot goes to the red/yellow/green buttons.
 
 ## Step 3: vertically aligning the buttons with the toolbar
 
-With content extended under the title bar, the system still places the buttons at the center of the original 28-point title bar. The toolbar is taller, so the buttons look too high. AppKit has no public API to move the three buttons; the trick is to **make the container they live in taller**:
+With content extended under the title bar, the system still places the buttons at the center of the original 28-point title bar. The toolbar is taller, so the buttons look too high. **The fix is to attach an empty `NSToolbar` to the window, in the `unifiedCompact` style**: the system makes the title bar taller and centers the buttons itself, and keeps doing so whatever relayout happens afterwards.
 
-```
-NSWindow
- └ close button's superview.superview = NSTitlebarContainerView   ← adjust its frame
-     └ NSTitlebarView
-         └ the red, yellow and green buttons
-```
+`sync(handle)` in `ui/src/mac_titlebar.rs` does two things:
 
-`sync(handle, bar_height)` in `ui/src/mac_titlebar.rs`:
+1. On the first call it creates the `NSToolbar` (`NSToolbar::initWithIdentifier`, no items), calls `setShowsBaselineSeparator(false)`, `window.setToolbar(...)` and `window.setToolbarStyle(.UnifiedCompact)`.
+2. Every call returns whether the window is in full screen (see step 4).
 
-1. Get the `NSView` through `raw-window-handle`, then the `NSWindow`.
-2. Take `standardWindowButton(.closeButton)`; two levels up is the title bar container.
-3. Set the container's frame to "height = `bar_height`, flush with the top of the content area".
-4. If the frame is already right, do nothing. The system restores the container on resize and when entering or leaving full screen, so **call it every frame** and only set when different; it costs almost nothing.
-5. The `NUDGE_UP` constant moves everything up or down; it is 0 now (alignment comes from the 3-point top padding of the toolbar).
+Dependency: `objc2-app-kit` (`NSWindow`, `NSView`, `NSToolbar`, `NSToolbarItem` and friends, added for the macOS target only). `NSToolbar` can only be created on the main thread, through `MainThreadMarker::alloc`. It is called at the very top of `App::ui`.
 
-Dependencies: `objc2-app-kit` (only `NSWindow`, `NSView`, `NSButton`, `NSControl`, `NSResponder` and `NSApplication`) and `NSGeometry` on `objc2-foundation`, added for the macOS target only.
+With a `unifiedCompact` title bar the buttons' center line is about 20 points below the top edge of the window. That number is up to the system and cannot be changed, so **alignment is tuned on the toolbar side**: `MAC_TOP_PAD` puts the toolbar buttons' center line at 20 points as well (padding + half the toolbar height). With a different toolbar height it has to be recalculated; for example a 36-point toolbar needs a padding of 2.
 
-It is called at the very top of `App::ui`, once per frame.
+### A dead end: moving the buttons by hand
 
-### Tuning the alignment
+The first idea is to fetch the three buttons with `standardWindowButton(...)`, go two levels up to the title bar container, and set frames to put the buttons where you want them. **This does not work; do not repeat it**:
 
-Other apps have other toolbar heights, so alignment has to be checked by eye:
+- When the window title changes, on resize and on entering or leaving full screen, the system relays the title bar out and puts the buttons back at the default position. A terminal program that keeps updating a tab label keeps changing the window title, so the buttons are relaid out all the time and visibly jump.
+- The relayout computes positions from **the container's height at that moment**, so making the container taller or shifting it does nothing: with another container size the position after relayout is the same absolute position.
+- Observing `NSViewFrameDidChangeNotification` on the buttons and the container and putting them back at once: the relayout sets red, yellow and green one after another, and when we correct halfway through, the later buttons are set back by the system again. Red and yellow stay put, green jumps.
+- Scheduling one more correction with `DispatchQueue::main().exec_async`: a display pass slips in between and the jump is still visible.
 
-- Buttons look **too low**: increase the toolbar top padding, or increase `NUDGE_UP`.
-- Buttons look **too high**: decrease the toolbar top padding.
-- First make the space above and below the toolbar look equal, then fine tune the buttons with `NUDGE_UP`, not the other way around.
+With the system's own `NSToolbar` all of this goes away.
 
 ## Step 4: full screen
 
@@ -101,20 +94,19 @@ In native full screen (the green button) the red/yellow/green buttons disappear,
 - **Do not** read egui's `viewport().fullscreen`: macOS native full screen does not always update that flag, and in testing the room at the left did not go away.
 - Query `NSWindow.styleMask` for `FullScreen` directly instead (the return value of `mac_titlebar::sync`).
 - The result is stored in egui's temporary data by `window_chrome::set_fullscreen`; when it changes, `request_repaint()` is called and the next frame's `left_inset()` returns 0.
-- In full screen `sync` returns early and leaves the title bar container alone.
 
 ## Porting to another eframe app
 
-1. Copy `ui/src/mac_titlebar.rs` (about 60 lines) and the two macOS-only dependencies in `Cargo.toml`.
+1. Copy `ui/src/mac_titlebar.rs` (about 50 lines) and the macOS-only `objc2`, `objc2-app-kit` and `objc2-foundation` dependencies in `Cargo.toml`.
 2. Set up `ViewportBuilder` as in step 1.
-3. Toolbar panel: top padding 3, 78 points of room at the start (0 in full screen), a drag area over the whole bar.
-4. At the start of every frame call `mac_titlebar::sync(frame, toolbar height)` and store the returned full-screen state for step 3's use.
-5. Check the alignment by eye and tune the top padding and `NUDGE_UP`.
+3. Toolbar panel: top padding 1, 78 points of room at the start (0 in full screen), a drag area over the whole bar.
+4. At the start of every frame call `mac_titlebar::sync(frame)` (the first call attaches the empty toolbar) and store the returned full-screen state for step 4's use.
+5. Check the alignment by eye and tune `MAC_TOP_PAD`.
 
-For a consistent look across apps, copy these values as they are: 78 points of room at the left, 3 points of top padding, 34-point toolbar buttons.
+For a consistent look across apps, copy these values as they are: 78 points of room at the left, 1 point of top padding, a 38-point toolbar content height, 34-point toolbar buttons.
 
 ## Known limitations
 
-- The horizontal position of the red/yellow/green buttons is up to the system; only the vertical position is adjusted here.
+- The position of the red/yellow/green buttons, horizontal and vertical, is entirely up to the system; the only thing to tune here is the toolbar, to match it.
 - Double-clicking empty space sends `Maximized(!current)`; it does not follow "System Settings → Desktop & Dock → Double-click a window's title bar to" (zoom, minimize, do nothing).
-- The container height is checked every frame, so while the user is dragging the window edge, if the system happens to restore it, the buttons can be off for at most one frame.
+- The title bar height (buttons' center line at about 20 points) comes from the system's `unifiedCompact` style; if a later macOS changes that number, `MAC_TOP_PAD` has to be tuned again.

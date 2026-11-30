@@ -1,47 +1,43 @@
 //! macOS：讓紅黃綠按鈕和工具列垂直置中對齊，並回報是否處於全螢幕。
 //!
-//! 內容延伸到標題列之後，系統仍把按鈕放在 28pt 高的標題列中央；工具列比較高，
-//! 所以把放按鈕的標題列容器拉高到和工具列一樣，按鈕就跟著置中。
-//! 系統在縮放、全螢幕切換時會把容器還原，所以每個畫面都檢查一次，不一樣才設。
+//! 內容延伸到標題列之後，系統仍把按鈕放在 28pt 高的標題列中央，工具列比較高，按鈕看起來偏上。
+//! 系統重排（改視窗標題、縮放、進出全螢幕）時會把手動移動過的按鈕放回去，搶不贏。
+//! 所以改用系統自己的做法：掛一條空的 `NSToolbar`（`unifiedCompact` 樣式），標題列會跟著加高，
+//! 紅黃綠按鈕由系統垂直置中，不需要手動調整任何 frame。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSView, NSWindow, NSWindowButton, NSWindowStyleMask};
-use objc2_foundation::NSRect;
+use objc2_app_kit::{NSToolbar, NSView, NSWindow, NSWindowStyleMask, NSWindowToolbarStyle};
+use objc2_foundation::NSString;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-/// 往上微調的點數。
-const NUDGE_UP: f64 = 0.0;
+/// 已經掛上工具列。
+static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-/// 把標題列容器高度設成 `bar_height`，回傳目前是否為全螢幕。
-pub fn sync(handle: &impl HasWindowHandle, bar_height: f32) -> bool {
+/// 第一次呼叫時掛上空的工具列，回傳目前是否為全螢幕。
+pub fn sync(handle: &impl HasWindowHandle) -> bool {
     let Some(window) = window_of(handle) else {
         return false;
     };
-    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
-        return true;
+    if !INSTALLED.swap(true, Ordering::Relaxed) {
+        install(&window);
     }
-    let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else {
-        return false;
+    window.styleMask().contains(NSWindowStyleMask::FullScreen)
+}
+
+fn install(window: &NSWindow) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
     };
-    // 關閉鈕 → NSTitlebarView → NSTitlebarContainerView
-    let Some(container) = (unsafe { close.superview().and_then(|v| v.superview()) }) else {
-        return false;
-    };
-    let Some(content) = window.contentView() else {
-        return false;
-    };
-    let h = bar_height as f64;
-    // 需要時可往上微調（工具列改成往下挪 3pt 去對齊按鈕，所以目前不用）
-    let top = content.frame().size.height + NUDGE_UP;
-    let want = NSRect::new(
-        objc2_foundation::NSPoint::new(0.0, top - h),
-        objc2_foundation::NSSize::new(container.frame().size.width, h),
+    let toolbar = NSToolbar::initWithIdentifier(
+        mtm.alloc::<NSToolbar>(),
+        &NSString::from_str("feditor.titlebar"),
     );
-    let have = container.frame();
-    if (have.size.height - h).abs() > 0.5 || (have.origin.y - (top - h)).abs() > 0.5 {
-        container.setFrame(want);
-    }
-    false
+    toolbar.setShowsBaselineSeparator(false);
+    window.setToolbar(Some(&toolbar));
+    window.setToolbarStyle(NSWindowToolbarStyle::UnifiedCompact);
 }
 
 fn window_of(handle: &impl HasWindowHandle) -> Option<Retained<NSWindow>> {
