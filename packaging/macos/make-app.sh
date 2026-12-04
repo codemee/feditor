@@ -21,7 +21,7 @@ chmod +x "$app/Contents/MacOS/feditor"
 # Info.plist：把版本號填進範本
 sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 
-# 圖示：由四周留邊的 512x512 icon-macos.png 產生各種尺寸，再轉成 .icns
+# 圖示：由自帶圓角方形底的 1024x1024 icon-macos.png 產生各種尺寸，再轉成 .icns
 iconset="$(mktemp -d)/FEditor.iconset"
 mkdir -p "$iconset"
 src="$root/ui/assets/icon-macos.png"

@@ -11466,7 +11466,9 @@ fn main() -> eframe::Result {
 
     let settings = Settings::load();
     feditor_core::i18n::apply(settings.language); // 之後產生的所有介面字串都用這個語言
-    // macOS 的 Dock 圖示要四周留邊，否則會比其他 App 的大一圈
+    // macOS：icon-macos.png 自帶 Apple 範本的圓角方形底（見 ui/assets/make_macos_icon.py），
+    // 邊距與 .icns 相同，所以執行時設定的圖示和未執行時一樣大。
+    // 一定要指定圖示：eframe 沒指定時會換上內建的黑底預設圖示。
     #[cfg(target_os = "macos")]
     let icon_png: &[u8] = include_bytes!("../assets/icon-macos.png");
     #[cfg(not(target_os = "macos"))]
@@ -11483,7 +11485,6 @@ fn main() -> eframe::Result {
             .with_min_inner_size([window_chrome::MIN_WINDOW_WIDTH, 300.0]),
         ..Default::default()
     };
-
     eframe::run_native(
         "FEditor",
         options,

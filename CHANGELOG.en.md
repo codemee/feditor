@@ -2,6 +2,16 @@
 
 # Changelog
 
+## [0.13.34] - 2026-12-04
+
+### Changed
+- **macOS: the application icon now brings its own rounded-square plate**, matching the style of Finder, Maps and the App Store: the artwork sits on an Apple-template squircle with a light gray-blue gradient (824 px of the 1024 px canvas). The system no longer adds a gray backing plate to a transparent-background icon, and the Dock size matches other apps.
+- The packaged `FEditor.app` keeps the same Dock icon size whether it is running or not (the icon set at run time has the same margins as the `.icns`).
+- Added `ui/assets/make_macos_icon.py` to regenerate the macOS icon; the Windows and Linux icons are unchanged.
+
+### Fixed
+- **macOS: symbols such as `◐` in tab titles and the status bar made the whole line taller and sat too high**: they used to fall back to Hiragino Sans, which has a very large line gap. Apple Symbols is now the symbol fallback font, with its size and vertical position tweaked to line up with the surrounding text.
+
 ## [0.13.33] - 2026-11-30
 
 ### Fixed

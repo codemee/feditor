@@ -291,10 +291,15 @@ fn build_editor_fonts(family: Option<&str>) -> egui::FontDefinitions {
     // 符號後備：⏵ ⏸ 這類媒體／技術符號，等寬字型和 egui 內建字型都沒有，Windows Terminal 會退到 Segoe UI Symbol，
     // 這邊照做，不然 Claude Code 的「⏵⏵ auto mode」會變成兩個缺字方框。放在最後，只補缺的字。
     if let Some(bytes) = symbol_font_bytes() {
-        fonts.font_data.insert(
-            "symbols".into(),
-            Arc::new(egui::FontData::from_static(bytes)),
-        );
+        let mut data = egui::FontData::from_static(bytes);
+        // macOS 的 Apple Symbols 畫出來的符號比旁邊的文字小、而且浮在基準線上方（◐ 底部高了約 0.15em）：
+        // 放大一點、往下補回來，才會和文字對齊。
+        #[cfg(target_os = "macos")]
+        {
+            data.tweak.scale = 1.1;
+            data.tweak.y_offset_factor = 0.15;
+        }
+        fonts.font_data.insert("symbols".into(), Arc::new(data));
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
             fonts
                 .families
@@ -379,11 +384,17 @@ fn cjk_font_bytes() -> Option<&'static [u8]> {
     })
 }
 
-/// Segoe UI Symbol 的字型資料（只讀一次；沒有這個檔就不補）。
+/// 符號後備字型的資料（只讀一次；沒有這個檔就不補）：Windows 用 Segoe UI Symbol，macOS 用 Apple Symbols。
+/// macOS 不指定的話，◐ ● 這類幾何符號會退到 Hiragino Sans，它的行距比一般字型大很多，
+/// 含這種符號的標籤與狀態列文字整行都會被撐高。
 fn symbol_font_bytes() -> Option<&'static [u8]> {
     static BYTES: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
-        std::fs::read(r"C:\Windows\Fonts\seguisym.ttf")
+        #[cfg(target_os = "macos")]
+        let path = "/System/Library/Fonts/Apple Symbols.ttf";
+        #[cfg(not(target_os = "macos"))]
+        let path = r"C:\Windows\Fonts\seguisym.ttf";
+        std::fs::read(path)
             .ok()
             .map(|bytes| &*Box::leak(bytes.into_boxed_slice()))
     })
