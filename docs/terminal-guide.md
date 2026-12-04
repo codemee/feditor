@@ -186,7 +186,7 @@
 
 - **滑鼠回報**：程式要求後，事件換算成**格子座標**送出。傳統格式座標超過 223 的格子送不出去，所以要用 SGR（`?1006`）。按住 Shift 則不回報、保留給選取。滾輪在回報模式下送成按鍵 64／65；全螢幕程式沒要求滑鼠時，滾輪改送方向鍵。
 - **焦點回報**：終端機取得／失去焦點時送 `ESC[I`／`ESC[O`。Codex 只在「未取得焦點」時通知，我們從沒回報，它就永遠不通知。含窗口移到背景、分頁在背景、焦點在別的窗格。
-- **括號貼上**（`ESC[200~ … ESC[201~`）：多行文字貼進互動程式時，換行不會被當成 Enter。`feditor --send --paste` 也用這個。
+- **括號貼上**（`ESC[200~ … ESC[201~`）：多行文字貼進互動程式時，換行不會被當成 Enter。`feditor terminal send --paste` 也用這個。
 
 ## 6. 輸出
 
@@ -335,10 +335,10 @@ IME 是終端機最容易被忽略、也最難纏的部分。
 |---|---|
 | `FEDITOR_PTY_DUMP=檔名前綴` | 每個終端機存下 shell 的**原始輸出**（`.bin`）與帶時間戳的文字記錄（`.log`：讀了幾位元組、視窗大小、程式問了什麼、我們答了什麼、送給 shell 的輸入）。可重播、重現。沒設變數時完全不啟用 |
 | `examples\terminal-colors.ps1` | 顏色測試：SGR 色、256 色、真彩色與對比保護（第 10 段） |
-| `feditor --send -t 名稱 -k Enter "文字"` | 從命令列對終端機送字或按鍵，不需要手動操作，適合自動化重現 |
-| `feditor --send --paste` | 以括號貼上送多行文字 |
-| `feditor --new-terminal 名稱` | 從命令列開新終端機（可順便送內容），自動化測試時不用手動開 |
-| `feditor --send --from`／`-i 編號`／`feditor --name-of 編號` | 終端機之間互相送訊息、用編號回覆、反查名稱，見[命令列與單一執行個體的通訊](cli-ipc.md) |
+| `feditor terminal send -t 名稱 -k Enter "文字"` | 從命令列對終端機送字或按鍵，不需要手動操作，適合自動化重現 |
+| `feditor terminal send --paste` | 以括號貼上送多行文字 |
+| `feditor terminal new 名稱` | 從命令列開新終端機（可順便送內容），自動化測試時不用手動開 |
+| `feditor terminal send --from`／`-t #編號`、`terminal name 編號`、`terminal list` | 終端機之間互相送訊息、用編號回覆、反查名稱、列出所有終端機，見[命令列與單一執行個體的通訊](cli-ipc.md) |
 | 真實程式 | Claude Code、Codex、vim、htop、Neovim，各自會觸發不同的序列 |
 
 除錯流程：

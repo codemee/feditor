@@ -6868,7 +6868,7 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
-        // `feditor --send`：把文字、按鍵送進指定的終端機（不動視窗與焦點），結果回給對方
+        // `feditor terminal …`：送文字按鍵、開新終端機、查名稱、列清單（不動視窗與焦點），結果回給對方
         for send in sends {
             let result = self.handle_send(&send);
             let _ = send.reply.send(result);
@@ -11410,10 +11410,21 @@ fn main() -> eframe::Result {
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(a) => a,
         Err(e) => {
-            cli_print(true, &format!("feditor: {e}\n\n{}", cli::USAGE));
+            // terminal 子命令的錯誤：不用把整份說明都印出來，指到 terminal 的說明就好
+            let hint = if e.starts_with("terminal") {
+                "用 feditor terminal --help 查看用法（某個子命令的說明：feditor terminal send --help）\n"
+            } else {
+                cli::USAGE
+            };
+            cli_print(true, &format!("feditor: {e}\n\n{hint}"));
             std::process::exit(2);
         }
     };
+    // `feditor terminal send --help` 之類：印出那個子命令的說明
+    if let Some(text) = args.help_for {
+        cli_print(false, text);
+        return Ok(());
+    }
     // `--port`：在做任何和別的 FEditor 溝通的事之前先決定埠（之後開的終端機也會帶著它）
     if let Some(port) = args.port {
         single_instance::set_port(port);
@@ -11426,14 +11437,16 @@ fn main() -> eframe::Result {
         cli_print(false, &format!("feditor {}\n", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
-    // `feditor --send`／`--new-terminal`：把文字、按鍵交給執行中的 FEditor（或請它開新終端機）就結束，不開視窗
+    // `feditor terminal …`：把要求（送文字按鍵、開新終端機、查名稱、列清單）交給執行中的 FEditor 就結束，不開視窗
     if let Some(mut send) = args.send {
         let what = if send.lookup {
-            "--name-of"
+            "terminal name"
+        } else if send.list {
+            "terminal list"
         } else if send.new_terminal.is_some() {
-            "--new-terminal"
+            "terminal new"
         } else {
-            "--send"
+            "terminal send"
         };
         let result = send
             .resolve_from(std::env::var(cli::FROM_ENV).ok().as_deref())
@@ -11454,7 +11467,7 @@ fn main() -> eframe::Result {
             })
             .and_then(|()| single_instance::send(&send));
         match result {
-            // 開了新終端機：印出它的名稱，讓呼叫的人（或程式）之後用 -t 指它
+            // 開了新終端機、查名稱、列清單：印出結果（新終端機的名稱讓呼叫的人之後用 -t 指它）
             Ok(name) if !name.is_empty() => cli_print(false, &format!("{name}\n")),
             Ok(_) => {}
             Err(e) => {

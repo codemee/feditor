@@ -264,7 +264,9 @@ fn quote(text: &str) -> String {
 pub fn script(exe: &Path) -> String {
     format!(
         "#!/bin/sh\n{MARKER}\n\
-         case \"$1\" in --send|--new-terminal) exec {exe} \"$@\" ;; esac\n\
+         a=\"$1\"\n\
+         case \"$1\" in --port) a=\"$3\" ;; --port=*) a=\"$2\" ;; esac\n\
+         [ \"$a\" = terminal ] && exec {exe} \"$@\"\n\
          for a in \"$@\"; do\n\
          \x20 case \"$a\" in\n\
          \x20   --) break ;;\n\
@@ -398,8 +400,14 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("-w|--wait|-h|--help|-v|--version) exec '/Applications/FEditor.app/Contents/MacOS/feditor' \"$@\""), "{s}");
-        // --send 要看得到錯誤訊息、拿得到結束碼、讀得到標準輸入：前景執行
-        assert!(s.contains("case \"$1\" in --send|--new-terminal) exec '/Applications/FEditor.app/Contents/MacOS/feditor' \"$@\" ;; esac"), "{s}");
+        // terminal 子命令要看得到輸出與錯誤訊息、拿得到結束碼、讀得到標準輸入：前景執行；
+        // 最前面有 --port 埠（或 --port=埠）時，看它後面那個參數
+        assert!(s.contains("a=\"$1\""), "{s}");
+        assert!(
+            s.contains("case \"$1\" in --port) a=\"$3\" ;; --port=*) a=\"$2\" ;; esac"),
+            "{s}"
+        );
+        assert!(s.contains("[ \"$a\" = terminal ] && exec '/Applications/FEditor.app/Contents/MacOS/feditor' \"$@\""), "{s}");
         let odd = script(Path::new("/tmp/it's here/feditor"));
         assert!(odd.contains(r"'/tmp/it'\''s here/feditor'"), "{odd}");
     }

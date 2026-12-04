@@ -285,7 +285,7 @@ impl TerminalPane {
             .unwrap_or_else(|| self.default_title())
     }
 
-    /// `feditor --send`：把文字與按鍵送給 shell（不改變焦點）。shell 還沒開起來就先收著，開好之後送出。
+    /// `feditor terminal send`：把文字與按鍵送給 shell（不改變焦點）。shell 還沒開起來就先收著，開好之後送出。
     pub fn send_input(
         &mut self,
         items: &[crate::cli::SendItem],
@@ -469,6 +469,23 @@ fn widget_id(uid: u64) -> egui::Id {
     egui::Id::unique(("terminal_widget", uid))
 }
 
+/// `feditor terminal list` 的回覆：每行一個終端機，`#編號⇥名稱⇥資料夾`，依編號排序（資料夾不知道就空著）。
+pub(crate) fn format_terminal_list(
+    mut entries: Vec<(u64, String, Option<std::path::PathBuf>)>,
+) -> String {
+    entries.sort_by_key(|(uid, _, _)| *uid);
+    entries
+        .into_iter()
+        .map(|(uid, name, dir)| {
+            let dir = dir
+                .map(|d| d.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("#{uid}\t{name}\t{dir}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// 目前沒人用的最小正整數（編號跟著關掉的終端機回收）。
 fn lowest_free_number(used: impl IntoIterator<Item = usize>) -> usize {
     let used: std::collections::HashSet<usize> = used.into_iter().collect();
@@ -588,7 +605,7 @@ impl App {
         out
     }
 
-    /// `feditor --send`：把 `items`（文字與按鍵）送進名稱是 `name` 的終端機；`name` 是 `None` 時用目前的終端機，
+    /// `feditor terminal send`：把 `items`（文字與按鍵）送進名稱是 `name` 的終端機；`name` 是 `None` 時用目前的終端機，
     /// 只有一個終端機時就是它。名稱比對分頁標籤最前面那段（自己取的名字，或預設的「終端機 2」，不分大小寫），
     /// 預設名稱也可以只寫編號。找不到或有好幾個符合時回傳錯誤訊息（附上現有的名稱）。不改變焦點與顯示的分頁。
     pub(crate) fn send_to_terminal(
@@ -831,14 +848,23 @@ impl App {
         Ok(uid)
     }
 
-    /// `feditor --send`／`--new-terminal` 的處理：需要的話先開新終端機，再把內容送進去（送給誰見 [`App::send_to_terminal`]）。
+    /// `feditor terminal send|new|name|list` 的處理：需要的話先開新終端機，再把內容送進去（送給誰見 [`App::send_to_terminal`]）。
     /// 成功回傳要告訴對方的資訊（開了新終端機就是它的名稱，否則空字串）。
     /// 開新終端機不把視窗叫到前面，輸入焦點也回到原來的窗格；送出者（`--from`）找不到時整個要求都不執行。
     pub(crate) fn handle_send(
         &mut self,
         request: &crate::single_instance::SendRequest,
     ) -> Result<String, String> {
-        // `--name-of`：用編號反查名稱，不送任何東西
+        // `terminal list`：列出現有的終端機，不送任何東西
+        if request.list {
+            let entries: Vec<_> = self
+                .all_terminals_mut()
+                .into_iter()
+                .map(|t| (t.uid(), t.name(), t.session_dir()))
+                .collect();
+            return Ok(format_terminal_list(entries));
+        }
+        // `terminal name`：用編號反查名稱，不送任何東西
         if request.lookup {
             let id = request.terminal_id.ok_or("沒有指定終端機的編號")?;
             return self
@@ -865,7 +891,7 @@ impl App {
             None => None,
         };
         if let Some(from) = from {
-            // 附上編號：對方回覆時用 `feditor --send -i 編號` 就能指到送出者，不必靠名稱
+            // 附上編號：對方回覆時用 `feditor terminal send -t #編號` 就能指到送出者，不必靠名稱
             // 固定用英文 from，不隨介面語言變：收的一方常是程式，格式要穩定
             let prefix = format!("[from {from} #{}] ", request.from_uid.unwrap_or(0));
             match items.first_mut() {
@@ -874,7 +900,7 @@ impl App {
             }
         }
         let Some(new) = &request.new_terminal else {
-            // `-i 編號`：直接用識別編號找，優先於名稱
+            // `-t #編號`：直接用識別編號找，優先於名稱
             if let Some(id) = request.terminal_id {
                 let mut terminals = self.all_terminals_mut();
                 let names: Vec<String> = terminals.iter().map(|t| t.name()).collect();
@@ -1237,7 +1263,7 @@ pub(crate) fn draw_body(
     };
 
     if pane.term.is_none() && pane.error.is_none() {
-        // FEDITOR_TERMINAL：讓裡面的程式用 `feditor --send --from` 認出自己是哪個終端機（用編號，改名也不會失效）；
+        // FEDITOR_TERMINAL：讓裡面的程式用 `feditor terminal send --from` 認出自己是哪個終端機（用編號，改名也不會失效）；
         // FEDITOR_PORT：裡面的 `feditor` 指令要找的就是這個 FEditor（同一台機器開了不同埠的 FEditor 時才分得清）
         let env = std::collections::HashMap::from([
             (crate::cli::FROM_ENV.to_owned(), pane.uid.to_string()),
@@ -3241,6 +3267,20 @@ mod tests {
         for c in ['a', '中', '>', ' ', '→'] {
             assert!(!is_graphic_glyph(c), "{c}");
         }
+    }
+
+    #[test]
+    fn the_terminal_list_is_one_line_per_terminal_sorted_by_id() {
+        let list = format_terminal_list(vec![
+            (
+                9,
+                "伺服器".to_owned(),
+                Some(std::path::PathBuf::from("/a/b")),
+            ),
+            (3, "終端機 2".to_owned(), None),
+        ]);
+        assert_eq!(list, "#3\t終端機 2\t\n#9\t伺服器\t/a/b");
+        assert_eq!(format_terminal_list(Vec::new()), "", "沒有終端機：空的");
     }
 
     #[test]

@@ -20,12 +20,22 @@ Download the archive for your platform from [Releases](https://github.com/codeme
 
 You can also open files from the command line (`feditor path/to/file`; when the file does not exist yet, a blank document opens with the tab named after it and marked unsaved, and the file is created when you save) or drag files from the file manager into the window (several at once, one tab each). Dropping a **folder** shows the "Open file" dialog starting in that folder. Dropping files or folders onto a **terminal** pastes their paths at the cursor instead (several are separated by spaces; a path with spaces or special characters is quoted by that shell's rules) and does not open tabs. See the [changelog](CHANGELOG.en.md) for what changed in each version.
 
-**Send text or keys to a terminal from the command line**: `feditor --send` (`--send` must come first) hands the content to the running FEditor, which feeds it to the chosen terminal (it neither raises the window nor changes the focus or the tab being shown). It is meant for scripts, other programs and other terminals, for example to give the Claude Code in one terminal a command produced elsewhere.
+**Work with terminals from the command line**: everything lives under `feditor terminal`, and every subcommand has its own `--help` (for example `feditor terminal send --help`).
+
+| Subcommand | Purpose |
+|---|---|
+| `feditor terminal send` | Send text or keys to a terminal |
+| `feditor terminal new` | Open a new terminal (optionally sending content) |
+| `feditor terminal name ID` | Look up a terminal's current name from its id |
+| `feditor terminal list` | List all terminals (id, name, folder) |
+
+> As the first word, `terminal` is always the subcommand, whatever files the folder contains. To open a file that happens to be named `terminal`, write `feditor ./terminal` or `feditor -- terminal`; files opened from the file manager or Finder arrive as full paths and are not affected. The old `--send` and `--new-terminal` flags have been removed (typing one points you to the new form).
+
+**Send text or keys to a terminal from the command line**: `feditor terminal send` hands the content to the running FEditor, which feeds it to the chosen terminal (it neither raises the window nor changes the focus or the tab being shown). It is meant for scripts, other programs and other terminals, for example to give the Claude Code in one terminal a command produced elsewhere.
 
 | Option | Description |
 |---|---|
-| `-t NAME`, `--terminal NAME` | The terminal's name: the first part of its tab label, the default "Terminal 2" or the name you gave it (case-insensitive; a default name can also be written as just the number `2`). Without it, the current terminal is used, or the only one if there is just one |
-| `-i ID`, `--id ID` | Choose the destination by the terminal's **id** (`7` or `#7`). Ids are unique and do not change when a terminal is renamed; it takes precedence over `-t`. Get it from the `--from` prefix or the `FEDITOR_TERMINAL` environment variable |
+| `-t NAME`, `--terminal NAME` | The terminal's name: the first part of its tab label, the default "Terminal 2" or the name you gave it (case-insensitive; a default name can also be written as just the number `2`). **A name starting with `#` is an id**, for example `-t #7`: ids are unique and do not change when a terminal is renamed; get one from the `--from` prefix, `terminal list` or the `FEDITOR_TERMINAL` environment variable. Without it, the current terminal is used, or the only one if there is just one |
 | `--from` | Prefix the content with `[from NAME #ID] ` so the receiver knows who sent it and how to reply. Only works inside a FEditor terminal (it recognises itself through the `FEDITOR_TERMINAL` environment variable). Always the English word `from`, whatever the interface language |
 | plain text, `--text TEXT` | Typed in as is; no Enter is appended (use `--text` when the text starts with `-`) |
 | `-k KEY`, `--key KEY` | Send a key: `Enter`, `Esc`, `Tab`, `Space`, `Backspace`, `Delete`, `Up` / `Down` / `Left` / `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1`-`F12`, letters and digits, optionally with `Ctrl+`, `Shift+`, `Alt+` (for example `Ctrl+C`) |
@@ -37,39 +47,40 @@ You can also open files from the command line (`feditor path/to/file`; when the 
 Text and keys are sent in the order given on the command line; a newline in text is Enter by default, so lines are submitted one by one (usually what you want for a shell). When the terminal cannot be found, several match the name, or FEditor is not running, the reason is shown (with the names of the existing terminals) and the exit code is 1.
 
 ```text
-feditor --send -t Server "cargo run" -e      # run cargo run in the terminal named "Server"
-feditor --send -t 2 -k Ctrl+C                # interrupt the program running in "Terminal 2"
-feditor --send -t 2 --file prompt.txt --paste -e   # paste a whole file as one multi-line message, then submit
-Get-Content prompt.txt -Raw | feditor --send -t 2 --stdin --paste -e   # the same, read from a pipe
+feditor terminal send -t Server "cargo run" -e      # run cargo run in the terminal named "Server"
+feditor terminal send -t 2 -k Ctrl+C                # interrupt the program running in "Terminal 2"
+feditor terminal send -t 2 --file prompt.txt --paste -e   # paste a whole file as one multi-line message, then submit
+Get-Content prompt.txt -Raw | feditor terminal send -t 2 --stdin --paste -e   # the same, read from a pipe
 ```
 
-> FEditor on Windows is a windowed program: `feditor --send` in PowerShell or cmd does not wait for it to finish, and an error message may appear after the prompt is back; to get the exit code in a script, use `Start-Process -Wait -NoNewWindow`.
+> FEditor on Windows is a windowed program: `feditor terminal send` in PowerShell or cmd does not wait for it to finish, and an error message may appear after the prompt is back; to get the exit code in a script, use `Start-Process -Wait -NoNewWindow`.
 
-**Open a new terminal from the command line**: `feditor --new-terminal` (it must come first) asks the running FEditor to open a new terminal. Like `--send`, it does not raise the window, and the input focus stays in the pane it was in. On success it prints the new terminal's name.
+**Open a new terminal from the command line**: `feditor terminal new` asks the running FEditor to open a new terminal. Like `terminal send`, it does not raise the window, and the input focus stays in the pane it was in. On success it prints the new terminal's name.
 
 | Option | Description |
 |---|---|
 | NAME | Written directly after it; without it the default "Terminal N" is used. Fails if a terminal with that name already exists |
 | `-s SHELL`, `--shell SHELL` | The shell to run (program plus arguments); the default terminal from the settings if omitted |
 | `-d DIR`, `--cwd DIR` | The starting folder; the folder this command is run in if omitted |
-| `--text`, `-k`, `-e`, `--paste`, `-f`, `--stdin`, `--from` | Same as `--send`; the content is sent in order once the terminal is open (plain text here is the name, so use `--text` for text to send) |
+| `--text`, `-k`, `-e`, `--paste`, `-f`, `--stdin`, `--from` | Same as `terminal send`; the content is sent in order once the terminal is open (plain text here is the name, so use `--text` for text to send) |
 
 ```text
-feditor --new-terminal Review                          # just open a terminal
-feditor --new-terminal Server -d ~/code/app --text "cargo run" -e   # open it and run a command
+feditor terminal new Review                          # just open a terminal
+feditor terminal new Server -d ~/code/app --text "cargo run" -e   # open it and run a command
 ```
 
 **Letting terminals talk to each other**: for example the Claude Code in terminal A hands a job to another Claude Code in terminal B, which reports back when done.
 
 ```text
-A: feditor --send --from -t Review "look at src/main.rs" --paste -e
+A: feditor terminal send --from -t Review "look at src/main.rs" --paste -e
                     ↓  B receives: [from Dev #3] look at src/main.rs
-B: feditor --send -i 3 "looked, all fine" --paste -e     ← reply by id, no need to know the name
+B: feditor terminal send -t #3 "looked, all fine" --paste -e     ← reply by id, no need to know the name
 ```
 
 | Command | Purpose |
 |---|---|
-| `feditor --name-of ID` | Look up a terminal's **current name** from its id (up to date even after a rename), for example to find out who `#3` is. For yourself: `feditor --name-of $FEDITOR_TERMINAL` (`$env:FEDITOR_TERMINAL` in PowerShell). Fails if no terminal has that id |
+| `feditor terminal name ID` | Look up a terminal's **current name** from its id (up to date even after a rename), for example to find out who `#3` is. For yourself: `feditor terminal name $FEDITOR_TERMINAL` (`$env:FEDITOR_TERMINAL` in PowerShell). Fails if no terminal has that id |
+| `feditor terminal list` | List all terminals, one per line: `#id`, name, current folder (tab-separated) |
 | `feditor --port PORT` | The port used to talk to other FEditors (1024–65535). Use it to run two FEditors side by side without interference (for example a test build and the release); works in every mode, put it first. The `FEDITOR_PORT` environment variable does the same. Terminals opened by FEditor carry it, so `feditor` commands run inside them find the same FEditor automatically |
 
 > Limits: `FEDITOR_TERMINAL` only exists in terminals **opened after** this change (restart an existing shell); environment variables may not survive ssh or WSL; with several FEditor windows (`-n`), only the one holding the port receives commands. For the protocol and transport details see [Command line and single-instance communication](docs/cli-ipc.en.md).
@@ -242,7 +253,7 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [Customization and settings file](docs/customization.en.md): custom color schemes, custom syntax, the settings file format, font details.
 - [How the editor works](docs/internals.en.md): design and implementation details of the editor area, IME, file watching, sessions, the terminal and more.
 - [What you need to know to build a terminal](docs/terminal-guide.en.md): PTY, escape sequences, input and output, IME and the Windows pitfalls, with debugging tips.
-- [Command line and single-instance communication](docs/cli-ipc.en.md): the protocol behind `--send`, `--new-terminal` and `--name-of`, terminal ids, and alternative transports.
+- [Command line and single-instance communication](docs/cli-ipc.en.md): the protocol behind the `feditor terminal` subcommands, terminal ids, and alternative transports.
 - [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md): transparent title bar, aligning the traffic lights and full screen handling, written so it can be applied to other eframe apps.
 - [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md): folding the title bar into the toolbar, resizing from the window edges, and what it took to make the Snap Layouts flyout appear.
 - [Development guide](docs/development.en.md): project layout, design decisions, building, testing, releasing.

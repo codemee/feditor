@@ -10,8 +10,8 @@
 //! 用戶端 → FEDITOR2 <使用者名稱>
 //! 用戶端 → wait（要等檔案關閉才結束時才有這一行）
 //! 用戶端 → open<TAB><行><TAB><欄><TAB><絕對路徑>（有幾個就幾行；行、欄是 0 表示沒指定）
-//! 用戶端 → send<TAB><終端機名稱，可空>（feditor send：之後接 text<TAB><文字>、key<TAB><按鍵>；文字裡的反斜線、換行、TAB 寫成 \\ \n \r \t）
-//! 用戶端 → to<TAB><目的地的終端機編號>、lookup（只問 to 那個終端機的名稱，回 OK<TAB><名稱>）、paste、from<TAB><送出者的終端機編號>、new<TAB><名稱><TAB><shell><TAB><資料夾>（send 才有；new 是先開新終端機，三個欄位都可以空）
+//! 用戶端 → send<TAB><終端機名稱，可空>（feditor terminal send：之後接 text<TAB><文字>、key<TAB><按鍵>；文字裡的反斜線、換行、TAB 寫成 \\ \n \r \t）
+//! 用戶端 → to<TAB><目的地的終端機編號>、lookup（只問 to 那個終端機的名稱，回 OK<TAB><名稱>）、list（只問現在有哪些終端機，回 OK<TAB>每行「#編號<TAB>名稱<TAB>資料夾」，行與欄的分隔照上面的跳脫）、paste、from<TAB><送出者的終端機編號>、new<TAB><名稱><TAB><shell><TAB><資料夾>（send 才有；new 是先開新終端機，三個欄位都可以空）
 //! 用戶端 → （空行，結束）
 //! 伺服器 → OK（send 是處理完才回；開了新終端機時是 OK<TAB><它的名稱>；失敗回 ERR<TAB><原因>）
 //! 伺服器 → DONE（只有 wait 才有：那些檔案都關閉之後）
@@ -40,7 +40,7 @@ pub fn set_port(port: u16) {
 }
 
 /// 實際用的埠：命令列 `--port` 優先，其次環境變數 `FEDITOR_PORT`（1024 以上的數字），否則 [`DEFAULT_PORT`]。
-/// 這個 FEditor 開的終端機會帶著 `FEDITOR_PORT`，所以從裡面下的 `feditor --send` 等指令會送到同一個 FEditor。
+/// 這個 FEditor 開的終端機會帶著 `FEDITOR_PORT`，所以從裡面下的 `feditor terminal` 指令會送到同一個 FEditor。
 pub fn port() -> u16 {
     match PORT_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
         0 => std::env::var("FEDITOR_PORT")
@@ -53,11 +53,11 @@ pub fn port() -> u16 {
 }
 
 const MAGIC: &str = "FEDITOR2";
-/// `--send` 用另一個開頭：不認得 send 的舊版會把它當成陌生資料直接丟掉（用戶端就知道對方太舊），
+/// `terminal` 系列用另一個開頭：不認得它的舊版會把它當成陌生資料直接丟掉（用戶端就知道對方太舊），
 /// 不會像開檔請求那樣不管內容就回 OK。
 const MAGIC_SEND: &str = "FEDITOR3";
 
-/// 轉交來的一批要開的檔案，或一個 `send`（把文字、按鍵送進終端機）。
+/// 轉交來的一批要開的檔案，或一個 `terminal` 子命令的要求（送內容、開新終端機、查名稱、列清單）。
 pub struct Request {
     pub targets: Vec<Target>,
     /// 對方在等：這些檔案都關閉之後，對 `done` 送一個訊號（或直接丟掉它，表示不用等了）。
@@ -65,7 +65,7 @@ pub struct Request {
     pub send: Option<SendRequest>,
 }
 
-/// `feditor --send` 的請求：處理完（或失敗）把結果丟進 `reply`，對方才會結束並顯示錯誤。
+/// `feditor terminal …` 的請求：處理完（或失敗）把結果丟進 `reply`，對方才會結束並顯示錯誤。
 pub struct SendRequest {
     pub terminal: Option<String>,
     /// 用識別編號指定的目的地（優先於 `terminal`）。
@@ -79,7 +79,9 @@ pub struct SendRequest {
     pub from_uid: Option<u64>,
     /// 只問 `terminal_id` 那個終端機現在的名稱（不送內容）。
     pub lookup: bool,
-    /// 成功時回覆附帶的資訊（開了新終端機就是它的名稱，沒有就是空字串）。
+    /// 只問現在有哪些終端機（不送內容）：每行一個，`#編號⇥名稱⇥資料夾`。
+    pub list: bool,
+    /// 成功時回覆附帶的資訊（開了新終端機或 `lookup` 就是名稱，`list` 是清單，沒有就是空字串）。
     pub reply: mpsc::Sender<Result<String, String>>,
 }
 
@@ -112,8 +114,8 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// `feditor --send`／`--new-terminal`：把文字、按鍵交給執行中的 FEditor。沒有 FEditor 在執行、或對方回報失敗（找不到終端機…）就回傳錯誤訊息。
-/// 成功時回傳對方附帶的資訊（開了新終端機就是它的名稱，否則是空字串）。
+/// `feditor terminal send|new|name|list`：把要求交給執行中的 FEditor。沒有 FEditor 在執行、或對方回報失敗（找不到終端機…）就回傳錯誤訊息。
+/// 成功時回傳對方附帶的資訊（開了新終端機或查名稱是名稱，`list` 是清單，否則是空字串）。
 pub fn send(args: &SendArgs) -> Result<String, String> {
     send_at(port(), args)
 }
@@ -136,6 +138,9 @@ pub fn send_at(port: u16, args: &SendArgs) -> Result<String, String> {
     }
     if args.lookup {
         message.push_str("lookup\n");
+    }
+    if args.list {
+        message.push_str("list\n");
     }
     if let Some(id) = args.terminal_id {
         message.push_str(&format!("to\t{id}\n"));
@@ -189,7 +194,10 @@ pub fn send_at(port: u16, args: &SendArgs) -> Result<String, String> {
     } else if let Some(message) = reply.strip_prefix("ERR\t") {
         Err(unescape(message))
     } else {
-        Err("FEditor 沒有回應（可能是不支援 --send 的舊版，或別的使用者的 FEditor）".to_owned())
+        Err(
+            "FEditor 沒有回應（可能是不支援 terminal 子命令的舊版，或別的使用者的 FEditor）"
+                .to_owned(),
+        )
     }
 }
 
@@ -323,6 +331,7 @@ pub fn serve(
                             new_terminal: args.new_terminal,
                             from_uid: args.from_uid,
                             lookup: args.lookup,
+                            list: args.list,
                             reply: reply_tx,
                         }),
                     };
@@ -432,6 +441,8 @@ fn read_request(stream: TcpStream) -> Option<Parsed> {
             send.as_mut()?.terminal_id = Some(rest.trim().parse().ok()?);
         } else if line == "lookup" {
             send.as_mut()?.lookup = true;
+        } else if line == "list" {
+            send.as_mut()?.list = true;
         } else if let Some(rest) = line.strip_prefix("from\t") {
             send.as_mut()?.from_uid = Some(rest.trim().parse().ok()?);
         } else if let Some(rest) = line.strip_prefix("new\t") {
@@ -822,6 +833,37 @@ mod tests {
         assert!(send.lookup && send.terminal_id == Some(9) && send.items.is_empty());
         send.reply.send(Ok("審查".into())).unwrap();
         assert_eq!(client.join().unwrap(), Ok("審查".to_owned()));
+    }
+
+    #[test]
+    fn list_asks_for_all_terminals_and_the_multi_line_answer_comes_back_intact() {
+        let port = free_port();
+        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+            panic!()
+        };
+        let rx = serve(listener, || {});
+        let client = std::thread::spawn(move || {
+            send_at(
+                port,
+                &SendArgs {
+                    list: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let send = rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .send
+            .unwrap();
+        assert!(send.list && !send.lookup && send.items.is_empty());
+        let answer = "#3\t終端機 2\t\n#9\t伺服器\tC:\\code\\app";
+        send.reply.send(Ok(answer.into())).unwrap();
+        assert_eq!(
+            client.join().unwrap(),
+            Ok(answer.to_owned()),
+            "換行、Tab、反斜線原樣回來"
+        );
     }
 
     #[test]

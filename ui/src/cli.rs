@@ -22,7 +22,7 @@ impl Target {
     }
 }
 
-/// `--send` 要送進終端機的一項東西，依命令列上的順序送。
+/// `terminal send` 要送進終端機的一項東西，依命令列上的順序送。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SendItem {
     /// 文字，當成使用者打的字送進去（換行是 Enter，不會自動在最後補 Enter）；`--paste` 時用括號貼上送。
@@ -35,7 +35,7 @@ pub enum SendItem {
     File(String),
 }
 
-/// `--new-terminal`：要在執行中的 FEditor 開的新終端機。
+/// `terminal new`：要在執行中的 FEditor 開的新終端機。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewTerminal {
     /// 終端機的名稱；沒指定就用預設的「終端機 N」。
@@ -46,26 +46,28 @@ pub struct NewTerminal {
     pub cwd: Option<PathBuf>,
 }
 
-/// `feditor --send` 或 `feditor --new-terminal`：把文字或按鍵送進（或先開）執行中的 FEditor 裡的終端機。
+/// `feditor terminal` 的子命令（send、new、name、list）要交給執行中的 FEditor 的內容。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SendArgs {
     /// 終端機的名稱；沒指定就用目前的終端機。
     pub terminal: Option<String>,
-    /// `-i`／`--id`：用終端機的識別編號指定目的地（不會重名、改名也不變；`--from` 的前綴和 `FEDITOR_TERMINAL` 就是這個編號）。
-    /// 和 `terminal` 同時給的話以編號為準。
+    /// `-t #編號`（或 `terminal name 編號`）：用終端機的識別編號指定（不會重名、改名也不變；`--from` 的前綴和
+    /// `FEDITOR_TERMINAL` 就是這個編號）。和 `terminal` 同時給的話以編號為準。
     pub terminal_id: Option<u64>,
     pub items: Vec<SendItem>,
     /// `--paste`：文字用「括號貼上」送（程式有開括號貼上模式時，換行不會被當成 Enter）。
     pub paste: bool,
-    /// `--new-terminal`：先開一個新終端機，內容（如果有）送進它，不看 `terminal`。
+    /// `terminal new`：先開一個新終端機，內容（如果有）送進它，不看 `terminal`。
     pub new_terminal: Option<NewTerminal>,
     /// `--from`：在送出的內容最前面加上「[from 名稱 #編號] 」。名稱不在命令列上，
     /// 而是靠 FEditor 開終端機時設定的環境變數 [`FROM_ENV`] 認出自己（見 [`SendArgs::resolve_from`]）。
     pub from: bool,
     /// `--from` 認出來的、送出者所在終端機的識別編號。
     pub from_uid: Option<u64>,
-    /// `--name-of 編號`：不送任何東西，只問 `terminal_id` 那個終端機現在叫什麼名字（`--from` 前綴上的 `#編號` 反查名稱）。
+    /// `terminal name 編號`：不送任何東西，只問 `terminal_id` 那個終端機現在叫什麼名字（`--from` 前綴上的 `#編號` 反查名稱）。
     pub lookup: bool,
+    /// `terminal list`：不送任何東西，只問現在有哪些終端機（編號、名稱、資料夾）。
+    pub list: bool,
 }
 
 /// FEditor 開終端機時放進環境變數的、那個終端機的識別編號；`--from` 靠它認出送出者。
@@ -134,6 +136,8 @@ pub struct Args {
     pub targets: Vec<Target>,
     /// `--port`：這次用哪個埠和別的 FEditor 溝通（測試時避開正式版）；沒指定就用 `FEDITOR_PORT` 或預設。
     pub port: Option<u16>,
+    /// 要求某個子命令的說明（`feditor terminal send --help`）：直接是那段說明文字，印出來就結束。
+    pub help_for: Option<&'static str>,
 }
 
 /// `--port` 的值：1024 到 65535 的數字。
@@ -145,8 +149,10 @@ fn parse_port(text: &str) -> Result<u16, String> {
         .ok_or_else(|| format!("--port 要接 1024 到 65535 的數字：{text}"))
 }
 
+/// 全部的說明（`feditor --help`）。
 pub const USAGE: &str = "\
 用法：feditor [選項] [檔案[:行[:欄]]]…
+      feditor terminal <子命令> …
 
 選項：
   -n, --new-window   開新視窗，不交給已經開著的視窗
@@ -159,52 +165,159 @@ pub const USAGE: &str = "\
 
 檔名後面可以接 :行 或 :行:欄，開啟後跳到那個位置，例如 feditor src/main.rs:120:5
 
-把文字或按鍵送進終端機（--send 要放在第一個）：
-  feditor --send [-t 名稱] [-e] [-k 按鍵]… [--paste] [--stdin] [文字]…
-      送進執行中的 FEditor 的終端機（不會把視窗叫到前面）。
-
-      -t, --terminal 名稱   終端機的名稱（分頁上最前面那段：預設的「終端機 2」或自己取的名字；
-                            預設名稱也可以只寫編號 2）。沒指定時用目前的終端機，
-                            只有一個終端機時就是它
-      -i, --id 編號         用終端機的識別編號指定（不會重名、改名也不變）；--from 的前綴會附上送出者的編號，
-                            回覆時用 feditor --send -i 編號 就好。編號可以寫成 7 或 #7，優先於 -t
-      --text 文字           明確指定一段文字（文字以 - 開頭時用）；直接寫的文字也一樣
-      -k, --key 按鍵        送一個按鍵，例如 Enter、Esc、Tab、Up、Ctrl+C、Alt+B、F5
-      -e, --enter           送 Enter，等於 -k Enter
-      --paste               文字用「括號貼上」送：多行文字的換行不會被當成 Enter
-                            （Claude Code 這類互動程式適用；要送出再加 -e）
-      -f, --file 檔案       把檔案的內容當成文字送（最後一個換行去掉），例如 feditor --send -f 提示.txt --paste -e
-      --stdin               從標準輸入讀文字（最後一個換行去掉），
-                            例如 Get-Content 檔案 -Raw | feditor --send --stdin --paste -e
-      --from                在送出的內容最前面加上「[from 終端機名稱 #編號] 」（固定是英文 from，不隨語言變），讓對方知道是哪個終端機送的、怎麼回覆。
-                            只能在 FEditor 的終端機裡用（靠環境變數 FEDITOR_TERMINAL 認出自己）
-      文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
-        feditor --send -t 伺服器 \"cargo run\" -e
-        feditor --send -t 2 -k Ctrl+C
-        feditor --send --from -t 審查 \"請看一下 src/main.rs\" --paste -e
-
-用編號反查終端機的名稱：
-  feditor --name-of 編號
-      印出那個終端機現在的名稱（改過名也是最新的）。編號可以寫成 7 或 #7，
-      例如收到「[from 審查 #7]」想知道 #7 是誰。自己的名稱：feditor --name-of $FEDITOR_TERMINAL
-      （PowerShell 是 $env:FEDITOR_TERMINAL）。找不到那個編號就失敗。
-
-開新終端機（--new-terminal 要放在第一個）：
-  feditor --new-terminal [名稱] [-s shell] [-d 資料夾] [送出的選項]…
-      在執行中的 FEditor 開一個新終端機，不會把視窗叫到前面，輸入焦點也留在原來的地方。
-      成功時印出新終端機的名稱，之後可以用 feditor --send -t 名稱 送東西進去。
-
-      名稱                  終端機的名稱；沒寫就是預設的「終端機 N」。已經有同名的終端機會失敗
-      -s, --shell shell     要執行的 shell（程式加參數）；沒寫用設定裡的預設終端機
-      -d, --cwd 資料夾      起始資料夾；沒寫就是這個指令所在的資料夾
-      --text、-k、-e、--paste、-f、--stdin、--from 的用法和 --send 一樣：開好之後依序送進去
-      例如：
-        feditor --new-terminal 伺服器 -d ~/code/app --text \"cargo run\" -e
+操作執行中的 FEditor 的終端機：
+  feditor terminal send [選項] [文字]…   把文字或按鍵送進終端機
+  feditor terminal new [名稱] [選項]…    開新終端機（可以順便送內容）
+  feditor terminal name 編號             用編號反查終端機現在的名稱
+  feditor terminal list                  列出所有終端機（編號、名稱、資料夾）
+  各子命令的說明：feditor terminal send --help（new、name、list 一樣）
+  要開檔名剛好是 terminal 的檔案時，寫 ./terminal 或 -- terminal。
 ";
+
+/// `feditor terminal --help`：子命令一覽。
+pub const TERMINAL_USAGE: &str = "\
+用法：feditor terminal <子命令> [選項]…
+
+操作執行中的 FEditor 的終端機（不會把視窗叫到前面）：
+  send [選項] [文字]…   把文字或按鍵送進終端機
+  new [名稱] [選項]…    開新終端機（可以順便送內容）
+  name 編號             用編號反查終端機現在的名稱
+  list                  列出所有終端機（編號、名稱、資料夾）
+
+各子命令的說明：feditor terminal send --help（new、name、list 一樣）。
+終端機用名稱（-t 名稱）或識別編號（-t #7）指定；FEditor 開的每個終端機都有環境變數
+FEDITOR_TERMINAL（它自己的編號）。--port 埠 可以放在最前面或任何選項之間。
+";
+
+pub const SEND_USAGE: &str = "\
+用法：feditor terminal send [選項] [文字]…
+
+把文字或按鍵送進執行中的 FEditor 的終端機（不會把視窗叫到前面，也不改變焦點與顯示的分頁）。
+
+選項：
+  -t, --terminal 名稱   終端機的名稱（分頁上最前面那段：預設的「終端機 2」或自己取的名字；
+                        預設名稱也可以只寫編號 2）。名稱前面加 # 是識別編號，例如 -t #7
+                        （不會重名、改名也不變）。沒指定時用目前的終端機，
+                        只有一個終端機時就是它
+  --text 文字           明確指定一段文字（文字以 - 開頭時用）；直接寫的文字也一樣
+  -k, --key 按鍵        送一個按鍵，例如 Enter、Esc、Tab、Up、Ctrl+C、Alt+B、F5
+  -e, --enter           送 Enter，等於 -k Enter
+  --paste               文字用「括號貼上」送：多行文字的換行不會被當成 Enter
+                        （Claude Code 這類互動程式適用；要送出再加 -e）
+  -f, --file 檔案       把檔案的內容當成文字送（最後一個換行去掉）
+  --stdin               從標準輸入讀文字（最後一個換行去掉），
+                        例如 Get-Content 檔案 -Raw | feditor terminal send --stdin --paste -e
+  --from                在送出的內容最前面加上「[from 終端機名稱 #編號] 」（固定是英文 from，不隨語言變），
+                        讓對方知道是誰送的、怎麼回覆。只能在 FEditor 的終端機裡用
+                        （靠環境變數 FEDITOR_TERMINAL 認出自己）
+  --port 埠             和其他 FEditor 溝通用的埠
+
+文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
+  feditor terminal send -t 伺服器 \"cargo run\" -e
+  feditor terminal send -t 2 -k Ctrl+C
+  feditor terminal send --from -t 審查 \"請看一下 src/main.rs\" --paste -e
+  feditor terminal send -t #7 \"收到\" -e
+";
+
+pub const NEW_USAGE: &str = "\
+用法：feditor terminal new [名稱] [選項]…
+
+在執行中的 FEditor 開一個新終端機，不會把視窗叫到前面，輸入焦點也留在原來的地方。
+成功時印出新終端機的名稱，之後可以用 feditor terminal send -t 名稱 送東西進去。
+
+  名稱                  終端機的名稱；沒寫就是預設的「終端機 N」。已經有同名的終端機會失敗
+  -s, --shell shell     要執行的 shell（程式加參數）；沒寫用設定裡的預設終端機
+  -d, --cwd 資料夾      起始資料夾；沒寫就是這個指令所在的資料夾
+  --text、-k、-e、--paste、-f、--stdin、--from 的用法和 feditor terminal send 一樣：
+                        開好之後依序送進去（這裡直接寫的文字是名稱，要送的文字用 --text）
+  --port 埠             和其他 FEditor 溝通用的埠
+
+例如：
+  feditor terminal new 審查
+  feditor terminal new 伺服器 -d ~/code/app --text \"cargo run\" -e
+";
+
+pub const NAME_USAGE: &str = "\
+用法：feditor terminal name 編號
+
+用編號反查終端機現在的名稱（改過名也是最新的）。編號可以寫成 7 或 #7，
+例如收到「[from 審查 #7]」想知道 #7 是誰。找不到那個編號就失敗。
+自己的名稱：feditor terminal name $FEDITOR_TERMINAL（PowerShell 是 $env:FEDITOR_TERMINAL）。
+";
+
+pub const LIST_USAGE: &str = "\
+用法：feditor terminal list
+
+列出執行中的 FEditor 裡所有的終端機，每行一個，用 Tab 分隔：#編號、名稱、目前資料夾。
+編號可以用在 feditor terminal send -t #編號。
+";
+
+/// `feditor terminal` 的子命令。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Send,
+    New,
+    Name,
+    List,
+}
+
+impl Mode {
+    fn usage(self) -> &'static str {
+        match self {
+            Mode::Send => SEND_USAGE,
+            Mode::New => NEW_USAGE,
+            Mode::Name => NAME_USAGE,
+            Mode::List => LIST_USAGE,
+        }
+    }
+
+    /// 錯誤訊息裡的名稱。
+    fn label(self) -> &'static str {
+        match self {
+            Mode::Send => "terminal send",
+            Mode::New => "terminal new",
+            Mode::Name => "terminal name",
+            Mode::List => "terminal list",
+        }
+    }
+}
 
 /// 解析 `args`（不含程式名稱）。不認得的選項回傳錯誤訊息。
 pub fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args, String> {
     parse_with(args, |p| p.exists())
+}
+
+/// `text` 是 `--port` 或 `--port=埠` 就把埠記進 `out`（必要時從 `args` 取值），回傳有沒有處理。
+fn take_port(
+    text: &str,
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<bool, String> {
+    if text == "--port" {
+        let value = args.next().ok_or("--port 後面要接值")?;
+        out.port = Some(parse_port(&value.to_string_lossy())?);
+    } else if let Some(value) = text.strip_prefix("--port=") {
+        out.port = Some(parse_port(value)?);
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// 以前版本的 `--send` 等旗標已經移除：不認得時提示新的寫法。
+fn unknown_option(text: &str) -> String {
+    let hint = match text {
+        "--send" => Some("terminal send"),
+        "--new-terminal" => Some("terminal new"),
+        "--name-of" => Some("terminal name"),
+        _ => None,
+    };
+    match hint {
+        Some(new) => {
+            format!("不認得的選項：{text}（已改成 feditor {new}，見 feditor terminal --help）")
+        }
+        None => format!("不認得的選項：{text}"),
+    }
 }
 
 fn parse_with(
@@ -217,73 +330,37 @@ fn parse_with(
     // 最前面的 --port 埠（或 --port=埠）：後面接哪種模式都適用
     while let Some(arg) = args.peek() {
         let text = arg.to_string_lossy().into_owned();
-        if text == "--port" {
-            args.next();
-            let value = args.next().ok_or("--port 後面要接值")?;
-            out.port = Some(parse_port(&value.to_string_lossy())?);
-        } else if let Some(value) = text.strip_prefix("--port=") {
-            out.port = Some(parse_port(value)?);
-            args.next();
-        } else {
+        if !text.starts_with("--port") {
             break;
         }
-    }
-    // 第一個參數是 --name-of：用終端機的編號反查它現在的名稱，只接一個編號
-    if args.peek().is_some_and(|a| a == "--name-of") {
         args.next();
-        let id = args
-            .next()
-            .ok_or("--name-of 後面要接終端機的編號")?
-            .to_string_lossy()
-            .into_owned();
-        if let Some(extra) = args.next() {
-            return Err(format!(
-                "--name-of 只接一個編號：{}",
-                extra.to_string_lossy()
-            ));
+        if !take_port(&text, &mut args, &mut out)? {
+            return Err(unknown_option(&text));
         }
-        out.send = Some(SendArgs {
-            terminal_id: Some(
-                id.trim()
-                    .trim_start_matches('#')
-                    .parse()
-                    .map_err(|_| format!("--name-of 要接終端機的編號（數字）：{id}"))?,
-            ),
-            lookup: true,
-            ..Default::default()
-        });
-        return Ok(out);
     }
-    // 第一個參數是 --send：把文字、按鍵送進終端機，後面的參數都是 --send 的
-    // 第一個參數是 --new-terminal：開新終端機（可以順便送內容），後面的參數都是它的
-    if let Some(new_mode) = args.peek().and_then(|a| match a.to_str() {
-        Some("--send") => Some(false),
-        Some("--new-terminal") => Some(true),
-        _ => None,
-    }) {
+    // 第一個參數是 `terminal`：一律是子命令（和目前資料夾裡有沒有同名的檔案無關）。
+    // 要開叫 terminal 的檔案，寫 ./terminal 或 -- terminal。系統（檔案總管、Finder、檔案管理員）
+    // 轉交來的都是完整路徑，不會是單獨的 `terminal`。叫 send 的檔案維持是檔案。
+    if args.peek().is_some_and(|a| a == "terminal") {
         args.next();
-        out.send = Some(parse_send(args, new_mode, &mut out.port)?);
+        parse_terminal(&mut args, &mut out)?;
         return Ok(out);
     }
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         if !only_files && text.starts_with('-') && text.len() > 1 {
+            if take_port(&text, &mut args, &mut out)? {
+                continue;
+            }
             match text.as_ref() {
                 "--" => only_files = true,
-                "--port" => {
-                    let value = args.next().ok_or("--port 後面要接值")?;
-                    out.port = Some(parse_port(&value.to_string_lossy())?);
-                }
-                t if t.starts_with("--port=") => {
-                    out.port = Some(parse_port(&t["--port=".len()..])?);
-                }
                 "-n" | "--new-window" => out.new_window = true,
                 "-w" | "--wait" => out.wait = true,
                 "-h" | "--help" => out.help = true,
                 "-v" | "--version" => out.version = true,
                 // macOS 從 Finder 啟動舊式程式時會帶這個，不是檔名
                 t if t.starts_with("-psn_") => {}
-                t => return Err(format!("不認得的選項：{t}")),
+                t => return Err(unknown_option(t)),
             }
             continue;
         }
@@ -293,18 +370,114 @@ fn parse_with(
     Ok(out)
 }
 
-/// 解析 `--send`（`new_mode` 為假）或 `--new-terminal`（`new_mode` 為真）後面的參數。
-/// `--new-terminal` 直接寫的文字是終端機的名稱（要送的文字用 `--text`），不能用 `-t`；
+/// `feditor terminal` 後面：子命令（`send`、`new`、`name`、`list`）。沒有子命令或 `-h`／`--help`／`help` 是顯示一覽。
+fn parse_terminal(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<(), String> {
+    let sub = loop {
+        let Some(arg) = args.next() else {
+            out.help_for = Some(TERMINAL_USAGE);
+            return Ok(());
+        };
+        // `feditor terminal --port 5000 list`：子命令前面也可以給 --port
+        if !take_port(&arg.to_string_lossy(), args, out)? {
+            break arg;
+        }
+    };
+    let mode = match sub.to_str() {
+        Some("send") => Mode::Send,
+        Some("new") => Mode::New,
+        Some("name") => Mode::Name,
+        Some("list") => Mode::List,
+        Some("-h" | "--help" | "help") => {
+            out.help_for = Some(TERMINAL_USAGE);
+            return Ok(());
+        }
+        _ => {
+            return Err(format!(
+                "terminal 沒有這個子命令：{}（可用：send、new、name、list；feditor terminal --help 有說明）",
+                sub.to_string_lossy()
+            ));
+        }
+    };
+    match mode {
+        Mode::Send | Mode::New => {
+            let send = parse_send(mode, args, out)?;
+            // 要求說明（--help）時不執行任何動作
+            if out.help_for.is_none() {
+                out.send = Some(send);
+            }
+        }
+        Mode::Name | Mode::List => {
+            if let Some(send) = parse_lookup(mode, args, out)? {
+                out.send = Some(send);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 解析 `terminal name 編號`、`terminal list`。要求說明時回傳 `None`。
+fn parse_lookup(
+    mode: Mode,
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<Option<SendArgs>, String> {
+    let label = mode.label();
+    let mut id: Option<String> = None;
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy().into_owned();
+        if take_port(&text, args, out)? {
+            continue;
+        }
+        if text == "-h" || text == "--help" {
+            out.help_for = Some(mode.usage());
+            return Ok(None);
+        }
+        if text.starts_with('-') && text.len() > 1 {
+            return Err(format!("{label} 不認得的選項：{text}"));
+        }
+        if mode == Mode::List {
+            return Err(format!("{label} 不接參數：{text}"));
+        }
+        if id.replace(text.clone()).is_some() {
+            return Err(format!("{label} 只接一個編號：{text}"));
+        }
+    }
+    if mode == Mode::List {
+        return Ok(Some(SendArgs {
+            list: true,
+            ..Default::default()
+        }));
+    }
+    let id = id.ok_or_else(|| format!("{label} 後面要接終端機的編號"))?;
+    let uid =
+        parse_terminal_id(&id).ok_or_else(|| format!("{label} 要接終端機的編號（數字）：{id}"))?;
+    Ok(Some(SendArgs {
+        terminal_id: Some(uid),
+        lookup: true,
+        ..Default::default()
+    }))
+}
+
+/// 終端機的識別編號：`7` 或 `#7`。
+fn parse_terminal_id(text: &str) -> Option<u64> {
+    text.trim().trim_start_matches('#').parse().ok()
+}
+
+/// 解析 `terminal send`（`mode` 是 `Send`）或 `terminal new`（`New`）後面的參數。
+/// `new` 直接寫的文字是終端機的名稱（要送的文字用 `--text`），不能用 `-t`；
 /// 它也不要求有內容，可以只開終端機。
 fn parse_send(
-    args: impl Iterator<Item = std::ffi::OsString>,
-    new_mode: bool,
-    port: &mut Option<u16>,
+    mode: Mode,
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
 ) -> Result<SendArgs, String> {
-    let mut out = SendArgs::default();
+    let new_mode = mode == Mode::New;
+    let label = mode.label();
+    let mut send = SendArgs::default();
     let mut new = new_mode.then(NewTerminal::default);
-    let who = if new_mode { "--new-terminal" } else { "--send" };
-    let mut args = args;
     let mut literal = false; // `--` 之後都是文字（或名稱）
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy().into_owned();
@@ -312,12 +485,15 @@ fn parse_send(
             match new.as_mut() {
                 Some(n) if n.name.is_some() => {
                     return Err(format!(
-                        "--new-terminal 只能有一個名稱（要送的文字請用 --text）：{text}"
+                        "{label} 只能有一個名稱（要送的文字請用 --text）：{text}"
                     ));
                 }
                 Some(n) => n.name = Some(text),
-                None => out.items.push(SendItem::Text(text)),
+                None => send.items.push(SendItem::Text(text)),
             }
+            continue;
+        }
+        if take_port(&text, args, out)? {
             continue;
         }
         let mut value = |name: &str| {
@@ -327,24 +503,21 @@ fn parse_send(
         };
         match text.as_str() {
             "--" => literal = true,
-            "--port" => *port = Some(parse_port(&value(&text)?)?),
-            t if t.starts_with("--port=") => *port = Some(parse_port(&t["--port=".len()..])?),
+            "-h" | "--help" => {
+                out.help_for = Some(mode.usage());
+                return Ok(SendArgs::default());
+            }
             "-t" | "--terminal" if new_mode => {
-                return Err("--new-terminal 不能用 -t：名稱直接寫在後面".to_owned());
+                return Err("terminal new 不能用 -t：名稱直接寫在後面".to_owned());
             }
-            "-i" | "--id" if new_mode => {
-                return Err("--new-terminal 不能用 --id：新終端機的編號是開好之後才有的".to_owned());
+            // `-t #7` 是識別編號，其他是名稱
+            "-t" | "--terminal" => {
+                let wanted = value(&text)?;
+                match wanted.trim().strip_prefix('#').and_then(parse_terminal_id) {
+                    Some(uid) => send.terminal_id = Some(uid),
+                    None => send.terminal = Some(wanted),
+                }
             }
-            "-i" | "--id" => {
-                let id = value(&text)?;
-                out.terminal_id = Some(
-                    id.trim()
-                        .trim_start_matches('#')
-                        .parse()
-                        .map_err(|_| format!("--id 要接終端機的編號（數字）：{id}"))?,
-                );
-            }
-            "-t" | "--terminal" => out.terminal = Some(value(&text)?),
             "-s" | "--shell" if new_mode => {
                 let shell = value(&text)?;
                 new.as_mut().expect("new_mode").shell = Some(shell);
@@ -353,29 +526,29 @@ fn parse_send(
                 let dir = value(&text)?;
                 new.as_mut().expect("new_mode").cwd = Some(PathBuf::from(dir));
             }
-            "--from" => out.from = true,
-            "--text" => out.items.push(SendItem::Text(value(&text)?)),
+            "--from" => send.from = true,
+            "--text" => send.items.push(SendItem::Text(value(&text)?)),
             "-k" | "--key" => {
                 let key = value(&text)?;
                 crate::terminal::parse_key(&key)?;
-                out.items.push(SendItem::Key(key));
+                send.items.push(SendItem::Key(key));
             }
-            "-e" | "--enter" => out.items.push(SendItem::Key("Enter".to_owned())),
-            "--paste" => out.paste = true,
-            "--stdin" => out.items.push(SendItem::Stdin),
-            "-f" | "--file" => out.items.push(SendItem::File(value(&text)?)),
+            "-e" | "--enter" => send.items.push(SendItem::Key("Enter".to_owned())),
+            "--paste" => send.paste = true,
+            "--stdin" => send.items.push(SendItem::Stdin),
+            "-f" | "--file" => send.items.push(SendItem::File(value(&text)?)),
             t => {
                 return Err(format!(
-                    "{who} 不認得的選項：{t}（文字以 - 開頭時請用 --text）"
+                    "{label} 不認得的選項：{t}（文字以 - 開頭時請用 --text）"
                 ));
             }
         }
     }
-    if new.is_none() && out.items.is_empty() {
-        return Err("--send 要至少給一段文字、一個按鍵或 --stdin".to_owned());
+    if new.is_none() && send.items.is_empty() {
+        return Err(format!("{label} 要至少給一段文字、一個按鍵或 --stdin"));
     }
-    out.new_terminal = new;
-    Ok(out)
+    send.new_terminal = new;
+    Ok(send)
 }
 
 /// 單一個參數／路徑字串拆成檔案與位置（用實際的檔案系統判斷檔案存不存在）。
@@ -446,7 +619,8 @@ mod tests {
     fn send_parses_terminal_text_and_keys_in_order() {
         let a = run(
             &[
-                "--send",
+                "terminal",
+                "send",
                 "-t",
                 "伺服器",
                 "cargo run",
@@ -472,30 +646,128 @@ mod tests {
         );
         assert!(a.targets.is_empty());
         // `--` 之後都是文字
-        let send = run(&["--send", "--", "-k"], &[]).unwrap().send.unwrap();
+        let send = run(&["terminal", "send", "--", "-k"], &[])
+            .unwrap()
+            .send
+            .unwrap();
         assert_eq!(send.items, vec![SendItem::Text("-k".into())]);
     }
 
     #[test]
     fn send_rejects_bad_input_and_only_the_first_argument_makes_it_a_send() {
-        assert!(run(&["--send"], &[]).is_err(), "沒有內容");
+        assert!(run(&["terminal", "send"], &[]).is_err(), "沒有內容");
         assert!(
-            run(&["--send", "-k", "Nonsense"], &[]).is_err(),
+            run(&["terminal", "send", "-k", "Nonsense"], &[]).is_err(),
             "不認得的按鍵"
         );
-        assert!(run(&["--send", "-t"], &[]).is_err(), "缺值");
-        assert!(run(&["--send", "--bogus", "x"], &[]).is_err());
-        // 單獨的 send 現在只是檔名
+        assert!(run(&["terminal", "send", "-t"], &[]).is_err(), "缺值");
+        assert!(run(&["terminal", "send", "--bogus", "x"], &[]).is_err());
+        // 單獨的 send 只是檔名
         let a = run(&["send"], &[]).unwrap();
         assert!(a.send.is_none() && a.targets == vec![Target::plain("send")]);
-        // --send 不是第一個參數：不認得的選項
-        assert!(run(&["a.txt", "--send"], &[]).is_err());
+    }
+
+    #[test]
+    fn terminal_is_a_subcommand_only_as_the_first_word_and_never_depends_on_files() {
+        // 不管資料夾裡有沒有叫 terminal 的檔案，第一個字就是子命令
+        for existing in [&[][..], &["terminal"], &["terminal", "send"]] {
+            let a = run(&["terminal", "list"], existing).unwrap();
+            assert!(a.send.is_some_and(|s| s.list) && a.targets.is_empty());
+        }
+        // 要開叫 terminal 的檔案：加路徑，或用 --
+        let a = run(&["./terminal"], &["./terminal"]).unwrap();
+        assert!(a.send.is_none() && a.targets == vec![Target::plain("./terminal")]);
+        let a = run(&["--", "terminal"], &[]).unwrap();
+        assert!(a.send.is_none() && a.targets == vec![Target::plain("terminal")]);
+        // 系統（檔案總管、Finder、檔案管理員）傳來的是完整路徑
+        for path in [r"C:\x\terminal", "/Users/me/terminal", r"C:\Apps\send"] {
+            let a = run(&[path], &[]).unwrap();
+            assert!(
+                a.send.is_none() && a.targets == vec![Target::plain(path)],
+                "{path}"
+            );
+        }
+        // 不是第一個字：只是另一個檔名
+        let a = run(&["a.txt", "terminal", "list"], &[]).unwrap();
+        assert!(a.send.is_none());
+        assert_eq!(a.targets.len(), 3);
+        // --port 在前面不影響
+        let a = run(&["--port", "50000", "terminal", "list"], &[]).unwrap();
+        assert!(a.send.is_some_and(|s| s.list) && a.port == Some(50000));
+    }
+
+    #[test]
+    fn the_old_flags_are_gone_and_the_error_points_to_the_new_form() {
+        for (old, new) in [
+            ("--send", "terminal send"),
+            ("--new-terminal", "terminal new"),
+            ("--name-of", "terminal name"),
+        ] {
+            let e = run(&[old, "x"], &[]).unwrap_err();
+            assert!(e.contains(old) && e.contains(new), "{e}");
+        }
+        assert!(
+            !run(&["--nope"], &[]).unwrap_err().contains("已改成"),
+            "別的選項不亂提示"
+        );
+    }
+
+    #[test]
+    fn subcommand_help_and_unknown_subcommands() {
+        let a = run(&["terminal"], &[]).unwrap();
+        assert_eq!(a.help_for, Some(TERMINAL_USAGE));
+        assert_eq!(
+            run(&["terminal", "--help"], &[]).unwrap().help_for,
+            Some(TERMINAL_USAGE)
+        );
+        assert_eq!(
+            run(&["terminal", "help"], &[]).unwrap().help_for,
+            Some(TERMINAL_USAGE)
+        );
+        for (sub, usage) in [
+            ("send", SEND_USAGE),
+            ("new", NEW_USAGE),
+            ("name", NAME_USAGE),
+            ("list", LIST_USAGE),
+        ] {
+            let a = run(&["terminal", sub, "--help"], &[]).unwrap();
+            assert_eq!(a.help_for, Some(usage), "{sub}");
+            assert!(a.send.is_none() && a.targets.is_empty());
+            assert_eq!(
+                run(&["terminal", sub, "-h"], &[]).unwrap().help_for,
+                Some(usage)
+            );
+        }
+        let e = run(&["terminal", "bogus"], &[]).unwrap_err();
+        assert!(
+            e.starts_with("terminal ") && e.contains("send、new、name、list"),
+            "{e}"
+        );
+        // 一般的 -h 還是顯示全部
+        let a = run(&["-h"], &[]).unwrap();
+        assert!(a.help && a.help_for.is_none());
+    }
+
+    #[test]
+    fn list_takes_no_arguments() {
+        let send = run(&["terminal", "list"], &[]).unwrap().send.unwrap();
+        assert!(send.list && !send.lookup && send.items.is_empty());
+        assert!(run(&["terminal", "list", "x"], &[]).is_err());
+        assert!(run(&["terminal", "list", "--bogus"], &[]).is_err());
     }
 
     #[test]
     fn paste_stdin_and_file_options_are_resolved_before_sending() {
         let send = run(
-            &["--send", "--paste", "--stdin", "-e", "--file", "提示.txt"],
+            &[
+                "terminal",
+                "send",
+                "--paste",
+                "--stdin",
+                "-e",
+                "--file",
+                "提示.txt",
+            ],
             &[],
         )
         .unwrap()
@@ -512,9 +784,10 @@ mod tests {
         );
         // 只有 --stdin 或 --file 也算有內容
         assert!(
-            run(&["--send", "--stdin"], &[]).is_ok() && run(&["--send", "-f", "x"], &[]).is_ok()
+            run(&["terminal", "send", "--stdin"], &[]).is_ok()
+                && run(&["terminal", "send", "-f", "x"], &[]).is_ok()
         );
-        assert!(run(&["--send", "--file"], &[]).is_err(), "缺檔名");
+        assert!(run(&["terminal", "send", "--file"], &[]).is_err(), "缺檔名");
         let no_file = |_: &str| -> Result<String, String> { panic!("不該讀檔") };
         let mut send = send;
         send.resolve_inputs(
@@ -581,7 +854,7 @@ mod tests {
     }
     #[test]
     fn new_terminal_takes_a_name_shell_and_folder_and_may_carry_content() {
-        let a = run(&["--new-terminal"], &[]).unwrap();
+        let a = run(&["terminal", "new"], &[]).unwrap();
         let send = a.send.unwrap();
         assert_eq!(send.new_terminal, Some(NewTerminal::default()));
         assert!(
@@ -590,7 +863,8 @@ mod tests {
         );
         let send = run(
             &[
-                "--new-terminal",
+                "terminal",
+                "new",
                 "伺服器",
                 "-s",
                 "pwsh -NoLogo",
@@ -622,20 +896,18 @@ mod tests {
             ]
         );
         assert!(send.from && send.terminal.is_none());
-        // 名稱只能一個；-t 不能用；--shell／--cwd 只屬於 --new-terminal
-        assert!(run(&["--new-terminal", "a", "b"], &[]).is_err());
-        assert!(run(&["--new-terminal", "-t", "a"], &[]).is_err());
-        assert!(run(&["--send", "-s", "x", "文字"], &[]).is_err());
-        assert!(run(&["--send", "--cwd", "x", "文字"], &[]).is_err());
-        assert!(run(&["--new-terminal", "-s"], &[]).is_err(), "缺值");
+        // 名稱只能一個；-t 不能用；--shell／--cwd 只屬於 terminal new
+        assert!(run(&["terminal", "new", "a", "b"], &[]).is_err());
+        assert!(run(&["terminal", "new", "-t", "a"], &[]).is_err());
+        assert!(run(&["terminal", "send", "-s", "x", "文字"], &[]).is_err());
+        assert!(run(&["terminal", "send", "--cwd", "x", "文字"], &[]).is_err());
+        assert!(run(&["terminal", "new", "-s"], &[]).is_err(), "缺值");
         // `--` 之後的是名稱，可以用 - 開頭
-        let send = run(&["--new-terminal", "--", "-x"], &[])
+        let send = run(&["terminal", "new", "--", "-x"], &[])
             .unwrap()
             .send
             .unwrap();
         assert_eq!(send.new_terminal.unwrap().name.as_deref(), Some("-x"));
-        // 不是第一個參數就不認得
-        assert!(run(&["a.txt", "--new-terminal"], &[]).is_err());
     }
 
     #[test]
@@ -649,21 +921,23 @@ mod tests {
             Some(50001)
         );
         assert_eq!(run(&["--port=50002", "-n"], &[]).unwrap().port, Some(50002));
-        // 各種模式：放在最前面，或 --send／--new-terminal 的選項之間
-        let a = run(&["--port", "50003", "--send", "hi"], &[]).unwrap();
+        // 各種模式：放在最前面，或 terminal 子命令的選項之間
+        let a = run(&["--port", "50003", "terminal", "send", "hi"], &[]).unwrap();
         assert_eq!(a.port, Some(50003));
         assert_eq!(a.send.unwrap().items, vec![SendItem::Text("hi".into())]);
         assert_eq!(
-            run(&["--send", "--port", "50004", "hi"], &[]).unwrap().port,
+            run(&["terminal", "send", "--port", "50004", "hi"], &[])
+                .unwrap()
+                .port,
             Some(50004)
         );
         assert_eq!(
-            run(&["--new-terminal", "--port=50005", "名稱"], &[])
+            run(&["terminal", "new", "--port=50005", "名稱"], &[])
                 .unwrap()
                 .port,
             Some(50005)
         );
-        let a = run(&["--port", "50006", "--name-of", "#3"], &[]).unwrap();
+        let a = run(&["--port", "50006", "terminal", "name", "#3"], &[]).unwrap();
         assert_eq!(
             (a.port, a.send.unwrap().terminal_id),
             (Some(50006), Some(3))
@@ -675,7 +949,7 @@ mod tests {
             &["--port", "70000"],
             &["--port"],
             &["--port="],
-            &["--send", "--port", "x", "hi"],
+            &["terminal", "send", "--port", "x", "hi"],
         ] {
             assert!(run(bad, &[]).is_err(), "{bad:?}");
         }
@@ -685,46 +959,69 @@ mod tests {
     }
 
     #[test]
-    fn id_selects_the_destination_by_number_and_beats_the_name() {
-        let send = run(&["--send", "-i", "7", "-t", "伺服器", "hi"], &[])
+    fn t_with_a_hash_is_a_terminal_id_and_anything_else_is_a_name() {
+        let send = run(&["terminal", "send", "-t", "#7", "hi"], &[])
             .unwrap()
             .send
             .unwrap();
-        assert_eq!(send.terminal_id, Some(7));
-        assert_eq!(send.terminal.as_deref(), Some("伺服器"));
-        let send = run(&["--send", "--id", "#12", "-e"], &[])
+        assert_eq!((send.terminal_id, send.terminal), (Some(7), None));
+        let send = run(&["terminal", "send", "--terminal", " #12 ", "-e"], &[])
             .unwrap()
             .send
             .unwrap();
-        assert_eq!(send.terminal_id, Some(12), "# 可以省略也可以寫");
-        assert!(run(&["--send", "-i", "abc", "x"], &[]).is_err(), "不是數字");
-        assert!(run(&["--send", "-i"], &[]).is_err(), "缺值");
-        assert!(run(&["--new-terminal", "-i", "1"], &[]).is_err());
+        assert_eq!(send.terminal_id, Some(12));
+        // 數字（沒有 #）仍是預設名稱的編號；# 後面不是數字就當名稱
+        let send = run(&["terminal", "send", "-t", "2", "hi"], &[])
+            .unwrap()
+            .send
+            .unwrap();
+        assert_eq!(
+            (send.terminal_id, send.terminal.as_deref()),
+            (None, Some("2"))
+        );
+        let send = run(&["terminal", "send", "-t", "#審查", "hi"], &[])
+            .unwrap()
+            .send
+            .unwrap();
+        assert_eq!(
+            (send.terminal_id, send.terminal.as_deref()),
+            (None, Some("#審查"))
+        );
+        // -i 已經移除
+        assert!(run(&["terminal", "send", "-i", "7", "hi"], &[]).is_err());
     }
 
     #[test]
-    fn name_of_takes_exactly_one_terminal_number_as_the_first_argument() {
-        let send = run(&["--name-of", "7"], &[]).unwrap().send.unwrap();
+    fn terminal_name_takes_exactly_one_terminal_number() {
+        let send = run(&["terminal", "name", "7"], &[]).unwrap().send.unwrap();
         assert!(send.lookup && send.terminal_id == Some(7) && send.items.is_empty());
         assert!(!send.from, "不需要在 FEditor 的終端機裡");
-        let send = run(&["--name-of", "#12"], &[]).unwrap().send.unwrap();
+        let send = run(&["terminal", "name", "#12"], &[])
+            .unwrap()
+            .send
+            .unwrap();
         assert_eq!(send.terminal_id, Some(12), "# 可以省略也可以寫");
-        assert!(run(&["--name-of"], &[]).is_err(), "缺編號");
-        assert!(run(&["--name-of", "abc"], &[]).is_err(), "不是數字");
-        assert!(run(&["--name-of", "1", "2"], &[]).is_err(), "只能一個");
-        assert!(run(&["a.txt", "--name-of", "1"], &[]).is_err());
+        assert!(run(&["terminal", "name"], &[]).is_err(), "缺編號");
+        assert!(run(&["terminal", "name", "abc"], &[]).is_err(), "不是數字");
+        assert!(
+            run(&["terminal", "name", "1", "2"], &[]).is_err(),
+            "只能一個"
+        );
     }
 
     #[test]
     fn from_needs_the_terminal_environment_variable() {
-        let mut send = run(&["--send", "--from", "hi"], &[]).unwrap().send.unwrap();
+        let mut send = run(&["terminal", "send", "--from", "hi"], &[])
+            .unwrap()
+            .send
+            .unwrap();
         assert!(send.from && send.from_uid.is_none());
         assert!(send.resolve_from(None).unwrap_err().contains(FROM_ENV));
         assert!(send.resolve_from(Some("abc")).is_err(), "不是數字");
         send.resolve_from(Some(" 42 ")).unwrap();
         assert_eq!(send.from_uid, Some(42));
         // 沒有 --from：不看環境變數
-        let mut plain = run(&["--send", "hi"], &[]).unwrap().send.unwrap();
+        let mut plain = run(&["terminal", "send", "hi"], &[]).unwrap().send.unwrap();
         plain.resolve_from(None).unwrap();
         assert_eq!(plain.from_uid, None);
     }

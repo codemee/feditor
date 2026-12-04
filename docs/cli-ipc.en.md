@@ -2,7 +2,7 @@
 
 [繁體中文](cli-ipc.md)
 
-This page explains how the `feditor` command line talks to a **FEditor that is already running**: handing over files, `--send`, `--new-terminal` and `--name-of` all use the same channel. For how to use them see the [README](../README.en.md); this page covers why it is designed this way, what the protocol looks like, and what the alternatives are.
+This page explains how the `feditor` command line talks to a **FEditor that is already running**: handing over files and `feditor terminal send|new|name|list` all use the same channel. For how to use them see the [README](../README.en.md); this page covers why it is designed this way, what the protocol looks like, and what the alternatives are.
 
 ## Contents
 
@@ -20,7 +20,7 @@ This page explains how the `feditor` command line talks to a **FEditor that is a
 ## 1. Overview
 
 ```
- feditor --send …            the running FEditor
+ feditor terminal send …    the running FEditor
  (command-line process,      ┌───────────────────────────────────┐
   exits right away)          │ background threads: one per       │
         │                    │ connection: read → queue → wait   │
@@ -32,7 +32,7 @@ This page explains how the `feditor` command line talks to a **FEditor that is a
 ```
 
 - **Whoever binds the port first is the primary**: a port can be bound by one process only, so no lock file is needed, and the system releases it when the process ends (even on a crash).
-- **Later processes** cannot bind, so they connect and hand the request to the primary. Handing over files ends right away; `--send` waits until the primary has handled it, so that it can report errors and set the exit code.
+- **Later processes** cannot bind, so they connect and hand the request to the primary. Handing over files ends right away; the `terminal` subcommands wait until the primary has handled it, so that it can report errors and set the exit code.
 - **The UI is never touched from a background thread**: connection threads only read and write; anything that acts on a terminal goes back to the UI thread (`handle_send` in `terminal_pane.rs`).
 
 ## 2. Command-line modes
@@ -42,11 +42,27 @@ The mode is decided by the **first argument** (`--port` is the exception: it may
 | First argument | What it does | Waits for a reply | Content |
 |---|---|---|---|
 | a file path, `-n`, `-w` … | Open files; hand over to a running FEditor | only for `-w` | `open` lines |
-| `--send` | Send text and keys to a terminal | yes | `send` plus content |
-| `--new-terminal` | Open a new terminal, optionally sending content | yes, returns the name | `send` + `new` |
-| `--name-of ID` | Look up a name from an id | yes, returns the name | `send` + `lookup` + `to` |
+| `terminal send` | Send text and keys to a terminal | yes | `send` plus content |
+| `terminal new` | Open a new terminal, optionally sending content | yes, returns the name | `send` + `new` |
+| `terminal name ID` | Look up a name from an id | yes, returns the name | `send` + `lookup` + `to` |
+| `terminal list` | List all terminals | yes, returns the list | `send` + `list` |
 
 Parsing lives in `ui/src/cli.rs`; it touches neither the screen nor the network, so it is unit-testable.
+
+### Subcommands and file names
+
+As the first word (or right after a leading `--port`), `terminal` is **always the subcommand**, whatever files the current folder contains. If the existence of a file changed the meaning of the same command line, a script could silently break just because some folder happens to hold a file with that name, so it is not decided that way.
+
+| You type | Result |
+|---|---|
+| `feditor terminal list` | the subcommand |
+| `feditor ./terminal`, `feditor -- terminal` | opens the file named `terminal` |
+| `feditor send`, `feditor a.txt terminal` | both are file names (only a `terminal` in the first position is the subcommand; `send` is not reserved) |
+| Opening a file from the file manager, Finder or a Linux file manager | A full path arrives (`"feditor.exe" "%1"`, an Apple Event, `%F` in the `.desktop` file), never a bare `terminal` |
+
+Finder sends paths as an Apple Event, and the program calls `parse_target` directly, so it **never goes through command-line parsing**.
+
+The old `--send`, `--new-terminal` and `--name-of` have been removed; typing one gives a hint such as "now feditor terminal send".
 
 ## 3. The protocol
 
@@ -59,15 +75,16 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 | `send⇥name` | Start a send request; the name may be empty |
 | `text⇥text`, `key⇥key` | Content sent in order (`\\ \n \r \t` are escaped; text is split into lines of 4000 characters) |
 | `paste` | Send the text as a bracketed paste |
-| `to⇥id` | Choose the destination by terminal id (takes precedence over the name); with `lookup` it is the id to look up |
+| `to⇥id` | Choose the destination by terminal id (`-t #ID`, takes precedence over the name); with `lookup` it is the id to look up |
 | `from⇥id` | The id of the sender's terminal, to prefix the content |
 | `new⇥name⇥shell⇥dir` | Open a new terminal first (all three fields may be empty) |
 | `lookup` | Only look up the name of the terminal in `to`; send nothing |
+| `list` | Only ask which terminals exist; send nothing |
 
 | Line sent by the server | Meaning |
 |---|---|
 | `OK` | Success |
-| `OK⇥info` | Success with extra information: the name, when a terminal was opened or for `lookup` |
+| `OK⇥info` | Success with extra information: the name, when a terminal was opened or for `lookup`; for `list`, the list (one `#id⇥name⇥folder` per line) |
 | `ERR⇥reason` | Failure; the reason is shown to the user as is |
 | `DONE` | `wait` only: the files are closed |
 
@@ -75,7 +92,7 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 
 ## 4. The life of one request
 
-Take `feditor --send --from -t Review "hello" -e`:
+Take `feditor terminal send --from -t Review "hello" -e`:
 
 ```
 1. cli.rs        parse → SendArgs { terminal: Review, items: [hello, Enter], from: true }
@@ -84,7 +101,7 @@ Take `feditor --send --from -t Review "hello" -e`:
 3. single_instance::send   build the protocol text, connect, wait for the reply
 4. connection thread       read it as a SendRequest, queue it, wake the UI, wait (up to 8 s)
 5. handle_send   a. find the name for from_uid → insert "[from Dev #3] " in front
-                 b. find the destination by -i / -t (or open a new terminal first)
+                 b. find the destination by -t (a name, or #ID) (or open a new terminal first)
                  c. send_input: if the shell has not started yet, keep it in pending_input
 6. reply         OK (or OK⇥name, ERR⇥reason) → the client prints the name or the error, sets the exit code
 ```
@@ -93,7 +110,7 @@ Take `feditor --send --from -t Review "hello" -e`:
 
 - The duplicate-name check happens before opening: `-t NAME` would be ambiguous afterwards.
 - With no folder given, the **client process's current folder** is used (relative paths too), not FEditor's.
-- The new terminal opens in a new pane and takes the focus, so `focus_pane(previous pane)` is called right after: the sender's input focus is not stolen. The window's Focus / Minimized commands are not sent either, the same as `--send`.
+- The new terminal opens in a new pane and takes the focus, so `focus_pane(previous pane)` is called right after: the sender's input focus is not stolen. The window's Focus / Minimized commands are not sent either, the same as `terminal send`.
 - When no pane has room, the reply is `ERR`, rather than only a warning on screen as when acting on the UI.
 
 ## 5. Identifying a terminal
@@ -102,9 +119,9 @@ Take `feditor --send --from -t Review "hello" -e`:
 |---|---|---|---|
 | Name (`-t`) | The user can rename it | Not guaranteed; duplicates possible | Typed by people |
 | Default number (`-t 2`) | Reuses the lowest free number after closing | Unique at any one time | Typed by people |
-| **Id (uid, `-i`)** | Assigned when opened; never reused after closing | Yes | For programs; the `--from` prefix |
+| **Id (uid, `-t #ID`)** | Assigned when opened; never reused after closing | Yes | For programs; the `--from` prefix |
 
-**Why the environment variable holds the id, not the name**: the name can be changed by double-clicking the tab, but a shell's environment variable cannot. With the id, the name is always looked up in FEditor at the time (the `--from` prefix, `--name-of`), so it is right after a rename too.
+**Why the environment variable holds the id, not the name**: the name can be changed by double-clicking the tab, but a shell's environment variable cannot. With the id, the name is always looked up in FEditor at the time (the `--from` prefix, `terminal name`, `terminal list`), so it is right after a rename too.
 
 FEditor sets two environment variables for every terminal it opens (`spawn_with_env` in `terminal.rs`):
 
@@ -145,7 +162,7 @@ Currently it is **TCP on 127.0.0.1 with a fixed port**. Its advantage is one cod
 | **Named pipe** `\\.\pipe\feditor-<user>` | Windows | No port clashes; by default only the same user can connect; no network stack, so no firewall prompt | Not in the standard library: write it with `windows-sys` (already a dependency) or add `interprocess` |
 | **Unix domain socket** `$XDG_RUNTIME_DIR/feditor.sock` | macOS, Linux | Supported directly by the standard library (`UnixListener`); file permissions are the isolation | A crash leaves the socket file behind, so detect a stale one (alive only if connectable; otherwise delete and rebind) |
 | **AF_UNIX on Windows** | Windows 10 1803+ | Same code as on Unix | Not in the standard library, needs a crate such as `uds_windows`; unavailable on older systems |
-| Lock file + polling a file | all | No sockets at all | High latency, polling, and `--send` waiting for a reply is hard; not recommended |
+| Lock file + polling a file | all | No sockets at all | High latency, polling, and `terminal send` waiting for a reply is hard; not recommended |
 
 **Suggested route** (a separate branch, not mixed with the CLI features):
 
@@ -169,7 +186,7 @@ The **smallest change that only lowers the chance of a clash**: move the default
 | ssh and WSL may not carry the variable | Depends on how the remote side accepts environment variables | `export` it by hand on the remote side, or use `-t NAME` |
 | With several FEditor windows (`-n`) only one receives commands | Only the one holding the port listens | Separate them with `--port`; or `--instance` later |
 | The `--from` terminal is in another FEditor window | A uid is unique only inside its own process | Reported as "sender not found"; nothing is sent |
-| `--send` waits for the reply for at most 8 seconds | The UI thread does not handle requests while FEditor shows a dialog | Close the dialog and retry |
+| The `terminal` subcommands wait for the reply for at most 8 seconds | The UI thread does not handle requests while FEditor shows a dialog | Close the dialog and retry |
 
 ---
 

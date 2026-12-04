@@ -20,12 +20,11 @@
 
 也可以用命令列開啟檔案：`feditor 檔案路徑`（指定的檔案還不存在時，會開一份空白文件，分頁用指定的檔名、標成尚未儲存，存檔時才建立檔案），或把檔案從檔案總管拖進視窗（可一次拖多個，各開一個分頁）。拖進**資料夾**時，會以該資料夾為起點顯示「開啟檔案」交談窗。把檔案或資料夾拖到**終端機**上，則是把路徑貼進游標處（多個用空格隔開，含空白或特殊字元的路徑依那個 shell 的規則加引號），不會開成分頁。每個版本改了什麼，請看[更新紀錄](CHANGELOG.md)。
 
-**從命令列把文字或按鍵送進終端機**：`feditor --send`（`--send` 要放在第一個）把內容交給執行中的 FEditor，由它送進指定的終端機（不會把視窗叫到前面，也不改變焦點與顯示的分頁）。給腳本、別的程式或別的終端機用，例如讓一個終端機裡的 Claude Code 收到另一個程式產生的指令。
+**從命令列把文字或按鍵送進終端機**：`feditor terminal send` 把內容交給執行中的 FEditor，由它送進指定的終端機（不會把視窗叫到前面，也不改變焦點與顯示的分頁）。給腳本、別的程式或別的終端機用，例如讓一個終端機裡的 Claude Code 收到另一個程式產生的指令。
 
 | 選項 | 說明 |
 |---|---|
-| `-t 名稱`、`--terminal 名稱` | 終端機的名稱：分頁標籤最前面那段，預設的「終端機 2」或自己取的名字（不分大小寫；預設名稱也可以只寫編號 `2`）。沒指定時用目前的終端機；只有一個終端機時就是它 |
-| `-i 編號`、`--id 編號` | 用終端機的**識別編號**指定目的地（寫 `7` 或 `#7` 都可以）。編號不會重複、改名也不變，優先於 `-t`。編號從 `--from` 的前綴或環境變數 `FEDITOR_TERMINAL` 取得 |
+| `-t 名稱`、`--terminal 名稱` | 終端機的名稱：分頁標籤最前面那段，預設的「終端機 2」或自己取的名字（不分大小寫；預設名稱也可以只寫編號 `2`）。**名稱前面加 `#` 是識別編號**，例如 `-t #7`：編號不會重複、改名也不變，從 `--from` 的前綴、`terminal list` 或環境變數 `FEDITOR_TERMINAL` 取得。沒指定時用目前的終端機；只有一個終端機時就是它 |
 | `--from` | 在送出的內容最前面加上 `[from 名稱 #編號] `，讓收的一方知道是誰送的、怎麼回覆。只能在 FEditor 的終端機裡用（靠環境變數 `FEDITOR_TERMINAL` 認出自己）。固定是英文 `from`，不隨介面語言變 |
 | 直接寫文字、`--text 文字` | 當成打字送進去，不會自動補 Enter（文字以 `-` 開頭時用 `--text`） |
 | `-k 按鍵`、`--key 按鍵` | 送一個按鍵：`Enter`、`Esc`、`Tab`、`Space`、`Backspace`、`Delete`、`Up`／`Down`／`Left`／`Right`、`Home`、`End`、`PageUp`、`PageDown`、`F1`～`F12`、字母數字，可加 `Ctrl+`、`Shift+`、`Alt+`（例如 `Ctrl+C`） |
@@ -37,39 +36,40 @@
 文字與按鍵依命令列上的順序送；文字裡的換行預設是 Enter，一行一行送出（對 shell 通常正是要的）。找不到終端機、名稱符合好幾個、FEditor 沒有在執行時，會顯示原因（附上現有的終端機名稱）並以結束碼 1 結束。
 
 ```text
-feditor --send -t 伺服器 "cargo run" -e      # 在名為「伺服器」的終端機執行 cargo run
-feditor --send -t 2 -k Ctrl+C                # 中斷「終端機 2」裡執行中的程式
-feditor --send -t 2 --file 提示.txt --paste -e   # 把整個檔案當成一則多行訊息貼進去再送出
-Get-Content 提示.txt -Raw | feditor --send -t 2 --stdin --paste -e   # 同上，從管線讀
+feditor terminal send -t 伺服器 "cargo run" -e      # 在名為「伺服器」的終端機執行 cargo run
+feditor terminal send -t 2 -k Ctrl+C                # 中斷「終端機 2」裡執行中的程式
+feditor terminal send -t 2 --file 提示.txt --paste -e   # 把整個檔案當成一則多行訊息貼進去再送出
+Get-Content 提示.txt -Raw | feditor terminal send -t 2 --stdin --paste -e   # 同上，從管線讀
 ```
 
-> Windows 的 FEditor 是視窗程式：在 PowerShell 或 cmd 裡執行 `feditor --send` 不會等它結束，錯誤訊息也可能在提示字元回來之後才出現；要在腳本裡取得結束碼，請用 `Start-Process -Wait -NoNewWindow`。
+> Windows 的 FEditor 是視窗程式：在 PowerShell 或 cmd 裡執行 `feditor terminal send` 不會等它結束，錯誤訊息也可能在提示字元回來之後才出現；要在腳本裡取得結束碼，請用 `Start-Process -Wait -NoNewWindow`。
 
-**從命令列開新終端機**：`feditor --new-terminal`（要放在第一個）請執行中的 FEditor 開一個新終端機。同樣不會把視窗叫到前面，輸入焦點也留在原來的窗格。成功時印出新終端機的名稱。
+**從命令列開新終端機**：`feditor terminal new` 請執行中的 FEditor 開一個新終端機。同樣不會把視窗叫到前面，輸入焦點也留在原來的窗格。成功時印出新終端機的名稱。
 
 | 選項 | 說明 |
 |---|---|
 | 名稱 | 直接寫在後面；沒寫就是預設的「終端機 N」。已經有同名的終端機會失敗 |
 | `-s shell`、`--shell shell` | 要執行的 shell（程式加參數）；沒寫用設定裡的預設終端機 |
 | `-d 資料夾`、`--cwd 資料夾` | 起始資料夾；沒寫就是這個指令所在的資料夾 |
-| `--text`、`-k`、`-e`、`--paste`、`-f`、`--stdin`、`--from` | 用法和 `--send` 一樣，開好之後依序送進去（這裡直接寫的文字是名稱，要送的文字請用 `--text`） |
+| `--text`、`-k`、`-e`、`--paste`、`-f`、`--stdin`、`--from` | 用法和 `terminal send` 一樣，開好之後依序送進去（這裡直接寫的文字是名稱，要送的文字請用 `--text`） |
 
 ```text
-feditor --new-terminal 審查                          # 只開終端機
-feditor --new-terminal 伺服器 -d ~/code/app --text "cargo run" -e   # 開好就執行
+feditor terminal new 審查                          # 只開終端機
+feditor terminal new 伺服器 -d ~/code/app --text "cargo run" -e   # 開好就執行
 ```
 
 **讓終端機互相溝通**：例如終端機 A 裡的 Claude Code 把工作交給終端機 B 裡的另一個 Claude Code，B 做完再回報。
 
 ```text
-A：feditor --send --from -t 審查 "請看 src/main.rs" --paste -e
+A：feditor terminal send --from -t 審查 "請看 src/main.rs" --paste -e
                     ↓  B 收到：[from 開發 #3] 請看 src/main.rs
-B：feditor --send -i 3 "看完了，沒問題" --paste -e     ← 用編號回覆，不必知道對方叫什麼
+B：feditor terminal send -t #3 "看完了，沒問題" --paste -e     ← 用編號回覆，不必知道對方叫什麼
 ```
 
 | 指令 | 用途 |
 |---|---|
-| `feditor --name-of 編號` | 用編號反查終端機**現在的名稱**（改過名也是最新的），例如想知道 `#3` 是誰。查自己：`feditor --name-of $FEDITOR_TERMINAL`（PowerShell 是 `$env:FEDITOR_TERMINAL`）。找不到那個編號會失敗 |
+| `feditor terminal name 編號` | 用編號反查終端機**現在的名稱**（改過名也是最新的），例如想知道 `#3` 是誰。查自己：`feditor terminal name $FEDITOR_TERMINAL`（PowerShell 是 `$env:FEDITOR_TERMINAL`）。找不到那個編號會失敗 |
+| `feditor terminal list` | 列出所有終端機，每行一個：`#編號`、名稱、目前資料夾（用 Tab 分隔） |
 | `feditor --port 埠` | 和別的 FEditor 溝通用的埠（1024–65535）。要同時開兩個互不干擾的 FEditor（例如測試版和正式版）時使用；所有模式都適用，放在最前面。也可以用環境變數 `FEDITOR_PORT`。FEditor 開的終端機會帶著它，所以在裡面下的 `feditor` 指令會自動找到同一個 FEditor |
 
 > 限制：`FEDITOR_TERMINAL` 只有**這次新開**的終端機才有，已經開著的 shell 要重開；用 ssh 或 WSL 進去的環境變數不一定帶得過去；同時開了好幾個 FEditor 視窗（`-n`）時，只有佔住埠的那一個收得到指令。協定與傳輸方式的細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
@@ -242,7 +242,7 @@ B：feditor --send -i 3 "看完了，沒問題" --paste -e     ← 用編號回�
 - [自訂與設定檔](docs/customization.md)：自訂配色、自訂語法、設定檔格式、字型細節。
 - [編輯器內部運作](docs/internals.md)：編輯區繪製、輸入法、檔案監看、工作階段、終端機等設計與實作細節。
 - [開發終端機需要知道的事](docs/terminal-guide.md)：PTY、跳脫序列、輸入輸出、輸入法與 Windows 的坑，附除錯方法。
-- [命令列與單一執行個體的通訊](docs/cli-ipc.md)：`--send`、`--new-terminal`、`--name-of` 的協定、終端機編號，以及傳輸層的替代方案。
+- [命令列與單一執行個體的通訊](docs/cli-ipc.md)：`feditor terminal` 各子命令的協定、終端機編號，以及傳輸層的替代方案。
 - [macOS：工具列兼任標題列](docs/macos-titlebar.md)：透明標題列、紅黃綠按鈕對齊與全螢幕處理，可照著套用到其他 eframe 應用程式。
 - [自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)：標題列併進工具列、視窗邊緣縮放，以及讓貼齊版面選單出現的做法。
 - [開發指南](docs/development.md)：專案結構、設計決策、建置、測試、發佈。

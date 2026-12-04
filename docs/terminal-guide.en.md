@@ -186,7 +186,7 @@ The terminal receives *key events*; programs want *bytes*. This translation (`en
 
 - **Mouse reporting**: once a program asks, events are converted to **cell coordinates**. The legacy format cannot address cells beyond column 223, hence SGR (`?1006`). Holding Shift disables reporting and keeps selection. In reporting mode the wheel is sent as buttons 64/65; a full-screen program that did not ask for the mouse gets arrow keys from the wheel.
 - **Focus reporting**: send `ESC[I` / `ESC[O` when the terminal gains/loses focus. Codex only notifies while *unfocused*; we never reported anything, so it never notified. This includes the window going to the background, the tab being in the background, or focus being in another pane.
-- **Bracketed paste** (`ESC[200~ … ESC[201~`): newlines in pasted multi-line text are not taken as Enter by interactive programs. `feditor --send --paste` uses it too.
+- **Bracketed paste** (`ESC[200~ … ESC[201~`): newlines in pasted multi-line text are not taken as Enter by interactive programs. `feditor terminal send --paste` uses it too.
 
 ## 6. Output
 
@@ -335,10 +335,10 @@ A terminal problem is one where you **see the result but not the process**. Reco
 |---|---|
 | `FEDITOR_PTY_DUMP=file-prefix` | Every terminal saves its shell's **raw output** (`.bin`) and a timestamped text log (`.log`: bytes read, window size, what the program asked, what we answered, the input sent to the shell). Can be replayed and reproduced. Not enabled at all when the variable is unset |
 | `examples\terminal-colors.ps1` | Color test: SGR colors, 256 colors, true color and the contrast guard (section 10) |
-| `feditor --send -t NAME -k Enter "text"` | Send text or keys to a terminal from the command line; no manual operation, good for automated reproduction |
-| `feditor --send --paste` | Send multi-line text as a bracketed paste |
-| `feditor --new-terminal NAME` | Open a new terminal from the command line (optionally sending content); no manual opening in automated tests |
-| `feditor --send --from` / `-i ID` / `feditor --name-of ID` | Terminals messaging each other, replying by id, looking up a name; see [Command line and single-instance communication](cli-ipc.en.md) |
+| `feditor terminal send -t NAME -k Enter "text"` | Send text or keys to a terminal from the command line; no manual operation, good for automated reproduction |
+| `feditor terminal send --paste` | Send multi-line text as a bracketed paste |
+| `feditor terminal new NAME` | Open a new terminal from the command line (optionally sending content); no manual opening in automated tests |
+| `feditor terminal send --from` / `-t #ID`, `terminal name ID`, `terminal list` | Terminals messaging each other, replying by id, looking up a name, listing all terminals; see [Command line and single-instance communication](cli-ipc.en.md) |
 | Real programs | Claude Code, Codex, vim, htop, Neovim; each triggers different sequences |
 
 Debugging flow:
