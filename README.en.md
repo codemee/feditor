@@ -35,7 +35,7 @@ You can also open files from the command line (`feditor path/to/file`; when the 
 
 | Option | Description |
 |---|---|
-| `-t NAME`, `--terminal NAME` | The terminal's name: the first part of its tab label, the default "Terminal 2" or the name you gave it (case-insensitive; a default name can also be written as just the number `2`). **A name starting with `#` is an id**, for example `-t #7`: ids are unique and do not change when a terminal is renamed; get one from the `--from` prefix, `terminal list` or the `FEDITOR_TERMINAL` environment variable. Without it, the current terminal is used, or the only one if there is just one |
+| `-t NAME`, `--terminal NAME` | The terminal's name: the first part of its tab label, the default "Terminal 2" or the name you gave it (case-insensitive; a default name can also be written as just the number `2`). **A name starting with `#` is an id**, for example `-t "#7"` (**`#` starts a comment in PowerShell and bash, so always use double quotes**; they work in cmd too): ids are unique and do not change when a terminal is renamed; get one from the `--from` prefix, `terminal list` or the `FEDITOR_TERMINAL` environment variable. Without it, the current terminal is used, or the only one if there is just one |
 | `--from` | Prefix the content with `[from NAME #ID] ` so the receiver knows who sent it and how to reply. Only works inside a FEditor terminal (it recognises itself through the `FEDITOR_TERMINAL` environment variable). Always the English word `from`, whatever the interface language |
 | plain text, `--text TEXT` | Typed in as is; no Enter is appended (use `--text` when the text starts with `-`) |
 | `-k KEY`, `--key KEY` | Send a key: `Enter`, `Esc`, `Tab`, `Space`, `Backspace`, `Delete`, `Up` / `Down` / `Left` / `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1`-`F12`, letters and digits, optionally with `Ctrl+`, `Shift+`, `Alt+` (for example `Ctrl+C`) |
@@ -74,7 +74,7 @@ feditor terminal new Server -d ~/code/app --text "cargo run" -e   # open it and 
 ```text
 A: feditor terminal send --from -t Review "look at src/main.rs" --paste -e
                     ↓  B receives: [from Dev #3] look at src/main.rs
-B: feditor terminal send -t #3 "looked, all fine" --paste -e     ← reply by id, no need to know the name
+B: feditor terminal send -t "#3" "looked, all fine" --paste -e     ← reply by id, no need to know the name
 ```
 
 | Command | Purpose |

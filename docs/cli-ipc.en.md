@@ -75,7 +75,7 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 | `send⇥name` | Start a send request; the name may be empty |
 | `text⇥text`, `key⇥key` | Content sent in order (`\\ \n \r \t` are escaped; text is split into lines of 4000 characters) |
 | `paste` | Send the text as a bracketed paste |
-| `to⇥id` | Choose the destination by terminal id (`-t #ID`, takes precedence over the name); with `lookup` it is the id to look up |
+| `to⇥id` | Choose the destination by terminal id (`-t "#ID"`, takes precedence over the name); with `lookup` it is the id to look up |
 | `from⇥id` | The id of the sender's terminal, to prefix the content |
 | `new⇥name⇥shell⇥dir` | Open a new terminal first (all three fields may be empty) |
 | `lookup` | Only look up the name of the terminal in `to`; send nothing |
@@ -119,7 +119,9 @@ Take `feditor terminal send --from -t Review "hello" -e`:
 |---|---|---|---|
 | Name (`-t`) | The user can rename it | Not guaranteed; duplicates possible | Typed by people |
 | Default number (`-t 2`) | Reuses the lowest free number after closing | Unique at any one time | Typed by people |
-| **Id (uid, `-t #ID`)** | Assigned when opened; never reused after closing | Yes | For programs; the `--from` prefix |
+| **Id (uid, `-t "#ID"`)** | Assigned when opened; never reused after closing | Yes | For programs; the `--from` prefix |
+
+**Quote the `#`**: in PowerShell and bash (interactive) a `#` at the start of a word begins a comment and the rest of the line is dropped, so write `-t "#7"` (double quotes work in PowerShell, bash and cmd; single quotes do not in cmd). Plain numbers (`terminal name 7`) are not affected.
 
 **Why the environment variable holds the id, not the name**: the name can be changed by double-clicking the tab, but a shell's environment variable cannot. With the id, the name is always looked up in FEditor at the time (the `--from` prefix, `terminal name`, `terminal list`), so it is right after a rename too.
 

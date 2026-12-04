@@ -185,7 +185,7 @@ pub const TERMINAL_USAGE: &str = "\
   list                  列出所有終端機（編號、名稱、資料夾）
 
 各子命令的說明：feditor terminal send --help（new、name、list 一樣）。
-終端機用名稱（-t 名稱）或識別編號（-t #7）指定；FEditor 開的每個終端機都有環境變數
+終端機用名稱（-t 名稱）或識別編號（-t \"#7\"，# 要加引號）指定；FEditor 開的每個終端機都有環境變數
 FEDITOR_TERMINAL（它自己的編號）。--port 埠 可以放在最前面或任何選項之間。
 ";
 
@@ -196,8 +196,9 @@ pub const SEND_USAGE: &str = "\
 
 選項：
   -t, --terminal 名稱   終端機的名稱（分頁上最前面那段：預設的「終端機 2」或自己取的名字；
-                        預設名稱也可以只寫編號 2）。名稱前面加 # 是識別編號，例如 -t #7
-                        （不會重名、改名也不變）。沒指定時用目前的終端機，
+                        預設名稱也可以只寫編號 2）。名稱前面加 # 是識別編號，例如 -t \"#7\"
+                        （不會重名、改名也不變）。# 在 PowerShell、bash 會被當成註解，所以一定要加
+                        引號（cmd 也可以用雙引號）。沒指定時用目前的終端機，
                         只有一個終端機時就是它
   --text 文字           明確指定一段文字（文字以 - 開頭時用）；直接寫的文字也一樣
   -k, --key 按鍵        送一個按鍵，例如 Enter、Esc、Tab、Up、Ctrl+C、Alt+B、F5
@@ -216,7 +217,7 @@ pub const SEND_USAGE: &str = "\
   feditor terminal send -t 伺服器 \"cargo run\" -e
   feditor terminal send -t 2 -k Ctrl+C
   feditor terminal send --from -t 審查 \"請看一下 src/main.rs\" --paste -e
-  feditor terminal send -t #7 \"收到\" -e
+  feditor terminal send -t \"#7\" \"收到\" -e
 ";
 
 pub const NEW_USAGE: &str = "\
@@ -249,7 +250,7 @@ pub const LIST_USAGE: &str = "\
 用法：feditor terminal list
 
 列出執行中的 FEditor 裡所有的終端機，每行一個，用 Tab 分隔：#編號、名稱、目前資料夾。
-編號可以用在 feditor terminal send -t #編號。
+編號可以用在 feditor terminal send -t \"#編號\"（# 要加引號）。
 ";
 
 /// `feditor terminal` 的子命令。
