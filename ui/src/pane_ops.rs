@@ -235,6 +235,12 @@ impl App {
             .is_some_and(|s| s.terminal_attention(live, i))
     }
 
+    /// 窗格 `id` 的第 `i` 個分頁是不是終端機、而且裡面的程式正在忙。
+    pub(crate) fn pane_tab_busy(&self, id: PaneId, i: usize) -> bool {
+        let live = (id == self.layout.focus).then_some(&self.doc);
+        self.set_ref(id).is_some_and(|s| s.terminal_busy(live, i))
+    }
+
     /// 窗格 `id` 的第 `i` 個分頁是不是終端機。
     fn pane_tab_is_terminal(&self, id: PaneId, i: usize) -> bool {
         let live = (id == self.layout.focus).then_some(&self.doc);
@@ -852,6 +858,8 @@ impl App {
         // 終端機在背景收到通知：標籤最右邊（× 的位置）放一個鈴鐺，滑鼠移上去才換成 ×；
         // 不用 ●（檔案的未儲存標記），也不貼著文字，免得混淆
         let attention = self.pane_tab_attention(pane, i);
+        // 只有背景分頁（不是窗格裡正在看的那一個）才需要提示
+        let busy = !active_here && self.pane_tab_busy(pane, i);
         let size = egui::vec2(
             pad + icon_w + galley.size().x + 6.0 + close_w + 4.0,
             TAB_HEIGHT,
@@ -978,6 +986,23 @@ impl App {
                     egui::Rect::from_center_size(close.center(), egui::vec2(close_w, close_w)),
                     ui.visuals().warn_fg_color,
                 );
+            } else if busy {
+                // 程式還在工作：呼吸燈，亮度隨時間緩緩明滅（約 1.6 秒一輪）
+                let t = ui.input(|inp| inp.time) as f32;
+                let phase = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.6).sin();
+                let color = ui.visuals().selection.bg_fill;
+                let color = if color.is_additive() {
+                    ui.visuals().warn_fg_color
+                } else {
+                    color
+                };
+                ui.painter().circle_filled(
+                    close.center(),
+                    3.0 + 1.0 * phase,
+                    color.gamma_multiply(0.3 + 0.7 * phase),
+                );
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
             } else if dirty {
                 ui.painter()
                     .circle_filled(close.center(), 3.5, ui.visuals().error_fg_color);
@@ -1021,6 +1046,8 @@ impl App {
                         "{tip}\n{}",
                         t("有新的通知，回到這個終端機就會清掉")
                     ));
+                } else if busy {
+                    response.on_hover_text(format!("{tip}\n{}", t("裡面的程式還在工作")));
                 } else {
                     response.on_hover_text(tip);
                 }

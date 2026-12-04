@@ -399,6 +399,11 @@ impl TerminalPane {
         self.attention
     }
 
+    /// 裡面的程式是不是忙碌中：分頁尾端畫呼吸燈。
+    pub fn is_busy(&self) -> bool {
+        self.term.as_ref().is_some_and(Terminal::is_busy)
+    }
+
     /// shell 目前所在的資料夾（shell 還沒回報過就是 `None`）。
     pub fn cwd(&self) -> Option<std::path::PathBuf> {
         self.term.as_ref().and_then(Terminal::cwd)

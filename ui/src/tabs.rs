@@ -362,6 +362,14 @@ impl TabSet {
             .is_some_and(|t| t.has_attention())
     }
 
+    /// 第 `i` 個分頁是不是終端機、而且裡面的程式正在忙（`live` 同 [`TabSet::doc_in`]）。
+    pub fn terminal_busy(&self, live: Option<&Document>, i: usize) -> bool {
+        self.doc_in(live, i)
+            .terminal
+            .as_ref()
+            .is_some_and(|t| t.is_busy())
+    }
+
     /// 終端機分頁的編號（`live` 同 [`TabSet::doc_in`]）。
     pub fn terminal_tabs(&self, live: Option<&Document>) -> Vec<usize> {
         (0..self.slots.len())

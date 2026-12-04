@@ -145,6 +145,13 @@ pub fn set_show_title_spinner(show: bool) {
     SHOW_TITLE_SPINNER.store(show, Ordering::Relaxed);
 }
 
+/// 標題開頭是不是忙碌的轉圈圈（點字 `⠂ ⠐`，或 `◐ ◓ ◑ ◒`）：Claude Code、Codex 工作中會這樣動畫。
+pub fn title_shows_busy(title: &str) -> bool {
+    title.trim_start().chars().next().is_some_and(|c| {
+        ('\u{2800}'..='\u{28FF}').contains(&c) || matches!(c, '◐' | '◓' | '◑' | '◒')
+    })
+}
+
 /// 程式設的標題，整理成可以放在分頁標籤上的樣子；不該顯示的回傳 `None`：
 /// - 空的；
 /// - shell 自己的預設標題（執行檔的路徑，例如 `C:\Program Files\PowerShell\7\pwsh.exe`）；
@@ -920,6 +927,15 @@ impl Terminal {
     pub fn program_title(&self) -> Option<String> {
         let raw = self.shared.program_title.lock().clone()?;
         clean_program_title(&raw, SHOW_TITLE_SPINNER.load(Ordering::Relaxed))
+    }
+
+    /// 裡面的程式現在是不是忙碌中（標題開頭有轉圈圈，見 [`title_shows_busy`]）。
+    pub fn is_busy(&self) -> bool {
+        self.shared
+            .program_title
+            .lock()
+            .as_deref()
+            .is_some_and(title_shows_busy)
     }
 
     /// shell 目前所在的資料夾。PowerShell 與 cmd 自己回報（見 [`parse_cwd_title`]）；
@@ -2315,5 +2331,19 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert!(t.exited(), "shell 結束後要能偵測到");
+    }
+}
+
+#[cfg(test)]
+mod busy_title_tests {
+    use super::title_shows_busy;
+
+    #[test]
+    fn spinner_glyphs_at_the_start_mean_busy() {
+        assert!(title_shows_busy("⠂ Claude Code"));
+        assert!(title_shows_busy("◐ picview"));
+        assert!(!title_shows_busy("✳ Claude Code"));
+        assert!(!title_shows_busy("vim"));
+        assert!(!title_shows_busy(""));
     }
 }

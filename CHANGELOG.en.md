@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [0.13.35] - 2026-12-04
+
+### Added
+- **A background terminal tab now shows a breathing light at its right end (where the × is) while its program is still working**: a title that starts with a spinner (`⠂ ⠐` while Claude Code or Codex is busy, or `◐ ◓ ◑ ◒`) counts as busy, and the dot slowly pulses in size and brightness. It goes out when you switch to the tab or the program stops; the notification bell takes priority over the light.
+
 ## [0.13.34] - 2026-12-04
 
 ### Changed
