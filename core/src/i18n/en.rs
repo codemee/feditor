@@ -633,6 +633,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "有新的通知，回到這個終端機就會清掉",
         "New notification; it clears when you return to this terminal",
     ),
+    ("裡面的程式還在工作", "The program inside is still working"),
     ("輸出窗格", "Output pane"),
     (
         "視窗下方記錄巨集輸出與錯誤的窗格；關掉後連收合的標題列也不顯示，輸出照樣記錄",
