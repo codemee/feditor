@@ -4,6 +4,8 @@
 
 ## [未發布]
 
+## [0.14.0] - 2026-12-05
+
 ### 新增
 - **命令列 `feditor terminal`：操作執行中的 FEditor 的終端機**。四個子命令，各自有 `--help`（`feditor terminal send --help`）：
   - **`terminal send`**：把文字或按鍵送進終端機（原本的 `--send`，選項不變）。新增 `--from`：在送出的內容最前面加上 `[from 名稱 #編號] `（固定英文 `from`，不隨介面語言變），收的一方可以直接用編號回覆。`-t id:編號` 用終端機的識別編號指定目的地，不會重名、改名也不變（也可以寫 `#編號`，但 `#` 在 PowerShell、bash 是註解，要加引號，`id:` 不用）。
@@ -17,6 +19,7 @@
 ### 變更
 - **（不相容）`feditor --send` 改成 `feditor terminal send`**，舊的 `--send` 旗標移除（打了會提示新的寫法）；選項都不變，原本的腳本把 `--send` 換成 `terminal send` 即可。`terminal` 放在第一個字時一律是子命令，和資料夾裡有沒有同名的檔案無關；要開檔名剛好是 `terminal` 的檔案，寫 `feditor ./terminal` 或 `feditor -- terminal`。從檔案總管、Finder 開啟的檔案傳來的是完整路徑，叫 `send` 的檔案也都不受影響。
 - **macOS／Linux：`feditor` 指令腳本讓 `terminal` 子命令留在前景**（最前面有 `--port` 時也是），才看得到輸出、錯誤訊息與結束碼。已經安裝的腳本要把設定裡的命令列指令關掉再開（或重新安裝）才會更新。
+
 ## [0.13.35] - 2026-12-04
 
 ### 新增

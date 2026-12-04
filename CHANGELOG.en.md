@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-05
+
 ### Added
 - **Command line `feditor terminal`: work with the terminals of the running FEditor**. Four subcommands, each with its own `--help` (`feditor terminal send --help`):
   - **`terminal send`**: send text or keys to a terminal (the former `--send`, same options). New `--from` prefixes the content with `[from NAME #ID] ` (always the English word `from`, whatever the interface language), so the receiver can reply by id directly. `-t id:ID` chooses the destination by the terminal's id, which is unique and does not change on rename (`#ID` works too, but `#` starts a comment in PowerShell and bash, so it needs quotes; `id:` does not).
@@ -17,6 +19,7 @@
 ### Changed
 - **(Incompatible) `feditor --send` is now `feditor terminal send`**, and the old `--send` flag is removed (typing it points you to the new form); the options are unchanged, so an existing script only needs `--send` replaced with `terminal send`. As the first word, `terminal` is always the subcommand, whatever files the folder contains; to open a file that happens to be named `terminal`, write `feditor ./terminal` or `feditor -- terminal`. Files opened from the file manager or Finder arrive as full paths, and a file named `send` is not affected either.
 - **macOS / Linux: the `feditor` command script keeps the `terminal` subcommands in the foreground** (also when a leading `--port` is given), so the output, errors and exit code are visible. An already installed script needs the command-line command turned off and on again in the settings (or reinstalling) to update.
+
 ## [0.13.35] - 2026-12-04
 
 ### Added
