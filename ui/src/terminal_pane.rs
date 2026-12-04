@@ -941,11 +941,17 @@ impl App {
         let uid = self.open_terminal(new.shell.clone(), dir, wanted)?;
         // 新終端機開在新窗格並取得焦點；送出者在別的終端機時，不能把他的輸入焦點搶走
         self.focus_pane(previous);
+        let focus_returned = self.layout.focus == previous;
         let terminal = self
             .all_terminals_mut()
             .into_iter()
             .find(|t| t.uid() == uid)
             .ok_or_else(|| "開不了終端機".to_owned())?;
+        // 新終端機一誕生就帶著「要鍵盤焦點」的旗標；焦點已經還給送出者時要清掉，
+        // 否則它會把 egui 的鍵盤焦點搶走，而輸入焦點窗格卻是另一個，結果誰都打不了字
+        if focus_returned {
+            terminal.want_focus = false;
+        }
         let name = terminal.name();
         if !items.is_empty() {
             terminal.send_input(&items, request.paste)?;
