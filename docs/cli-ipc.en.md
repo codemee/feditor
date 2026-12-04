@@ -1,0 +1,176 @@
+# Command line and single-instance communication
+
+[繁體中文](cli-ipc.md)
+
+This page explains how the `feditor` command line talks to a **FEditor that is already running**: handing over files, `--send`, `--new-terminal` and `--name-of` all use the same channel. For how to use them see the [README](../README.en.md); this page covers why it is designed this way, what the protocol looks like, and what the alternatives are.
+
+## Contents
+
+1. [Overview](#1-overview)
+2. [Command-line modes](#2-command-line-modes)
+3. [The protocol](#3-the-protocol)
+4. [The life of one request](#4-the-life-of-one-request)
+5. [Identifying a terminal: id, name, environment variable](#5-identifying-a-terminal)
+6. [Choosing the port, and testing](#6-choosing-the-port-and-testing)
+7. [Alternative transports](#7-alternative-transports)
+8. [Known limits](#8-known-limits)
+
+---
+
+## 1. Overview
+
+```
+ feditor --send …            the running FEditor
+ (command-line process,      ┌───────────────────────────────────┐
+  exits right away)          │ background threads: one per       │
+        │                    │ connection: read → queue → wait   │
+        │  TCP 127.0.0.1:port│            │                      │
+        ├───────────────────▶│            ▼                      │
+        │   one text line    │ UI thread: handle_send()          │
+        │◀───────────────────┤   find / open terminal, send      │
+        │   OK or ERR        └───────────────────────────────────┘
+```
+
+- **Whoever binds the port first is the primary**: a port can be bound by one process only, so no lock file is needed, and the system releases it when the process ends (even on a crash).
+- **Later processes** cannot bind, so they connect and hand the request to the primary. Handing over files ends right away; `--send` waits until the primary has handled it, so that it can report errors and set the exit code.
+- **The UI is never touched from a background thread**: connection threads only read and write; anything that acts on a terminal goes back to the UI thread (`handle_send` in `terminal_pane.rs`).
+
+## 2. Command-line modes
+
+The mode is decided by the **first argument** (`--port` is the exception: it may come before it):
+
+| First argument | What it does | Waits for a reply | Content |
+|---|---|---|---|
+| a file path, `-n`, `-w` … | Open files; hand over to a running FEditor | only for `-w` | `open` lines |
+| `--send` | Send text and keys to a terminal | yes | `send` plus content |
+| `--new-terminal` | Open a new terminal, optionally sending content | yes, returns the name | `send` + `new` |
+| `--name-of ID` | Look up a name from an id | yes, returns the name | `send` + `lookup` + `to` |
+
+Parsing lives in `ui/src/cli.rs`; it touches neither the screen nor the network, so it is unit-testable.
+
+## 3. The protocol
+
+One text line per item, ended by an empty line. The first line must be `FEDITOR2 <user name>` (open files) or `FEDITOR3 <user name>` (the `send` family); anything else is dropped, so a web page or another user's FEditor cannot be mistaken for a request.
+
+| Line sent by the client | Meaning |
+|---|---|
+| `wait` | For opening files: reply `DONE` only when the files are closed |
+| `open⇥line⇥col⇥path` | A file to open (absolute path; 0 for line/column means unspecified) |
+| `send⇥name` | Start a send request; the name may be empty |
+| `text⇥text`, `key⇥key` | Content sent in order (`\\ \n \r \t` are escaped; text is split into lines of 4000 characters) |
+| `paste` | Send the text as a bracketed paste |
+| `to⇥id` | Choose the destination by terminal id (takes precedence over the name); with `lookup` it is the id to look up |
+| `from⇥id` | The id of the sender's terminal, to prefix the content |
+| `new⇥name⇥shell⇥dir` | Open a new terminal first (all three fields may be empty) |
+| `lookup` | Only look up the name of the terminal in `to`; send nothing |
+
+| Line sent by the server | Meaning |
+|---|---|
+| `OK` | Success |
+| `OK⇥info` | Success with extra information: the name, when a terminal was opened or for `lookup` |
+| `ERR⇥reason` | Failure; the reason is shown to the user as is |
+| `DONE` | `wait` only: the files are closed |
+
+**Compatibility**: the `send` family starts with `FEDITOR3`, so an old version that does not know it drops the request as stray data and the client knows the other side is too old. The newer lines (`to`, `from`, `new`, `lookup`) are ignored by old versions, but an old version **still sends the content as usual**, so the receiver must be a new version when you rely on the new features.
+
+## 4. The life of one request
+
+Take `feditor --send --from -t Review "hello" -e`:
+
+```
+1. cli.rs        parse → SendArgs { terminal: Review, items: [hello, Enter], from: true }
+2. main.rs       resolve_from: read the FEDITOR_TERMINAL variable → from_uid = 3
+                 resolve_inputs: turn --stdin / --file into text
+3. single_instance::send   build the protocol text, connect, wait for the reply
+4. connection thread       read it as a SendRequest, queue it, wake the UI, wait (up to 8 s)
+5. handle_send   a. find the name for from_uid → insert "[from Dev #3] " in front
+                 b. find the destination by -i / -t (or open a new terminal first)
+                 c. send_input: if the shell has not started yet, keep it in pending_input
+6. reply         OK (or OK⇥name, ERR⇥reason) → the client prints the name or the error, sets the exit code
+```
+
+**Details of opening a terminal** (`open_terminal` / `handle_send`):
+
+- The duplicate-name check happens before opening: `-t NAME` would be ambiguous afterwards.
+- With no folder given, the **client process's current folder** is used (relative paths too), not FEditor's.
+- The new terminal opens in a new pane and takes the focus, so `focus_pane(previous pane)` is called right after: the sender's input focus is not stolen. The window's Focus / Minimized commands are not sent either, the same as `--send`.
+- When no pane has room, the reply is `ERR`, rather than only a warning on screen as when acting on the UI.
+
+## 5. Identifying a terminal
+
+| Way | Stable? | Unique? | Used for |
+|---|---|---|---|
+| Name (`-t`) | The user can rename it | Not guaranteed; duplicates possible | Typed by people |
+| Default number (`-t 2`) | Reuses the lowest free number after closing | Unique at any one time | Typed by people |
+| **Id (uid, `-i`)** | Assigned when opened; never reused after closing | Yes | For programs; the `--from` prefix |
+
+**Why the environment variable holds the id, not the name**: the name can be changed by double-clicking the tab, but a shell's environment variable cannot. With the id, the name is always looked up in FEditor at the time (the `--from` prefix, `--name-of`), so it is right after a rename too.
+
+FEditor sets two environment variables for every terminal it opens (`spawn_with_env` in `terminal.rs`):
+
+| Variable | Content | Purpose |
+|---|---|---|
+| `FEDITOR_TERMINAL` | This terminal's uid | `--from` recognises the sender |
+| `FEDITOR_PORT` | The port this FEditor uses | `feditor` commands run inside find the same FEditor |
+
+**The prefix format is always `[from NAME #ID] `**, whatever the interface language: the receiver is often a program (Claude Code), so a stable format is easier to parse, and it can reply by id.
+
+## 6. Choosing the port and testing
+
+Order of precedence:
+
+```
+ --port PORT   >   FEDITOR_PORT environment variable   >   default 49731
+```
+
+- The default 49731 is inside IANA's dynamic port range (from 49152): an outgoing connection may occasionally take it. When it happens, FEditor treats it as "cannot connect" and starts normally, only without handing over to the other (tested).
+- On this Windows machine the dynamic range is 1024–15000 (see `netsh int ipv4 show dynamicport tcp`), so it is not affected.
+- `--port` is applied at the very start of `main` with `single_instance::set_port` as a process-wide value; all later communication and newly opened terminals use it.
+
+**Running two FEditors without interference (for example a branch build and the release)**:
+
+```
+feditor.exe --port 49732              ← the test build, in a "world" of its own
+```
+
+A `feditor` command run inside the test build's terminal goes to the test build automatically (`FEDITOR_PORT` is inherited); outside it, add `--port 49732` yourself.
+
+## 7. Alternative transports
+
+Currently it is **TCP on 127.0.0.1 with a fixed port**. Its advantage is one code path for all three platforms; the drawbacks are that the port may be taken and that any local user or program can connect (only the `FEDITOR3 <user name>` header keeps strangers out).
+
+| Option | Platform | Pros | Cons |
+|---|---|---|---|
+| **Fixed TCP port** (current) | all | One code path; binding = being primary, no lock file; fully tested | The port may be taken by another program; every local user can connect; `--port` is needed to run several |
+| **Named pipe** `\\.\pipe\feditor-<user>` | Windows | No port clashes; by default only the same user can connect; no network stack, so no firewall prompt | Not in the standard library: write it with `windows-sys` (already a dependency) or add `interprocess` |
+| **Unix domain socket** `$XDG_RUNTIME_DIR/feditor.sock` | macOS, Linux | Supported directly by the standard library (`UnixListener`); file permissions are the isolation | A crash leaves the socket file behind, so detect a stale one (alive only if connectable; otherwise delete and rebind) |
+| **AF_UNIX on Windows** | Windows 10 1803+ | Same code as on Unix | Not in the standard library, needs a crate such as `uds_windows`; unavailable on older systems |
+| Lock file + polling a file | all | No sockets at all | High latency, polling, and `--send` waiting for a reply is hard; not recommended |
+
+**Suggested route** (a separate branch, not mixed with the CLI features):
+
+```
+1. Keep the protocol text as is; change only the transport (the TcpListener / TcpStream parts of single_instance.rs)
+2. Windows → named pipe; macOS and Linux → Unix domain socket
+3. Put an "instance name" in the pipe / socket name: --port becomes --instance NAME
+   the default name is "default"; a test build uses --instance dev and no longer has to pick a port
+4. The user-name handshake can go (pipes and sockets are only reachable by the same user anyway)
+5. Transition: the new version also listens on the old TCP port for a while, so old FEditors can still hand over
+```
+
+The **smallest change that only lowers the chance of a clash**: move the default port outside the dynamic range (for example below 40000). The cost is that an installed old version cannot reach the new one, so both must be upgraded together.
+
+## 8. Known limits
+
+| Limit | Reason | Workaround |
+|---|---|---|
+| A terminal that was already open has no `FEDITOR_TERMINAL` | The variable is only set when the shell is started | Restart that terminal |
+| Terminals restored with the session | They are brand-new shells with new uids | Nothing to do: the variable uses the new uid |
+| ssh and WSL may not carry the variable | Depends on how the remote side accepts environment variables | `export` it by hand on the remote side, or use `-t NAME` |
+| With several FEditor windows (`-n`) only one receives commands | Only the one holding the port listens | Separate them with `--port`; or `--instance` later |
+| The `--from` terminal is in another FEditor window | A uid is unique only inside its own process | Reported as "sender not found"; nothing is sent |
+| `--send` waits for the reply for at most 8 seconds | The UI thread does not handle requests while FEditor shows a dialog | Close the dialog and retry |
+
+---
+
+**Related**: [What you need to know to build a terminal](terminal-guide.en.md)｜[Internals](internals.en.md)｜[README](../README.en.md)｜[繁體中文](cli-ipc.md)

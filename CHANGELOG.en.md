@@ -2,6 +2,18 @@
 
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Command line `feditor --new-terminal [NAME]`: open a new terminal from the command line**: asks the running FEditor to open a new terminal, on its own or sending content right away (`--text`, `-k`, `-e`, `--paste`, `-f`, `--stdin` work as in `--send`). `-s SHELL` chooses the shell and `-d DIR` the starting folder (the folder the command is run in by default). It does not raise the window and the input focus stays in the pane it was in. On success it prints the new terminal's name; it does not open and shows the reason when a terminal with that name already exists, the folder does not exist, or no pane has room.
+- **Terminals talking to each other**: every terminal opened by FEditor carries the environment variables `FEDITOR_TERMINAL` (its id) and `FEDITOR_PORT`. `feditor --send --from` prefixes the content with `[from NAME #ID] ` (always the English word `from`, whatever the interface language), and the receiver can reply directly with `feditor --send -i ID`. `-i` / `--id` chooses the destination by id, which is unique, does not change on rename, and takes precedence over `-t`. A terminal that was already open does not have the variable; restart it.
+- **Command line `feditor --name-of ID`: look up a terminal's current name from its id** (up to date after a rename); fails if no terminal has that id. For yourself: `feditor --name-of $FEDITOR_TERMINAL`.
+- **Command line `--port PORT`**: the port used to talk to other FEditors (1024–65535), valid in every mode and taking precedence over the `FEDITOR_PORT` environment variable; the default is still 49731. Use it to run two FEditors side by side without interference (for example a test build and the release).
+- **Documentation**: new [Command line and single-instance communication](docs/cli-ipc.en.md) (the protocol, terminal ids, alternative transports); [What you need to know to build a terminal](docs/terminal-guide.en.md) lists the new commands.
+
+### Changed
+- **macOS / Linux: the `feditor` command script keeps `--new-terminal` in the foreground too**, so the new terminal's name and errors are visible. An already installed script needs the command-line command turned off and on again in the settings (or reinstalling) to update.
+
 ## [0.13.35] - 2026-12-04
 
 ### Added
