@@ -338,7 +338,7 @@ A terminal problem is one where you **see the result but not the process**. Reco
 | `feditor terminal send -t NAME -k Enter "text"` | Send text or keys to a terminal from the command line; no manual operation, good for automated reproduction |
 | `feditor terminal send --paste` | Send multi-line text as a bracketed paste |
 | `feditor terminal new NAME` | Open a new terminal from the command line (optionally sending content); no manual opening in automated tests |
-| `feditor terminal send --from` / `-t "#ID"`, `terminal name ID`, `terminal list` | Terminals messaging each other, replying by id, looking up a name, listing all terminals; see [Command line and single-instance communication](cli-ipc.en.md) |
+| `feditor terminal send --from` / `-t id:ID`, `terminal name ID`, `terminal list` | Terminals messaging each other, replying by id, looking up a name, listing all terminals; see [Command line and single-instance communication](cli-ipc.en.md) |
 | Real programs | Claude Code, Codex, vim, htop, Neovim; each triggers different sequences |
 
 Debugging flow:

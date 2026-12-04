@@ -338,7 +338,7 @@ IME 是終端機最容易被忽略、也最難纏的部分。
 | `feditor terminal send -t 名稱 -k Enter "文字"` | 從命令列對終端機送字或按鍵，不需要手動操作，適合自動化重現 |
 | `feditor terminal send --paste` | 以括號貼上送多行文字 |
 | `feditor terminal new 名稱` | 從命令列開新終端機（可順便送內容），自動化測試時不用手動開 |
-| `feditor terminal send --from`／`-t "#編號"`、`terminal name 編號`、`terminal list` | 終端機之間互相送訊息、用編號回覆、反查名稱、列出所有終端機，見[命令列與單一執行個體的通訊](cli-ipc.md) |
+| `feditor terminal send --from`／`-t id:編號`、`terminal name 編號`、`terminal list` | 終端機之間互相送訊息、用編號回覆、反查名稱、列出所有終端機，見[命令列與單一執行個體的通訊](cli-ipc.md) |
 | 真實程式 | Claude Code、Codex、vim、htop、Neovim，各自會觸發不同的序列 |
 
 除錯流程：

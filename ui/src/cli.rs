@@ -185,7 +185,7 @@ pub const TERMINAL_USAGE: &str = "\
   list                  列出所有終端機（編號、名稱、資料夾）
 
 各子命令的說明：feditor terminal send --help（new、name、list 一樣）。
-終端機用名稱（-t 名稱）或識別編號（-t \"#7\"，# 要加引號）指定；FEditor 開的每個終端機都有環境變數
+終端機用名稱（-t 名稱）或識別編號（-t id:7）指定；FEditor 開的每個終端機都有環境變數
 FEDITOR_TERMINAL（它自己的編號）。--port 埠 可以放在最前面或任何選項之間。
 ";
 
@@ -196,10 +196,9 @@ pub const SEND_USAGE: &str = "\
 
 選項：
   -t, --terminal 名稱   終端機的名稱（分頁上最前面那段：預設的「終端機 2」或自己取的名字；
-                        預設名稱也可以只寫編號 2）。名稱前面加 # 是識別編號，例如 -t \"#7\"
-                        （不會重名、改名也不變）。# 在 PowerShell、bash 會被當成註解，所以一定要加
-                        引號（cmd 也可以用雙引號）。沒指定時用目前的終端機，
-                        只有一個終端機時就是它
+                        預設名稱也可以只寫編號 2）。寫成 id:7 是識別編號（不會重名、
+                        改名也不變），也可以寫 #7，但 # 在 PowerShell、bash 會被當成註解，要加引號
+                        （-t \"#7\"）；id:7 不用。沒指定時用目前的終端機，只有一個終端機時就是它
   --text 文字           明確指定一段文字（文字以 - 開頭時用）；直接寫的文字也一樣
   -k, --key 按鍵        送一個按鍵，例如 Enter、Esc、Tab、Up、Ctrl+C、Alt+B、F5
   -e, --enter           送 Enter，等於 -k Enter
@@ -217,7 +216,7 @@ pub const SEND_USAGE: &str = "\
   feditor terminal send -t 伺服器 \"cargo run\" -e
   feditor terminal send -t 2 -k Ctrl+C
   feditor terminal send --from -t 審查 \"請看一下 src/main.rs\" --paste -e
-  feditor terminal send -t \"#7\" \"收到\" -e
+  feditor terminal send -t id:7 \"收到\" -e
 ";
 
 pub const NEW_USAGE: &str = "\
@@ -241,7 +240,7 @@ pub const NEW_USAGE: &str = "\
 pub const NAME_USAGE: &str = "\
 用法：feditor terminal name 編號
 
-用編號反查終端機現在的名稱（改過名也是最新的）。編號可以寫成 7 或 #7，
+用編號反查終端機現在的名稱（改過名也是最新的）。編號可以寫成 7、id:7 或 #7（# 在 PowerShell、bash 要加引號），
 例如收到「[from 審查 #7]」想知道 #7 是誰。找不到那個編號就失敗。
 自己的名稱：feditor terminal name $FEDITOR_TERMINAL（PowerShell 是 $env:FEDITOR_TERMINAL）。
 ";
@@ -250,7 +249,7 @@ pub const LIST_USAGE: &str = "\
 用法：feditor terminal list
 
 列出執行中的 FEditor 裡所有的終端機，每行一個，用 Tab 分隔：#編號、名稱、目前資料夾。
-編號可以用在 feditor terminal send -t \"#編號\"（# 要加引號）。
+編號可以用在 feditor terminal send -t id:編號。
 ";
 
 /// `feditor terminal` 的子命令。
@@ -462,9 +461,20 @@ fn parse_lookup(
     }))
 }
 
-/// 終端機的識別編號：`7` 或 `#7`。
+/// `id:7`（不分大小寫）或 `#7`：用識別編號指定終端機。`id:` 在各種 shell 都不用加引號，`#` 在 PowerShell、bash 會變註解。
+fn terminal_id_ref(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let rest = text.strip_prefix('#').or_else(|| {
+        text.get(..3)
+            .filter(|p| p.eq_ignore_ascii_case("id:"))
+            .map(|_| &text[3..])
+    })?;
+    rest.trim().parse().ok()
+}
+
+/// 終端機的識別編號：`7`、`id:7` 或 `#7`（`terminal name` 用）。
 fn parse_terminal_id(text: &str) -> Option<u64> {
-    text.trim().trim_start_matches('#').parse().ok()
+    terminal_id_ref(text).or_else(|| text.trim().parse().ok())
 }
 
 /// 解析 `terminal send`（`mode` 是 `Send`）或 `terminal new`（`New`）後面的參數。
@@ -511,10 +521,10 @@ fn parse_send(
             "-t" | "--terminal" if new_mode => {
                 return Err("terminal new 不能用 -t：名稱直接寫在後面".to_owned());
             }
-            // `-t #7` 是識別編號，其他是名稱
+            // `-t id:7`、`-t #7` 是識別編號，其他是名稱
             "-t" | "--terminal" => {
                 let wanted = value(&text)?;
-                match wanted.trim().strip_prefix('#').and_then(parse_terminal_id) {
+                match terminal_id_ref(&wanted) {
                     Some(uid) => send.terminal_id = Some(uid),
                     None => send.terminal = Some(wanted),
                 }
@@ -988,6 +998,36 @@ mod tests {
             (send.terminal_id, send.terminal.as_deref()),
             (None, Some("#審查"))
         );
+        // id:7 是不用引號的寫法（各種 shell 都沒有特殊字元），不分大小寫，和 #7 一樣
+        for wanted in ["id:7", "ID:7", "Id:7", " id:7 "] {
+            let send = run(&["terminal", "send", "-t", wanted, "hi"], &[])
+                .unwrap()
+                .send
+                .unwrap();
+            assert_eq!(
+                (send.terminal_id, send.terminal),
+                (Some(7), None),
+                "{wanted:?}"
+            );
+        }
+        // id: 後面不是數字、或沒有數字：當名稱；id 沒有冒號也是名稱
+        for name in ["id:abc", "id:", "id7", "idx:7", "#"] {
+            let send = run(&["terminal", "send", "-t", name, "hi"], &[])
+                .unwrap()
+                .send
+                .unwrap();
+            assert_eq!(
+                (send.terminal_id, send.terminal.as_deref()),
+                (None, Some(name)),
+                "{name}"
+            );
+        }
+        // 不是 ASCII 的前三個字元不會讓切字串出錯
+        let send = run(&["terminal", "send", "-t", "終端機:7", "hi"], &[])
+            .unwrap()
+            .send
+            .unwrap();
+        assert_eq!(send.terminal.as_deref(), Some("終端機:7"));
         // -i 已經移除
         assert!(run(&["terminal", "send", "-i", "7", "hi"], &[]).is_err());
     }
@@ -997,6 +1037,10 @@ mod tests {
         let send = run(&["terminal", "name", "7"], &[]).unwrap().send.unwrap();
         assert!(send.lookup && send.terminal_id == Some(7) && send.items.is_empty());
         assert!(!send.from, "不需要在 FEditor 的終端機裡");
+        for form in ["id:12", "ID:12", "#12", "12"] {
+            let send = run(&["terminal", "name", form], &[]).unwrap().send.unwrap();
+            assert_eq!(send.terminal_id, Some(12), "{form}");
+        }
         let send = run(&["terminal", "name", "#12"], &[])
             .unwrap()
             .send

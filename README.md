@@ -24,7 +24,7 @@
 
 | 選項 | 說明 |
 |---|---|
-| `-t 名稱`、`--terminal 名稱` | 終端機的名稱：分頁標籤最前面那段，預設的「終端機 2」或自己取的名字（不分大小寫；預設名稱也可以只寫編號 `2`）。**名稱前面加 `#` 是識別編號**，例如 `-t "#7"`（**`#` 在 PowerShell、bash 裡是註解，一定要加雙引號**；cmd 也可以用雙引號）：編號不會重複、改名也不變，從 `--from` 的前綴、`terminal list` 或環境變數 `FEDITOR_TERMINAL` 取得。沒指定時用目前的終端機；只有一個終端機時就是它 |
+| `-t 名稱`、`--terminal 名稱` | 終端機的名稱：分頁標籤最前面那段，預設的「終端機 2」或自己取的名字（不分大小寫；預設名稱也可以只寫編號 `2`）。**寫成 `id:7` 是識別編號**（`#7` 也可以，但 `#` 在 PowerShell、bash 裡是註解，要寫成 `-t "#7"`；`id:7` 不用加引號）：編號不會重複、改名也不變，從 `--from` 的前綴、`terminal list` 或環境變數 `FEDITOR_TERMINAL` 取得。沒指定時用目前的終端機；只有一個終端機時就是它 |
 | `--from` | 在送出的內容最前面加上 `[from 名稱 #編號] `，讓收的一方知道是誰送的、怎麼回覆。只能在 FEditor 的終端機裡用（靠環境變數 `FEDITOR_TERMINAL` 認出自己）。固定是英文 `from`，不隨介面語言變 |
 | 直接寫文字、`--text 文字` | 當成打字送進去，不會自動補 Enter（文字以 `-` 開頭時用 `--text`） |
 | `-k 按鍵`、`--key 按鍵` | 送一個按鍵：`Enter`、`Esc`、`Tab`、`Space`、`Backspace`、`Delete`、`Up`／`Down`／`Left`／`Right`、`Home`、`End`、`PageUp`、`PageDown`、`F1`～`F12`、字母數字，可加 `Ctrl+`、`Shift+`、`Alt+`（例如 `Ctrl+C`） |
@@ -63,7 +63,7 @@ feditor terminal new 伺服器 -d ~/code/app --text "cargo run" -e   # 開好就
 ```text
 A：feditor terminal send --from -t 審查 "請看 src/main.rs" --paste -e
                     ↓  B 收到：[from 開發 #3] 請看 src/main.rs
-B：feditor terminal send -t "#3" "看完了，沒問題" --paste -e     ← 用編號回覆，不必知道對方叫什麼
+B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用編號回覆，不必知道對方叫什麼
 ```
 
 | 指令 | 用途 |
