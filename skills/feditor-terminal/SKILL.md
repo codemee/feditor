@@ -1,0 +1,99 @@
+---
+name: feditor-terminal
+description: Control the terminals inside a running FEditor window with the `feditor terminal` CLI — list terminals, open a new one, type text or keys into another terminal (for example another coding agent), and reply to a terminal that messaged you. Use when the user asks you to run something in, send something to, or talk to another FEditor terminal, or when your input starts with "[from NAME #ID]".
+---
+
+# FEditor terminal control
+
+FEditor is a text editor with built-in terminals. The `feditor terminal` command talks to the
+**already running** FEditor window; it never raises the window or moves keyboard focus.
+
+Check it is available: `feditor --version`. If the command is missing, tell the user to turn on
+*Settings → Interface → Terminal command → Add feditor command*.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `feditor terminal list` | One terminal per line, tab separated: `#id`, name, current folder |
+| `feditor terminal new [NAME] [options]` | Open a new terminal; prints its name |
+| `feditor terminal send [options] [TEXT]…` | Type text / keys into a terminal |
+| `feditor terminal name ID` | Look up the current name of terminal `ID` |
+
+Per-command help: `feditor terminal send --help` (also `new`, `name`, `list`).
+
+## Addressing a terminal (`-t`)
+
+| Form | Meaning |
+| --- | --- |
+| `-t build` | By name (the first part of the tab title; renaming changes it) |
+| `-t 2` | Default-named terminal "Terminal 2" |
+| `-t id:7` | By stable id (never reused, survives renames) — **preferred** |
+| `-t "#7"` | Same as `id:7`, but `#` starts a comment in PowerShell/bash, so it must be quoted |
+
+Without `-t`, the current terminal is used, or the only one if there is just one.
+Every terminal FEditor starts has `FEDITOR_TERMINAL` set to its own id
+(`$FEDITOR_TERMINAL` in bash/zsh, `$env:FEDITOR_TERMINAL` in PowerShell).
+
+## `send` options
+
+| Option | Meaning |
+| --- | --- |
+| `TEXT` or `--text TEXT` | Text to type (use `--text` when it starts with `-`). Never adds Enter by itself |
+| `-e`, `--enter` | Send Enter (same as `-k Enter`) |
+| `-k`, `--key KEY` | One key: `Enter`, `Esc`, `Tab`, `Up`, `Ctrl+C`, `Alt+B`, `F5`… |
+| `--paste` | Send the text as a bracketed paste, so newlines in multi-line text are not treated as Enter. **Use this when the target is an interactive program such as another coding agent**, then add `-e` to submit |
+| `-f`, `--file FILE` | Send a file's content as text |
+| `--stdin` | Read the text from standard input |
+| `--from` | Prefix the text with `[from NAME #ID] ` so the receiver knows who wrote and how to reply (only works inside a FEditor terminal) |
+| `--port N` | Talk to a FEditor started with a different port (only for testing) |
+
+Text and keys are sent in command-line order.
+
+## `new` options
+
+`feditor terminal new [NAME] [-s SHELL] [-d FOLDER] [--text TEXT] [-e] …`
+
+- A plain word is the **name** here; use `--text` for something to type.
+- Fails if a terminal with that name already exists.
+- `-d` sets the start folder (default: the folder where you run the command).
+- After opening, the `--text/-k/-e/--paste/-f/--stdin/--from` options are sent in order.
+
+## Recipes
+
+```bash
+# Run a command in an existing terminal named "server"
+feditor terminal send -t server "cargo run" -e
+
+# Stop it
+feditor terminal send -t server -k Ctrl+C
+
+# Open a new terminal and start something in it
+feditor terminal new build -d ~/code/app --text "cargo build" -e
+
+# Hand a multi-line task to another coding agent and submit it, telling it who you are
+feditor terminal send --from -t id:7 --paste -e "Please review src/main.rs and reply to me."
+
+# Send the content of a file as one paste
+feditor terminal send -t id:7 --paste -e -f task.md
+```
+
+## Replying to a message
+
+A message that starts with `[from NAME #7]` was sent by terminal `#7`. Reply with:
+
+```bash
+feditor terminal send --from -t id:7 --paste -e "Done, see the diff in src/main.rs."
+```
+
+Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal list` to see all terminals.
+
+## Rules of thumb
+
+- Prefer `id:N` over names; ids are stable.
+- Use `--paste` for anything multi-line or going to an interactive program; plain text for shell commands.
+- Text is not submitted until you add `-e`.
+- Run `feditor terminal list` first if you are unsure which terminals exist; never guess an id.
+- This only reaches terminals of the FEditor instance on the same machine and port; errors such as
+  "terminal not found" list the terminals that do exist.
+- A file literally named `terminal` is opened with `feditor ./terminal` (or `feditor -- terminal`).

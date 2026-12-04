@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-05
+
+### Added
+- **A new "Skill" page in the settings panel installs the terminal-control Agent skill into AI coding agents**. Claude Code (`~/.claude/skills`) and Codex (`~/.codex/skills`) get a row each, showing a status such as "Installed", "Not installed" or "Not detected", with Install, Update and Remove (the `CLAUDE_CONFIG_DIR` and `CODEX_HOME` environment variables are honoured); "Install to folder…" installs it into any folder, for example `.claude/skills` in a project. Once installed, tell the agent "run codex in terminal 1" and it knows how to use `feditor terminal`. Restart the agent (or start a new conversation) so it loads the skill. Only `feditor-terminal/SKILL.md` is touched; a file with the same name that is not FEditor's is neither overwritten nor deleted.
+- **`terminal send` and `terminal new` gain `--delay MS`**: how long to wait between the `--paste` text and the following key (for example Enter); default 200, `0` means no wait. Programs such as Codex take an Enter that arrives right after a paste as a newline and do not submit, so raise it for long text (for example `--delay 1500`).
+- **Documentation**: the [README](README.en.md) covers `--delay` and the Skill page; [Command line and single-instance communication](docs/cli-ipc.en.md) lists the `delay` line.
 ## [0.14.0] - 2026-12-05
 
 ### Added

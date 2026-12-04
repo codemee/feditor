@@ -75,6 +75,7 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 | `send⇥name` | Start a send request; the name may be empty |
 | `text⇥text`, `key⇥key` | Content sent in order (`\\ \n \r \t` are escaped; text is split into lines of 4000 characters) |
 | `paste` | Send the text as a bracketed paste |
+| `delay⇥ms` | How long to wait between the paste and the following key (`--delay`); the default 200 applies without this line |
 | `to⇥id` | Choose the destination by terminal id (`-t id:ID`, takes precedence over the name); with `lookup` it is the id to look up |
 | `from⇥id` | The id of the sender's terminal, to prefix the content |
 | `new⇥name⇥shell⇥dir` | Open a new terminal first (all three fields may be empty) |

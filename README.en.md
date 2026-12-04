@@ -41,6 +41,7 @@ You can also open files from the command line (`feditor path/to/file`; when the 
 | `-k KEY`, `--key KEY` | Send a key: `Enter`, `Esc`, `Tab`, `Space`, `Backspace`, `Delete`, `Up` / `Down` / `Left` / `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1`-`F12`, letters and digits, optionally with `Ctrl+`, `Shift+`, `Alt+` (for example `Ctrl+C`) |
 | `-e`, `--enter` | Send Enter, the same as `-k Enter` |
 | `--paste` | Send the text as a "bracketed paste": the newlines of multi-line text are not taken as Enter, which suits interactive programs such as Claude Code (add `-e` to submit). When the program has not enabled bracketed paste it is the same as the normal way |
+| `--delay MS` | How long to wait between the `--paste` text and the following key (for example Enter); default 200, `0` means no wait. Programs such as Codex take an Enter that arrives right after a paste as a newline and do not submit, so raise it for long text (for example `--delay 1500`) |
 | `-f FILE`, `--file FILE` | Send the content of a file as the text (the last newline is dropped); no command-line length limit |
 | `--stdin` | Read the text from standard input (the last newline is dropped); works with pipes and `<` redirection (in PowerShell use `Get-Content -Raw` to keep the newlines). Empty input is reported as an error rather than sending an empty string |
 
@@ -62,7 +63,7 @@ Get-Content prompt.txt -Raw | feditor terminal send -t 2 --stdin --paste -e   # 
 | NAME | Written directly after it; without it the default "Terminal N" is used. Fails if a terminal with that name already exists |
 | `-s SHELL`, `--shell SHELL` | The shell to run (program plus arguments); the default terminal from the settings if omitted |
 | `-d DIR`, `--cwd DIR` | The starting folder; the folder this command is run in if omitted |
-| `--text`, `-k`, `-e`, `--paste`, `-f`, `--stdin`, `--from` | Same as `terminal send`; the content is sent in order once the terminal is open (plain text here is the name, so use `--text` for text to send) |
+| `--text`, `-k`, `-e`, `--paste`, `--delay`, `-f`, `--stdin`, `--from` | Same as `terminal send`; the content is sent in order once the terminal is open (plain text here is the name, so use `--text` for text to send) |
 
 ```text
 feditor terminal new Review                          # just open a terminal
@@ -82,6 +83,16 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 | `feditor terminal name ID` | Look up a terminal's **current name** from its id (up to date even after a rename), for example to find out who `#3` is. For yourself: `feditor terminal name $FEDITOR_TERMINAL` (`$env:FEDITOR_TERMINAL` in PowerShell). Fails if no terminal has that id |
 | `feditor terminal list` | List all terminals, one per line: `#id`, name, current folder (tab-separated) |
 | `feditor --port PORT` | The port used to talk to other FEditors (1024–65535). Use it to run two FEditors side by side without interference (for example a test build and the release); works in every mode, put it first. The `FEDITOR_PORT` environment variable does the same. Terminals opened by FEditor carry it, so `feditor` commands run inside them find the same FEditor automatically |
+
+**Teaching AI coding agents these commands**: the "Skill" page of the settings panel installs the `feditor-terminal` skill into an AI coding agent, so that you can simply tell it "run codex in terminal 1" and it knows how to use `feditor terminal`.
+
+| Item | Description |
+|---|---|
+| Claude Code, Codex | One row each, showing a status such as "Installed", "Not installed" or "Not detected"; use "Install", "Update" and "Remove". The locations are `~/.claude/skills` and `~/.codex/skills` (the `CLAUDE_CONFIG_DIR` and `CODEX_HOME` environment variables are honoured) |
+| Custom folder | "Install to folder…" and "Remove from folder…": for example `.claude/skills` in a project; the skill goes into a `feditor-terminal` folder inside it |
+| Safety | Only `feditor-terminal/SKILL.md` is touched; a file with the same name that is not FEditor's is neither overwritten nor deleted |
+
+After installing, restart the agent (or start a new conversation) so it loads the skill.
 
 > Limits: `FEDITOR_TERMINAL` only exists in terminals **opened after** this change (restart an existing shell); environment variables may not survive ssh or WSL; with several FEditor windows (`-n`), only the one holding the port receives commands. For the protocol and transport details see [Command line and single-instance communication](docs/cli-ipc.en.md).
 

@@ -57,6 +57,9 @@ pub struct SendArgs {
     pub items: Vec<SendItem>,
     /// `--paste`：文字用「括號貼上」送（程式有開括號貼上模式時，換行不會被當成 Enter）。
     pub paste: bool,
+    /// `--delay 毫秒`：`--paste` 的文字和後面的按鍵（Enter）之間等多久；沒指定用預設值
+    /// （[`crate::terminal::PASTE_ENTER_DELAY`]）。
+    pub delay_ms: Option<u64>,
     /// `terminal new`：先開一個新終端機，內容（如果有）送進它，不看 `terminal`。
     pub new_terminal: Option<NewTerminal>,
     /// `--from`：在送出的內容最前面加上「[from 名稱 #編號] 」。名稱不在命令列上，
@@ -204,7 +207,10 @@ pub const SEND_USAGE: &str = "\
   -e, --enter           送 Enter，等於 -k Enter
   --paste               文字用「括號貼上」送：多行文字的換行不會被當成 Enter
                         （Claude Code 這類互動程式適用；要送出再加 -e）
-  -f, --file 檔案       把檔案的內容當成文字送（最後一個換行去掉）
+  --delay 毫秒          --paste 的文字和後面的按鍵（例如 Enter）之間等多久，預設 200。
+                        Codex 這類程式把貼上後馬上來的 Enter 當成換行，不會送出；
+                        還是沒送出就調大，0 表示不等
+  -f, --file 檔案      把檔案的內容當成文字送（最後一個換行去掉）
   --stdin               從標準輸入讀文字（最後一個換行去掉），
                         例如 Get-Content 檔案 -Raw | feditor terminal send --stdin --paste -e
   --from                在送出的內容最前面加上「[from 終端機名稱 #編號] 」（固定是英文 from，不隨語言變），
@@ -228,7 +234,7 @@ pub const NEW_USAGE: &str = "\
   名稱                  終端機的名稱；沒寫就是預設的「終端機 N」。已經有同名的終端機會失敗
   -s, --shell shell     要執行的 shell（程式加參數）；沒寫用設定裡的預設終端機
   -d, --cwd 資料夾      起始資料夾；沒寫就是這個指令所在的資料夾
-  --text、-k、-e、--paste、-f、--stdin、--from 的用法和 feditor terminal send 一樣：
+  --text、-k、-e、--paste、--delay、-f、--stdin、--from 的用法和 feditor terminal send 一樣：
                         開好之後依序送進去（這裡直接寫的文字是名稱，要送的文字用 --text）
   --port 埠             和其他 FEditor 溝通用的埠
 
@@ -546,6 +552,12 @@ fn parse_send(
             }
             "-e" | "--enter" => send.items.push(SendItem::Key("Enter".to_owned())),
             "--paste" => send.paste = true,
+            "--delay" => {
+                let ms = value(&text)?;
+                send.delay_ms = Some(ms.parse::<u64>().map_err(|_| {
+                    format!("--delay 後面要接毫秒數（0 以上的整數），不是 {ms}")
+                })?);
+            }
             "--stdin" => send.items.push(SendItem::Stdin),
             "-f" | "--file" => send.items.push(SendItem::File(value(&text)?)),
             t => {
@@ -799,6 +811,17 @@ mod tests {
                 && run(&["terminal", "send", "-f", "x"], &[]).is_ok()
         );
         assert!(run(&["terminal", "send", "--file"], &[]).is_err(), "缺檔名");
+        // --delay：毫秒數，沒給就是 None（用預設值）；不是整數或缺值都要報錯
+        let delay = |args: &[&str]| run(args, &[]).map(|p| p.send.unwrap().delay_ms);
+        assert_eq!(delay(&["terminal", "send", "x", "-e"]), Ok(None));
+        assert_eq!(
+            delay(&["terminal", "send", "--paste", "--delay", "350", "x", "-e"]),
+            Ok(Some(350))
+        );
+        assert_eq!(delay(&["terminal", "send", "--delay", "0", "x"]), Ok(Some(0)));
+        assert!(delay(&["terminal", "send", "--delay", "abc", "x"]).is_err());
+        assert!(delay(&["terminal", "send", "--delay", "-5", "x"]).is_err());
+        assert!(delay(&["terminal", "send", "x", "--delay"]).is_err());
         let no_file = |_: &str| -> Result<String, String> { panic!("不該讀檔") };
         let mut send = send;
         send.resolve_inputs(

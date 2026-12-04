@@ -291,14 +291,24 @@ impl TerminalPane {
         items: &[crate::cli::SendItem],
         paste: bool,
     ) -> Result<(), String> {
+        self.send_input_delayed(items, paste, terminal::PASTE_ENTER_DELAY)
+    }
+
+    /// 同 [`Self::send_input`]，`delay` 是貼上和後面的按鍵之間要等多久（`--delay`）。
+    pub fn send_input_delayed(
+        &mut self,
+        items: &[crate::cli::SendItem],
+        paste: bool,
+        delay: std::time::Duration,
+    ) -> Result<(), String> {
         let mode = self.term.as_ref().map_or(TermMode::NONE, |t| t.mode());
-        let bytes = terminal::send_bytes(items, paste, mode)?;
+        let chunks = terminal::send_chunks(items, paste, mode)?;
         match &self.term {
             Some(term) => {
                 term.term.lock().scroll_display(Scroll::Bottom);
-                term.write(bytes);
+                term.write_chunks(chunks, delay);
             }
-            None => self.pending_input.extend_from_slice(&bytes),
+            None => self.pending_input.extend_from_slice(&chunks.concat()),
         }
         Ok(())
     }
@@ -614,6 +624,17 @@ impl App {
         items: &[crate::cli::SendItem],
         paste: bool,
     ) -> Result<(), String> {
+        self.send_to_terminal_delayed(name, items, paste, terminal::PASTE_ENTER_DELAY)
+    }
+
+    /// 同 [`Self::send_to_terminal`]，`delay` 是貼上和後面的按鍵之間要等多久（`--delay`）。
+    pub(crate) fn send_to_terminal_delayed(
+        &mut self,
+        name: Option<&str>,
+        items: &[crate::cli::SendItem],
+        paste: bool,
+        delay: std::time::Duration,
+    ) -> Result<(), String> {
         let active_is_terminal = self.doc.terminal.is_some();
         let mut terminals = self.all_terminals_mut();
         let names: Vec<String> = terminals.iter().map(|t| t.name()).collect();
@@ -651,7 +672,7 @@ impl App {
             None if active_is_terminal => 0,
             None => return Err(format!("沒有指定終端機（用 -t 名稱）。{}", list())),
         };
-        terminals[index].send_input(items, paste)
+        terminals[index].send_input_delayed(items, paste, delay)
     }
 
     /// 識別編號為 `uid` 的終端機在哪個窗格的第幾個分頁（已經關掉了就是 `None`）。
@@ -899,6 +920,9 @@ impl App {
                 _ => items.insert(0, crate::cli::SendItem::Text(prefix)),
             }
         }
+        let delay = request
+            .delay_ms
+            .map_or(terminal::PASTE_ENTER_DELAY, std::time::Duration::from_millis);
         let Some(new) = &request.new_terminal else {
             // `-t #編號`：直接用識別編號找，優先於名稱
             if let Some(id) = request.terminal_id {
@@ -906,7 +930,7 @@ impl App {
                 let names: Vec<String> = terminals.iter().map(|t| t.name()).collect();
                 return match terminals.iter_mut().find(|t| t.uid() == id) {
                     Some(terminal) => terminal
-                        .send_input(&items, request.paste)
+                        .send_input_delayed(&items, request.paste, delay)
                         .map(|()| String::new()),
                     None if names.is_empty() => {
                         Err(format!("找不到編號 #{id} 的終端機。目前沒有終端機"))
@@ -918,7 +942,7 @@ impl App {
                 };
             }
             return self
-                .send_to_terminal(request.terminal.as_deref(), &items, request.paste)
+                .send_to_terminal_delayed(request.terminal.as_deref(), &items, request.paste, delay)
                 .map(|()| String::new());
         };
         // 已經有同名的終端機：之後 `-t 名稱` 會分不清，不開
@@ -954,7 +978,7 @@ impl App {
         }
         let name = terminal.name();
         if !items.is_empty() {
-            terminal.send_input(&items, request.paste)?;
+            terminal.send_input_delayed(&items, request.paste, delay)?;
         }
         Ok(name)
     }

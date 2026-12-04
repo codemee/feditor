@@ -926,6 +926,25 @@ impl Terminal {
         let _ = self.sender.send(Msg::Input(bytes));
     }
 
+    /// 依序送出幾段資料：第一段馬上送，之後每一段都隔 `delay` 再送（在另一條執行緒等，不卡住畫面）。
+    pub fn write_chunks(&self, mut chunks: Vec<Vec<u8>>, delay: std::time::Duration) {
+        if chunks.is_empty() {
+            return;
+        }
+        let first = chunks.remove(0);
+        self.write(first);
+        if chunks.is_empty() {
+            return;
+        }
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            for chunk in chunks {
+                std::thread::sleep(delay);
+                let _ = sender.send(Msg::Input(chunk.into()));
+            }
+        });
+    }
+
     /// 告訴終端機目前畫面用的配色，之後程式問顏色時照這個回答。
     pub fn set_theme_colors(&self, colors: ThemeColors) {
         *self.shared.theme.lock() = Some(colors);
@@ -1292,10 +1311,34 @@ pub fn send_bytes(
     paste: bool,
     mode: TermMode,
 ) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
+    Ok(send_chunks(items, paste, mode)?.concat())
+}
+
+/// 貼上和後面的按鍵（例如 Enter）之間要等多久再送。
+/// Codex 這類程式會把「貼上之後馬上來的 Enter」當成貼上內容的換行，不會送出；實測 50ms 不夠、150ms 可以。
+pub const PASTE_ENTER_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// 和 [`send_bytes`] 一樣，但程式開了括號貼上模式、又用 `paste` 時，貼上的文字之後的內容會另成一段，
+/// 呼叫端要隔 [`PASTE_ENTER_DELAY`] 再送（見 [`Term::write_chunks`]）；其他情況只有一段。
+pub fn send_chunks(
+    items: &[crate::cli::SendItem],
+    paste: bool,
+    mode: TermMode,
+) -> Result<Vec<Vec<u8>>, String> {
+    let split = paste && mode.contains(TermMode::BRACKETED_PASTE);
+    let mut chunks: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut after_paste = false;
     for item in items {
+        if split && after_paste && chunks.last().is_some_and(|c| !c.is_empty()) {
+            chunks.push(Vec::new());
+        }
+        after_paste = false;
+        let out = chunks.last_mut().expect("至少有一段");
         match item {
-            crate::cli::SendItem::Text(text) if paste => out.extend(paste_bytes(text, mode)),
+            crate::cli::SendItem::Text(text) if paste => {
+                out.extend(paste_bytes(text, mode));
+                after_paste = true;
+            }
             crate::cli::SendItem::Text(text) => {
                 out.extend(text.replace("\r\n", "\r").replace('\n', "\r").into_bytes())
             }
@@ -1311,7 +1354,7 @@ pub fn send_bytes(
             }
         }
     }
-    Ok(out)
+    Ok(chunks)
 }
 
 /// 貼上的文字：換行統一成 `\r`；shell 要求括號貼上模式時加上包裝，並去掉文字裡會提早結束它的序列。
@@ -1998,6 +2041,24 @@ mod tests {
             b"\x1b[200~a\rb\x1b[201~\r"
         );
         assert_eq!(paste(TermMode::NONE), b"a\rb\r");
+        // 括號貼上模式下，貼上之後的 Enter 另成一段（呼叫端隔一下再送）；沒開括號貼上就只有一段
+        let items = [Text("a\nb".into()), Key("Enter".into())];
+        assert_eq!(
+            send_chunks(&items, true, TermMode::BRACKETED_PASTE).unwrap(),
+            vec![b"\x1b[200~a\rb\x1b[201~".to_vec(), b"\r".to_vec()]
+        );
+        assert_eq!(
+            send_chunks(&items, true, TermMode::NONE).unwrap(),
+            vec![b"a\rb\r".to_vec()]
+        );
+        assert_eq!(
+            send_chunks(&items, false, TermMode::BRACKETED_PASTE).unwrap(),
+            vec![b"a\rb\r".to_vec()]
+        );
+        assert_eq!(
+            send_chunks(&[Text("x".into())], true, TermMode::BRACKETED_PASTE).unwrap(),
+            vec![b"\x1b[200~x\x1b[201~".to_vec()]
+        );
         assert!(send_bytes(&[crate::cli::SendItem::Stdin], false, TermMode::NONE).is_err());
     }
 

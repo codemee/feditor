@@ -30,6 +30,7 @@
 | `-k 按鍵`、`--key 按鍵` | 送一個按鍵：`Enter`、`Esc`、`Tab`、`Space`、`Backspace`、`Delete`、`Up`／`Down`／`Left`／`Right`、`Home`、`End`、`PageUp`、`PageDown`、`F1`～`F12`、字母數字，可加 `Ctrl+`、`Shift+`、`Alt+`（例如 `Ctrl+C`） |
 | `-e`、`--enter` | 送 Enter，等於 `-k Enter` |
 | `--paste` | 文字用「括號貼上」送：多行文字的換行不會被當成 Enter，Claude Code 這類互動程式適用（要送出再加 `-e`）。程式沒有開括號貼上模式時，和一般送法相同 |
+| `--delay 毫秒` | `--paste` 的文字和後面的按鍵（例如 Enter）之間等多久，預設 200，`0` 表示不等。Codex 這類程式會把貼上後馬上來的 Enter 當成換行而不送出，內容很長時請調大（例如 `--delay 1500`） |
 | `-f 檔案`、`--file 檔案` | 把檔案的內容當成文字送（最後一個換行去掉），沒有命令列長度限制 |
 | `--stdin` | 從標準輸入讀文字（最後一個換行去掉），可以接管線或 `<` 重新導向；PowerShell 讀檔請加 `-Raw` 保留換行。讀到空內容時會報錯，不會悄悄送出空字串 |
 
@@ -51,7 +52,7 @@ Get-Content 提示.txt -Raw | feditor terminal send -t 2 --stdin --paste -e   # 
 | 名稱 | 直接寫在後面；沒寫就是預設的「終端機 N」。已經有同名的終端機會失敗 |
 | `-s shell`、`--shell shell` | 要執行的 shell（程式加參數）；沒寫用設定裡的預設終端機 |
 | `-d 資料夾`、`--cwd 資料夾` | 起始資料夾；沒寫就是這個指令所在的資料夾 |
-| `--text`、`-k`、`-e`、`--paste`、`-f`、`--stdin`、`--from` | 用法和 `terminal send` 一樣，開好之後依序送進去（這裡直接寫的文字是名稱，要送的文字請用 `--text`） |
+| `--text`、`-k`、`-e`、`--paste`、`--delay`、`-f`、`--stdin`、`--from` | 用法和 `terminal send` 一樣，開好之後依序送進去（這裡直接寫的文字是名稱，要送的文字請用 `--text`） |
 
 ```text
 feditor terminal new 審查                          # 只開終端機
@@ -71,6 +72,16 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 | `feditor terminal name 編號` | 用編號反查終端機**現在的名稱**（改過名也是最新的），例如想知道 `#3` 是誰。查自己：`feditor terminal name $FEDITOR_TERMINAL`（PowerShell 是 `$env:FEDITOR_TERMINAL`）。找不到那個編號會失敗 |
 | `feditor terminal list` | 列出所有終端機，每行一個：`#編號`、名稱、目前資料夾（用 Tab 分隔） |
 | `feditor --port 埠` | 和別的 FEditor 溝通用的埠（1024–65535）。要同時開兩個互不干擾的 FEditor（例如測試版和正式版）時使用；所有模式都適用，放在最前面。也可以用環境變數 `FEDITOR_PORT`。FEditor 開的終端機會帶著它，所以在裡面下的 `feditor` 指令會自動找到同一個 FEditor |
+
+**讓 AI 程式助理學會這些指令**：設定面板的「Skill」頁可以把 `feditor-terminal` skill 安裝到 AI 程式助理，之後只要對它說「在終端機 1 執行 codex」，它就知道怎麼用 `feditor terminal`。
+
+| 項目 | 說明 |
+|---|---|
+| Claude Code、Codex | 各一列，顯示「已安裝」「尚未安裝」「沒有偵測到」等狀態；按「安裝」「更新」「移除」。位置分別是 `~/.claude/skills`、`~/.codex/skills`（也看環境變數 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`） |
+| 指定資料夾 | 「安裝到資料夾…」「從資料夾移除…」：例如專案裡的 `.claude/skills`，skill 會放在那個資料夾底下的 `feditor-terminal` 資料夾 |
+| 安全 | 只會動 `feditor-terminal/SKILL.md` 這一份；同名但不是 FEditor 的檔案不會覆蓋，也不會刪除 |
+
+安裝後，助理要重新啟動（或開新的對話）才會載入。
 
 > 限制：`FEDITOR_TERMINAL` 只有**這次新開**的終端機才有，已經開著的 shell 要重開；用 ssh 或 WSL 進去的環境變數不一定帶得過去；同時開了好幾個 FEditor 視窗（`-n`）時，只有佔住埠的那一個收得到指令。協定與傳輸方式的細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
 

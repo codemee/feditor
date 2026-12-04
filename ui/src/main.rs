@@ -5,6 +5,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cli;
+mod agent_skill;
 mod cli_command;
 mod conpty;
 mod document;
@@ -434,20 +435,23 @@ fn tight_buttons(ui: &mut egui::Ui) {
 }
 
 /// 設定面板左側的標籤（順序與 `settings_page` 的頁碼一致）。
-const SETTINGS_TABS: [&str; 8] = [
+const SETTINGS_TABS: [&str; 9] = [
     "介面",
     "編輯區",
     "檔案類型",
     "預覽",
     "終端機",
     "狀態列",
+    "Skill",
     "快捷鍵",
     "關於",
 ];
+/// 「Skill」頁在 [`SETTINGS_TABS`] 裡的索引。
+const SKILL_TAB: usize = 6;
 /// 「快捷鍵」頁在 [`SETTINGS_TABS`] 裡的索引。
-const SHORTCUTS_TAB: usize = 6;
+const SHORTCUTS_TAB: usize = 7;
 /// 「關於」頁在 [`SETTINGS_TABS`] 裡的索引。
-const ABOUT_TAB: usize = 7;
+const ABOUT_TAB: usize = 8;
 
 /// 巨集說明文件在 GitHub 上的網址（介面是英文就開英文版）。
 fn macro_docs_url(english: bool) -> String {
@@ -873,6 +877,8 @@ enum Action {
     SetShellMenu(bool),
     /// 在 `~/.local/bin` 加入或移除 `feditor` 指令。
     SetCliCommand(bool),
+    /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
+    SkillInstall(Option<usize>, bool),
     /// 雙按檔案時，讓選到的類別預設用 FEditor 開啟（總開關）。
     SetFileAssoc(bool),
     /// 勾選或取消某一類檔案（`file_assoc::GROUPS` 的名稱）。
@@ -3474,6 +3480,7 @@ impl App {
                     }
                 }
             }
+            Action::SkillInstall(agent, install) => self.skill_install(agent, install),
             Action::SetShellMenu(on) => {
                 if on != self.settings.shell_menu {
                     match (self.shell_menu_backend)(on, &shell_menu_labels()) {
@@ -4816,6 +4823,138 @@ impl App {
         self.find.reveal = true;
     }
 
+    /// 安裝或移除 Agent skill。`agent` 是 [`agent_skill::AGENTS`] 的索引；`None` 讓使用者挑一個資料夾
+    /// （skill 會放在那個資料夾底下的 `feditor-terminal/`）。
+    fn skill_install(&mut self, agent: Option<usize>, install: bool) {
+        let (target, skills_dir) = match agent {
+            Some(i) => {
+                let Some(a) = agent_skill::AGENTS.get(i) else {
+                    return;
+                };
+                let Some(dir) = a.skills_dir() else {
+                    self.push(LogKind::Error, t("找不到使用者的家目錄").to_owned());
+                    return;
+                };
+                (a.name.to_owned(), dir)
+            }
+            None => {
+                let title = if install {
+                    t("選擇要安裝 skill 的資料夾")
+                } else {
+                    t("選擇要移除 skill 的資料夾")
+                };
+                let Some(dir) = rfd::FileDialog::new().set_title(title).pick_folder() else {
+                    return;
+                };
+                (dir.display().to_string(), dir)
+            }
+        };
+        let file = agent_skill::skill_file(&skills_dir);
+        if install {
+            match agent_skill::install(&skills_dir) {
+                Ok(file) => self.show_notice(
+                    t("已安裝 skill"),
+                    tf!(
+                        "已把 {} skill 安裝到：\n{}\n\n{} 要重新啟動（或開新的對話）才會載入新的 skill。",
+                        agent_skill::SKILL_NAME,
+                        file.display(),
+                        target
+                    ),
+                ),
+                Err(e) => self.push(LogKind::Error, tf!("無法安裝 skill：{}", e)),
+            }
+        } else {
+            match agent_skill::remove(&skills_dir) {
+                Ok(true) => self.show_notice(
+                    t("已移除 skill"),
+                    tf!("已移除：{}", file.display()),
+                ),
+                Ok(false) => self.show_notice(
+                    t("已移除 skill"),
+                    tf!("{} 沒有安裝 FEditor 的 skill", target),
+                ),
+                Err(e) => self.push(LogKind::Error, tf!("無法移除 skill：{}", e)),
+            }
+        }
+    }
+
+    /// 「Skill」頁：把操作終端機的 Agent skill 裝到各個 AI 程式助理，或指定的資料夾。
+    fn skill_page(&self, ui: &mut egui::Ui) -> Option<Action> {
+        use agent_skill::State;
+        let mut action = None;
+        group_title(ui, t("Skill"));
+        ui.label(
+            egui::RichText::new(t(
+                "讓 AI 程式助理學會用 feditor terminal 指令操作 FEditor 的終端機（開新終端機、送文字與按鍵、互相傳訊息）",
+            ))
+            .color(ui.visuals().weak_text_color()),
+        );
+        ui.add_space(4.0);
+        settings_grid(ui, "settings_skill", |ui| {
+            for (i, agent) in agent_skill::AGENTS.iter().enumerate() {
+                form_row(ui, agent.name, |ui| {
+                    let dir = agent.skills_dir();
+                    let state = dir
+                        .as_deref()
+                        .map(agent_skill::state)
+                        .unwrap_or(State::Missing);
+                    let detected = agent.detected();
+                    let status = match state {
+                        State::Current => t("已安裝"),
+                        State::Outdated => t("已安裝（內容不同，可以更新）"),
+                        State::Foreign => t("有同名的其他檔案"),
+                        State::Missing if detected => t("尚未安裝"),
+                        State::Missing => t("沒有偵測到"),
+                    };
+                    let path = dir
+                        .map(|d| agent_skill::skill_file(&d).display().to_string())
+                        .unwrap_or_default();
+                    ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+                    let can_install = detected && state != State::Foreign;
+                    let label = if state == State::Outdated {
+                        t("更新")
+                    } else {
+                        t("安裝")
+                    };
+                    if ui
+                        .add_enabled(can_install && state != State::Current, egui::Button::new(label))
+                        .on_hover_text(&path)
+                        .clicked()
+                    {
+                        action = Some(Action::SkillInstall(Some(i), true));
+                    }
+                    let can_remove = matches!(state, State::Current | State::Outdated);
+                    if ui
+                        .add_enabled(can_remove, egui::Button::new(t("移除")))
+                        .on_hover_text(&path)
+                        .clicked()
+                    {
+                        action = Some(Action::SkillInstall(Some(i), false));
+                    }
+                    ui.label(egui::RichText::new(status).color(ui.visuals().weak_text_color()));
+                });
+            }
+            form_row(ui, t("指定資料夾"), |ui| {
+                ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+                if ui
+                    .button(t("安裝到資料夾…"))
+                    .on_hover_text(t("例如專案裡的 .claude/skills；skill 會放在那個資料夾底下的 feditor-terminal 資料夾"))
+                    .clicked()
+                {
+                    action = Some(Action::SkillInstall(None, true));
+                }
+                if ui
+                    .button(t("從資料夾移除…"))
+                    .on_hover_text(t("選當初安裝時指定的那個資料夾"))
+                    .clicked()
+                {
+                    action = Some(Action::SkillInstall(None, false));
+                }
+            });
+        });
+        action
+    }
+
     fn pick_search_folder(&mut self) {
         let mut dialog = rfd::FileDialog::new().set_title(t("選擇要搜尋的資料夾"));
         let current = std::path::PathBuf::from(self.folder.dir.trim());
@@ -5732,7 +5871,10 @@ impl App {
                 });
             });
         }
-        if tab == 6 {
+        if tab == SKILL_TAB {
+            action = action.or(self.skill_page(ui));
+        }
+        if tab == SHORTCUTS_TAB {
             // ── 快捷鍵：內建的與巨集的，只是看，要改巨集的在巨集面板 ──
             group_title(ui, t("快捷鍵"));
             let weak = |ui: &egui::Ui, text: &str| {

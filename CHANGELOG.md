@@ -4,6 +4,12 @@
 
 ## [未發布]
 
+## [0.14.1] - 2026-12-05
+
+### 新增
+- **設定面板新增「Skill」頁：把操作終端機的 Agent skill 安裝到 AI 程式助理**。Claude Code（`~/.claude/skills`）、Codex（`~/.codex/skills`）各一列，顯示「已安裝」「尚未安裝」「沒有偵測到」等狀態，可以安裝、更新、移除（位置也看環境變數 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`）；也可以「安裝到資料夾…」，例如專案裡的 `.claude/skills`。裝好之後對助理說「在終端機 1 執行 codex」，它就知道怎麼用 `feditor terminal`。助理要重新啟動（或開新的對話）才會載入。只會動 `feditor-terminal/SKILL.md` 這一份，同名但不是 FEditor 的檔案不會覆蓋，也不會刪除。
+- **`terminal send`、`terminal new` 新增 `--delay 毫秒`**：`--paste` 的文字和後面的按鍵（例如 Enter）之間等多久，預設 200，`0` 表示不等。Codex 這類程式會把貼上後馬上來的 Enter 當成換行而不送出，內容很長時請調大（例如 `--delay 1500`）。
+- **文件**：[README](README.md) 補上 `--delay` 與 Skill 頁；[命令列與單一執行個體的通訊](docs/cli-ipc.md)補上 `delay` 行。
 ## [0.14.0] - 2026-12-05
 
 ### 新增

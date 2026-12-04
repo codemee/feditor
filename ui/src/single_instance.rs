@@ -73,6 +73,8 @@ pub struct SendRequest {
     pub items: Vec<SendItem>,
     /// 文字用括號貼上送。
     pub paste: bool,
+    /// 貼上和後面的按鍵之間等幾毫秒；沒指定用預設值。
+    pub delay_ms: Option<u64>,
     /// 先開一個新終端機（內容送進它）。
     pub new_terminal: Option<NewTerminal>,
     /// 送出者所在終端機的識別編號：內容最前面要加上它的名稱。
@@ -132,6 +134,9 @@ pub fn send_at(port: u16, args: &SendArgs) -> Result<String, String> {
     );
     if args.paste {
         message.push_str("paste\n");
+    }
+    if let Some(ms) = args.delay_ms {
+        message.push_str(&format!("delay\t{ms}\n"));
     }
     if let Some(uid) = args.from_uid {
         message.push_str(&format!("from\t{uid}\n"));
@@ -328,6 +333,7 @@ pub fn serve(
                             terminal_id: args.terminal_id,
                             items: args.items,
                             paste: args.paste,
+                            delay_ms: args.delay_ms,
                             new_terminal: args.new_terminal,
                             from_uid: args.from_uid,
                             lookup: args.lookup,
@@ -437,6 +443,8 @@ fn read_request(stream: TcpStream) -> Option<Parsed> {
             send.as_mut()?.items.push(SendItem::Key(unescape(rest)));
         } else if line == "paste" {
             send.as_mut()?.paste = true;
+        } else if let Some(rest) = line.strip_prefix("delay\t") {
+            send.as_mut()?.delay_ms = Some(rest.trim().parse().ok()?);
         } else if let Some(rest) = line.strip_prefix("to\t") {
             send.as_mut()?.terminal_id = Some(rest.trim().parse().ok()?);
         } else if line == "lookup" {
@@ -672,6 +680,7 @@ mod tests {
                 if answer.is_ok() {
                     assert_eq!(send.terminal.as_deref(), Some("伺服器"));
                     assert!(send.paste, "--paste 旗標送到");
+                    assert_eq!(send.delay_ms, Some(350), "--delay 送到");
                     assert_eq!(
                         send.items,
                         vec![
@@ -691,6 +700,7 @@ mod tests {
                 SendItem::Key("Enter".into()),
             ],
             paste: true,
+            delay_ms: Some(350),
             ..Default::default()
         };
         assert_eq!(send_at(port, &args), Ok(String::new()));
