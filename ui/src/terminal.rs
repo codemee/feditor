@@ -818,6 +818,18 @@ impl Terminal {
         dir: Option<PathBuf>,
         custom_shell: &str,
     ) -> std::io::Result<Self> {
+        Self::spawn_with_env(ctx, size, cell, dir, custom_shell, HashMap::new())
+    }
+
+    /// 同 [`Terminal::spawn`]，另外給 shell 額外的環境變數（例如 `FEDITOR_TERMINAL`）。
+    pub fn spawn_with_env(
+        ctx: &egui::Context,
+        size: GridSize,
+        cell: (u16, u16),
+        dir: Option<PathBuf>,
+        custom_shell: &str,
+        extra_env: HashMap<String, String>,
+    ) -> std::io::Result<Self> {
         crate::conpty::ensure_installed(); // Windows：第一次開終端機時才解開隨附的新版 ConPTY
         let mut shell = resolve_shell(custom_shell, &|k| std::env::var(k).ok(), &exists_in_path);
         if ShellKind::of(&shell.program) == ShellKind::PowerShell {
@@ -828,6 +840,7 @@ impl Terminal {
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
         ]);
+        env.extend(extra_env);
         if cfg!(windows) && ShellKind::of(&shell.program) == ShellKind::Cmd {
             env.insert(
                 "PROMPT".to_owned(),

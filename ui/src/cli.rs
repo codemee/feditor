@@ -35,17 +35,54 @@ pub enum SendItem {
     File(String),
 }
 
-/// `feditor --send`：把文字或按鍵送進執行中的 FEditor 裡的某個終端機。
+/// `--new-terminal`：要在執行中的 FEditor 開的新終端機。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewTerminal {
+    /// 終端機的名稱；沒指定就用預設的「終端機 N」。
+    pub name: Option<String>,
+    /// 要執行的 shell（程式加參數）；沒指定就用設定裡的預設終端機。
+    pub shell: Option<String>,
+    /// 起始資料夾；沒指定就用這個指令執行時所在的資料夾（相對路徑也以它為準）。
+    pub cwd: Option<PathBuf>,
+}
+
+/// `feditor --send` 或 `feditor --new-terminal`：把文字或按鍵送進（或先開）執行中的 FEditor 裡的終端機。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SendArgs {
     /// 終端機的名稱；沒指定就用目前的終端機。
     pub terminal: Option<String>,
+    /// `-i`／`--id`：用終端機的識別編號指定目的地（不會重名、改名也不變；`--from` 的前綴和 `FEDITOR_TERMINAL` 就是這個編號）。
+    /// 和 `terminal` 同時給的話以編號為準。
+    pub terminal_id: Option<u64>,
     pub items: Vec<SendItem>,
     /// `--paste`：文字用「括號貼上」送（程式有開括號貼上模式時，換行不會被當成 Enter）。
     pub paste: bool,
+    /// `--new-terminal`：先開一個新終端機，內容（如果有）送進它，不看 `terminal`。
+    pub new_terminal: Option<NewTerminal>,
+    /// `--from`：在送出的內容最前面加上「[from 名稱 #編號] 」。名稱不在命令列上，
+    /// 而是靠 FEditor 開終端機時設定的環境變數 [`FROM_ENV`] 認出自己（見 [`SendArgs::resolve_from`]）。
+    pub from: bool,
+    /// `--from` 認出來的、送出者所在終端機的識別編號。
+    pub from_uid: Option<u64>,
+    /// `--name-of 編號`：不送任何東西，只問 `terminal_id` 那個終端機現在叫什麼名字（`--from` 前綴上的 `#編號` 反查名稱）。
+    pub lookup: bool,
 }
 
+/// FEditor 開終端機時放進環境變數的、那個終端機的識別編號；`--from` 靠它認出送出者。
+pub const FROM_ENV: &str = "FEDITOR_TERMINAL";
+
 impl SendArgs {
+    /// `--from` 時用環境變數 [`FROM_ENV`] 的值決定送出者；不是從 FEditor 的終端機執行的就回傳錯誤。沒有 `--from` 什麼也不做。
+    pub fn resolve_from(&mut self, value: Option<&str>) -> Result<(), String> {
+        if !self.from {
+            return Ok(());
+        }
+        self.from_uid = Some(value.and_then(|v| v.trim().parse().ok()).ok_or_else(|| {
+            format!("--from 要在 FEditor 的終端機裡執行（找不到環境變數 {FROM_ENV}）")
+        })?);
+        Ok(())
+    }
+
     /// 把 `Stdin`、`File` 項目換成讀到的內容（最後一個換行去掉）；讀不到、或內容是空的就回傳錯誤，
     /// 不會悄悄送出空字串。沒有這類項目就不會去讀。`stdin` 只會讀一次，`file` 依檔名各讀一次。
     pub fn resolve_inputs(
@@ -95,6 +132,17 @@ pub struct Args {
     /// `-w`：等這些檔案都關閉了才結束（給 `git commit` 這類呼叫編輯器的程式用）。
     pub wait: bool,
     pub targets: Vec<Target>,
+    /// `--port`：這次用哪個埠和別的 FEditor 溝通（測試時避開正式版）；沒指定就用 `FEDITOR_PORT` 或預設。
+    pub port: Option<u16>,
+}
+
+/// `--port` 的值：1024 到 65535 的數字。
+fn parse_port(text: &str) -> Result<u16, String> {
+    text.trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|&p| p >= 1024)
+        .ok_or_else(|| format!("--port 要接 1024 到 65535 的數字：{text}"))
 }
 
 pub const USAGE: &str = "\
@@ -103,6 +151,8 @@ pub const USAGE: &str = "\
 選項：
   -n, --new-window   開新視窗，不交給已經開著的視窗
   -w, --wait         等檔案都關閉了才結束（例如 GIT_EDITOR=\"feditor --wait\"）
+  --port 埠          和其他 FEditor 溝通用的埠（1024–65535），測試時用來避開正式版；
+                     也可以用環境變數 FEDITOR_PORT。所有模式都適用，建議放在最前面
   -h, --help         顯示這段說明
   -v, --version      顯示版本
   --                 之後的都當成檔名
@@ -116,6 +166,8 @@ pub const USAGE: &str = "\
       -t, --terminal 名稱   終端機的名稱（分頁上最前面那段：預設的「終端機 2」或自己取的名字；
                             預設名稱也可以只寫編號 2）。沒指定時用目前的終端機，
                             只有一個終端機時就是它
+      -i, --id 編號         用終端機的識別編號指定（不會重名、改名也不變）；--from 的前綴會附上送出者的編號，
+                            回覆時用 feditor --send -i 編號 就好。編號可以寫成 7 或 #7，優先於 -t
       --text 文字           明確指定一段文字（文字以 - 開頭時用）；直接寫的文字也一樣
       -k, --key 按鍵        送一個按鍵，例如 Enter、Esc、Tab、Up、Ctrl+C、Alt+B、F5
       -e, --enter           送 Enter，等於 -k Enter
@@ -124,9 +176,30 @@ pub const USAGE: &str = "\
       -f, --file 檔案       把檔案的內容當成文字送（最後一個換行去掉），例如 feditor --send -f 提示.txt --paste -e
       --stdin               從標準輸入讀文字（最後一個換行去掉），
                             例如 Get-Content 檔案 -Raw | feditor --send --stdin --paste -e
+      --from                在送出的內容最前面加上「[from 終端機名稱 #編號] 」（固定是英文 from，不隨語言變），讓對方知道是哪個終端機送的、怎麼回覆。
+                            只能在 FEditor 的終端機裡用（靠環境變數 FEDITOR_TERMINAL 認出自己）
       文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
         feditor --send -t 伺服器 \"cargo run\" -e
         feditor --send -t 2 -k Ctrl+C
+        feditor --send --from -t 審查 \"請看一下 src/main.rs\" --paste -e
+
+用編號反查終端機的名稱：
+  feditor --name-of 編號
+      印出那個終端機現在的名稱（改過名也是最新的）。編號可以寫成 7 或 #7，
+      例如收到「[from 審查 #7]」想知道 #7 是誰。自己的名稱：feditor --name-of $FEDITOR_TERMINAL
+      （PowerShell 是 $env:FEDITOR_TERMINAL）。找不到那個編號就失敗。
+
+開新終端機（--new-terminal 要放在第一個）：
+  feditor --new-terminal [名稱] [-s shell] [-d 資料夾] [送出的選項]…
+      在執行中的 FEditor 開一個新終端機，不會把視窗叫到前面，輸入焦點也留在原來的地方。
+      成功時印出新終端機的名稱，之後可以用 feditor --send -t 名稱 送東西進去。
+
+      名稱                  終端機的名稱；沒寫就是預設的「終端機 N」。已經有同名的終端機會失敗
+      -s, --shell shell     要執行的 shell（程式加參數）；沒寫用設定裡的預設終端機
+      -d, --cwd 資料夾      起始資料夾；沒寫就是這個指令所在的資料夾
+      --text、-k、-e、--paste、-f、--stdin、--from 的用法和 --send 一樣：開好之後依序送進去
+      例如：
+        feditor --new-terminal 伺服器 -d ~/code/app --text \"cargo run\" -e
 ";
 
 /// 解析 `args`（不含程式名稱）。不認得的選項回傳錯誤訊息。
@@ -141,17 +214,69 @@ fn parse_with(
     let mut out = Args::default();
     let mut only_files = false;
     let mut args = args.into_iter().peekable();
-    // 第一個參數是 --send：把文字、按鍵送進終端機，後面的參數都是 --send 的
-    if args.peek().is_some_and(|a| a == "--send") {
+    // 最前面的 --port 埠（或 --port=埠）：後面接哪種模式都適用
+    while let Some(arg) = args.peek() {
+        let text = arg.to_string_lossy().into_owned();
+        if text == "--port" {
+            args.next();
+            let value = args.next().ok_or("--port 後面要接值")?;
+            out.port = Some(parse_port(&value.to_string_lossy())?);
+        } else if let Some(value) = text.strip_prefix("--port=") {
+            out.port = Some(parse_port(value)?);
+            args.next();
+        } else {
+            break;
+        }
+    }
+    // 第一個參數是 --name-of：用終端機的編號反查它現在的名稱，只接一個編號
+    if args.peek().is_some_and(|a| a == "--name-of") {
         args.next();
-        out.send = Some(parse_send(args)?);
+        let id = args
+            .next()
+            .ok_or("--name-of 後面要接終端機的編號")?
+            .to_string_lossy()
+            .into_owned();
+        if let Some(extra) = args.next() {
+            return Err(format!(
+                "--name-of 只接一個編號：{}",
+                extra.to_string_lossy()
+            ));
+        }
+        out.send = Some(SendArgs {
+            terminal_id: Some(
+                id.trim()
+                    .trim_start_matches('#')
+                    .parse()
+                    .map_err(|_| format!("--name-of 要接終端機的編號（數字）：{id}"))?,
+            ),
+            lookup: true,
+            ..Default::default()
+        });
         return Ok(out);
     }
-    for arg in args {
+    // 第一個參數是 --send：把文字、按鍵送進終端機，後面的參數都是 --send 的
+    // 第一個參數是 --new-terminal：開新終端機（可以順便送內容），後面的參數都是它的
+    if let Some(new_mode) = args.peek().and_then(|a| match a.to_str() {
+        Some("--send") => Some(false),
+        Some("--new-terminal") => Some(true),
+        _ => None,
+    }) {
+        args.next();
+        out.send = Some(parse_send(args, new_mode, &mut out.port)?);
+        return Ok(out);
+    }
+    while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         if !only_files && text.starts_with('-') && text.len() > 1 {
             match text.as_ref() {
                 "--" => only_files = true,
+                "--port" => {
+                    let value = args.next().ok_or("--port 後面要接值")?;
+                    out.port = Some(parse_port(&value.to_string_lossy())?);
+                }
+                t if t.starts_with("--port=") => {
+                    out.port = Some(parse_port(&t["--port=".len()..])?);
+                }
                 "-n" | "--new-window" => out.new_window = true,
                 "-w" | "--wait" => out.wait = true,
                 "-h" | "--help" => out.help = true,
@@ -168,15 +293,31 @@ fn parse_with(
     Ok(out)
 }
 
-/// 解析 `--send` 後面的參數。
-fn parse_send(args: impl Iterator<Item = std::ffi::OsString>) -> Result<SendArgs, String> {
+/// 解析 `--send`（`new_mode` 為假）或 `--new-terminal`（`new_mode` 為真）後面的參數。
+/// `--new-terminal` 直接寫的文字是終端機的名稱（要送的文字用 `--text`），不能用 `-t`；
+/// 它也不要求有內容，可以只開終端機。
+fn parse_send(
+    args: impl Iterator<Item = std::ffi::OsString>,
+    new_mode: bool,
+    port: &mut Option<u16>,
+) -> Result<SendArgs, String> {
     let mut out = SendArgs::default();
+    let mut new = new_mode.then(NewTerminal::default);
+    let who = if new_mode { "--new-terminal" } else { "--send" };
     let mut args = args;
-    let mut literal = false; // `--` 之後都是文字
+    let mut literal = false; // `--` 之後都是文字（或名稱）
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy().into_owned();
         if literal || !text.starts_with('-') || text == "-" {
-            out.items.push(SendItem::Text(text));
+            match new.as_mut() {
+                Some(n) if n.name.is_some() => {
+                    return Err(format!(
+                        "--new-terminal 只能有一個名稱（要送的文字請用 --text）：{text}"
+                    ));
+                }
+                Some(n) => n.name = Some(text),
+                None => out.items.push(SendItem::Text(text)),
+            }
             continue;
         }
         let mut value = |name: &str| {
@@ -186,7 +327,33 @@ fn parse_send(args: impl Iterator<Item = std::ffi::OsString>) -> Result<SendArgs
         };
         match text.as_str() {
             "--" => literal = true,
+            "--port" => *port = Some(parse_port(&value(&text)?)?),
+            t if t.starts_with("--port=") => *port = Some(parse_port(&t["--port=".len()..])?),
+            "-t" | "--terminal" if new_mode => {
+                return Err("--new-terminal 不能用 -t：名稱直接寫在後面".to_owned());
+            }
+            "-i" | "--id" if new_mode => {
+                return Err("--new-terminal 不能用 --id：新終端機的編號是開好之後才有的".to_owned());
+            }
+            "-i" | "--id" => {
+                let id = value(&text)?;
+                out.terminal_id = Some(
+                    id.trim()
+                        .trim_start_matches('#')
+                        .parse()
+                        .map_err(|_| format!("--id 要接終端機的編號（數字）：{id}"))?,
+                );
+            }
             "-t" | "--terminal" => out.terminal = Some(value(&text)?),
+            "-s" | "--shell" if new_mode => {
+                let shell = value(&text)?;
+                new.as_mut().expect("new_mode").shell = Some(shell);
+            }
+            "-d" | "--cwd" if new_mode => {
+                let dir = value(&text)?;
+                new.as_mut().expect("new_mode").cwd = Some(PathBuf::from(dir));
+            }
+            "--from" => out.from = true,
             "--text" => out.items.push(SendItem::Text(value(&text)?)),
             "-k" | "--key" => {
                 let key = value(&text)?;
@@ -199,14 +366,15 @@ fn parse_send(args: impl Iterator<Item = std::ffi::OsString>) -> Result<SendArgs
             "-f" | "--file" => out.items.push(SendItem::File(value(&text)?)),
             t => {
                 return Err(format!(
-                    "--send 不認得的選項：{t}（文字以 - 開頭時請用 --text）"
+                    "{who} 不認得的選項：{t}（文字以 - 開頭時請用 --text）"
                 ));
             }
         }
     }
-    if out.items.is_empty() {
+    if new.is_none() && out.items.is_empty() {
         return Err("--send 要至少給一段文字、一個按鍵或 --stdin".to_owned());
     }
+    out.new_terminal = new;
     Ok(out)
 }
 
@@ -411,6 +579,156 @@ mod tests {
                 .contains("檔案 a是空的")
         );
     }
+    #[test]
+    fn new_terminal_takes_a_name_shell_and_folder_and_may_carry_content() {
+        let a = run(&["--new-terminal"], &[]).unwrap();
+        let send = a.send.unwrap();
+        assert_eq!(send.new_terminal, Some(NewTerminal::default()));
+        assert!(
+            send.items.is_empty() && a.targets.is_empty(),
+            "可以只開終端機"
+        );
+        let send = run(
+            &[
+                "--new-terminal",
+                "伺服器",
+                "-s",
+                "pwsh -NoLogo",
+                "--cwd",
+                "src",
+                "--text",
+                "cargo run",
+                "-e",
+                "--from",
+            ],
+            &[],
+        )
+        .unwrap()
+        .send
+        .unwrap();
+        assert_eq!(
+            send.new_terminal,
+            Some(NewTerminal {
+                name: Some("伺服器".into()),
+                shell: Some("pwsh -NoLogo".into()),
+                cwd: Some(PathBuf::from("src")),
+            })
+        );
+        assert_eq!(
+            send.items,
+            vec![
+                SendItem::Text("cargo run".into()),
+                SendItem::Key("Enter".into())
+            ]
+        );
+        assert!(send.from && send.terminal.is_none());
+        // 名稱只能一個；-t 不能用；--shell／--cwd 只屬於 --new-terminal
+        assert!(run(&["--new-terminal", "a", "b"], &[]).is_err());
+        assert!(run(&["--new-terminal", "-t", "a"], &[]).is_err());
+        assert!(run(&["--send", "-s", "x", "文字"], &[]).is_err());
+        assert!(run(&["--send", "--cwd", "x", "文字"], &[]).is_err());
+        assert!(run(&["--new-terminal", "-s"], &[]).is_err(), "缺值");
+        // `--` 之後的是名稱，可以用 - 開頭
+        let send = run(&["--new-terminal", "--", "-x"], &[])
+            .unwrap()
+            .send
+            .unwrap();
+        assert_eq!(send.new_terminal.unwrap().name.as_deref(), Some("-x"));
+        // 不是第一個參數就不認得
+        assert!(run(&["a.txt", "--new-terminal"], &[]).is_err());
+    }
+
+    #[test]
+    fn port_works_in_every_mode_and_must_be_a_valid_number() {
+        assert_eq!(run(&["a.txt"], &[]).unwrap().port, None);
+        // 開檔：最前面、檔名之間都可以；--port=埠 也可以
+        let a = run(&["--port", "50000", "a.txt"], &[]).unwrap();
+        assert_eq!((a.port, a.targets.len()), (Some(50000), 1));
+        assert_eq!(
+            run(&["a.txt", "--port", "50001"], &[]).unwrap().port,
+            Some(50001)
+        );
+        assert_eq!(run(&["--port=50002", "-n"], &[]).unwrap().port, Some(50002));
+        // 各種模式：放在最前面，或 --send／--new-terminal 的選項之間
+        let a = run(&["--port", "50003", "--send", "hi"], &[]).unwrap();
+        assert_eq!(a.port, Some(50003));
+        assert_eq!(a.send.unwrap().items, vec![SendItem::Text("hi".into())]);
+        assert_eq!(
+            run(&["--send", "--port", "50004", "hi"], &[]).unwrap().port,
+            Some(50004)
+        );
+        assert_eq!(
+            run(&["--new-terminal", "--port=50005", "名稱"], &[])
+                .unwrap()
+                .port,
+            Some(50005)
+        );
+        let a = run(&["--port", "50006", "--name-of", "#3"], &[]).unwrap();
+        assert_eq!(
+            (a.port, a.send.unwrap().terminal_id),
+            (Some(50006), Some(3))
+        );
+        // 值不合法或缺值
+        for bad in [
+            &["--port", "80"][..],
+            &["--port", "abc"],
+            &["--port", "70000"],
+            &["--port"],
+            &["--port="],
+            &["--send", "--port", "x", "hi"],
+        ] {
+            assert!(run(bad, &[]).is_err(), "{bad:?}");
+        }
+        // `--` 之後的 --port 是檔名
+        let a = run(&["--", "--port"], &[]).unwrap();
+        assert_eq!((a.port, a.targets), (None, vec![Target::plain("--port")]));
+    }
+
+    #[test]
+    fn id_selects_the_destination_by_number_and_beats_the_name() {
+        let send = run(&["--send", "-i", "7", "-t", "伺服器", "hi"], &[])
+            .unwrap()
+            .send
+            .unwrap();
+        assert_eq!(send.terminal_id, Some(7));
+        assert_eq!(send.terminal.as_deref(), Some("伺服器"));
+        let send = run(&["--send", "--id", "#12", "-e"], &[])
+            .unwrap()
+            .send
+            .unwrap();
+        assert_eq!(send.terminal_id, Some(12), "# 可以省略也可以寫");
+        assert!(run(&["--send", "-i", "abc", "x"], &[]).is_err(), "不是數字");
+        assert!(run(&["--send", "-i"], &[]).is_err(), "缺值");
+        assert!(run(&["--new-terminal", "-i", "1"], &[]).is_err());
+    }
+
+    #[test]
+    fn name_of_takes_exactly_one_terminal_number_as_the_first_argument() {
+        let send = run(&["--name-of", "7"], &[]).unwrap().send.unwrap();
+        assert!(send.lookup && send.terminal_id == Some(7) && send.items.is_empty());
+        assert!(!send.from, "不需要在 FEditor 的終端機裡");
+        let send = run(&["--name-of", "#12"], &[]).unwrap().send.unwrap();
+        assert_eq!(send.terminal_id, Some(12), "# 可以省略也可以寫");
+        assert!(run(&["--name-of"], &[]).is_err(), "缺編號");
+        assert!(run(&["--name-of", "abc"], &[]).is_err(), "不是數字");
+        assert!(run(&["--name-of", "1", "2"], &[]).is_err(), "只能一個");
+        assert!(run(&["a.txt", "--name-of", "1"], &[]).is_err());
+    }
+
+    #[test]
+    fn from_needs_the_terminal_environment_variable() {
+        let mut send = run(&["--send", "--from", "hi"], &[]).unwrap().send.unwrap();
+        assert!(send.from && send.from_uid.is_none());
+        assert!(send.resolve_from(None).unwrap_err().contains(FROM_ENV));
+        assert!(send.resolve_from(Some("abc")).is_err(), "不是數字");
+        send.resolve_from(Some(" 42 ")).unwrap();
+        assert_eq!(send.from_uid, Some(42));
+        // 沒有 --from：不看環境變數
+        let mut plain = run(&["--send", "hi"], &[]).unwrap().send.unwrap();
+        plain.resolve_from(None).unwrap();
+        assert_eq!(plain.from_uid, None);
+    }
+
     #[test]
     fn unknown_options_are_errors_but_double_dash_allows_dashed_names() {
         assert!(run(&["--nope"], &[]).is_err());

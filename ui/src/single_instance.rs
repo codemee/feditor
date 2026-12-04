@@ -11,22 +11,46 @@
 //! 用戶端 → wait（要等檔案關閉才結束時才有這一行）
 //! 用戶端 → open<TAB><行><TAB><欄><TAB><絕對路徑>（有幾個就幾行；行、欄是 0 表示沒指定）
 //! 用戶端 → send<TAB><終端機名稱，可空>（feditor send：之後接 text<TAB><文字>、key<TAB><按鍵>；文字裡的反斜線、換行、TAB 寫成 \\ \n \r \t）
+//! 用戶端 → to<TAB><目的地的終端機編號>、lookup（只問 to 那個終端機的名稱，回 OK<TAB><名稱>）、paste、from<TAB><送出者的終端機編號>、new<TAB><名稱><TAB><shell><TAB><資料夾>（send 才有；new 是先開新終端機，三個欄位都可以空）
 //! 用戶端 → （空行，結束）
-//! 伺服器 → OK（send 是處理完才回；失敗回 ERR<TAB><原因>）
+//! 伺服器 → OK（send 是處理完才回；開了新終端機時是 OK<TAB><它的名稱>；失敗回 ERR<TAB><原因>）
 //! 伺服器 → DONE（只有 wait 才有：那些檔案都關閉之後）
 //! ```
 //! 第一行必須是這個固定的開頭加上同一個使用者名稱：網頁或別的程式亂送的資料（例如 HTTP 請求）
 //! 開頭對不上就直接丟掉；同一台機器上別的使用者的 FEditor 也不會互相收到路徑。
 
-use crate::cli::{SendArgs, SendItem, Target};
+use crate::cli::{NewTerminal, SendArgs, SendItem, Target};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// 監聽的埠。被別的軟體佔走時，FEditor 會當成「連不上」，照常自己啟動（只是不會互相轉交）。
-pub const PORT: u16 = 49731;
+/// 預設監聽的埠。被別的軟體佔走時，FEditor 會當成「連不上」，照常自己啟動（只是不會互相轉交）。
+///
+/// 要同時跑兩個互不干擾的 FEditor（例如測試版和正式版）時，用 `--port` 或環境變數 `FEDITOR_PORT` 改埠。
+pub const DEFAULT_PORT: u16 = 49731;
+
+/// 命令列 `--port` 指定的埠（0 是沒指定）。啟動時由 `main` 設定一次。
+static PORT_OVERRIDE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+/// 設定命令列 `--port` 指定的埠，之後 [`port`] 就用它。
+pub fn set_port(port: u16) {
+    PORT_OVERRIDE.store(port, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 實際用的埠：命令列 `--port` 優先，其次環境變數 `FEDITOR_PORT`（1024 以上的數字），否則 [`DEFAULT_PORT`]。
+/// 這個 FEditor 開的終端機會帶著 `FEDITOR_PORT`，所以從裡面下的 `feditor --send` 等指令會送到同一個 FEditor。
+pub fn port() -> u16 {
+    match PORT_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => std::env::var("FEDITOR_PORT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u16>().ok())
+            .filter(|&p| p >= 1024)
+            .unwrap_or(DEFAULT_PORT),
+        p => p,
+    }
+}
 
 const MAGIC: &str = "FEDITOR2";
 /// `--send` 用另一個開頭：不認得 send 的舊版會把它當成陌生資料直接丟掉（用戶端就知道對方太舊），
@@ -44,10 +68,19 @@ pub struct Request {
 /// `feditor --send` 的請求：處理完（或失敗）把結果丟進 `reply`，對方才會結束並顯示錯誤。
 pub struct SendRequest {
     pub terminal: Option<String>,
+    /// 用識別編號指定的目的地（優先於 `terminal`）。
+    pub terminal_id: Option<u64>,
     pub items: Vec<SendItem>,
     /// 文字用括號貼上送。
     pub paste: bool,
-    pub reply: mpsc::Sender<Result<(), String>>,
+    /// 先開一個新終端機（內容送進它）。
+    pub new_terminal: Option<NewTerminal>,
+    /// 送出者所在終端機的識別編號：內容最前面要加上它的名稱。
+    pub from_uid: Option<u64>,
+    /// 只問 `terminal_id` 那個終端機現在的名稱（不送內容）。
+    pub lookup: bool,
+    /// 成功時回覆附帶的資訊（開了新終端機就是它的名稱，沒有就是空字串）。
+    pub reply: mpsc::Sender<Result<String, String>>,
 }
 
 /// 文字要拆成不超過這麼多字元一行送出（協定一行有長度上限）。
@@ -79,12 +112,13 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// `feditor --send`：把文字、按鍵交給執行中的 FEditor。沒有 FEditor 在執行、或對方回報失敗（找不到終端機…）就回傳錯誤訊息。
-pub fn send(args: &SendArgs) -> Result<(), String> {
-    send_at(PORT, args)
+/// `feditor --send`／`--new-terminal`：把文字、按鍵交給執行中的 FEditor。沒有 FEditor 在執行、或對方回報失敗（找不到終端機…）就回傳錯誤訊息。
+/// 成功時回傳對方附帶的資訊（開了新終端機就是它的名稱，否則是空字串）。
+pub fn send(args: &SendArgs) -> Result<String, String> {
+    send_at(port(), args)
 }
 
-pub fn send_at(port: u16, args: &SendArgs) -> Result<(), String> {
+pub fn send_at(port: u16, args: &SendArgs) -> Result<String, String> {
     let mut stream = TcpStream::connect_timeout(&address(port), Duration::from_millis(500))
         .map_err(|_| "FEditor 沒有在執行，沒辦法送".to_owned())?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
@@ -96,6 +130,32 @@ pub fn send_at(port: u16, args: &SendArgs) -> Result<(), String> {
     );
     if args.paste {
         message.push_str("paste\n");
+    }
+    if let Some(uid) = args.from_uid {
+        message.push_str(&format!("from\t{uid}\n"));
+    }
+    if args.lookup {
+        message.push_str("lookup\n");
+    }
+    if let Some(id) = args.terminal_id {
+        message.push_str(&format!("to\t{id}\n"));
+    }
+    if let Some(new) = &args.new_terminal {
+        // 相對的資料夾用「這個行程」的目前資料夾換成絕對路徑，對方的目前資料夾不一樣；沒指定就用這個行程所在的資料夾
+        let cwd = new
+            .cwd
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|d| std::path::absolute(&d).unwrap_or(d));
+        message.push_str(&format!(
+            "new\t{}\t{}\t{}\n",
+            escape(new.name.as_deref().unwrap_or("")),
+            escape(new.shell.as_deref().unwrap_or("")),
+            escape(
+                &cwd.map(|d| d.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            )
+        ));
     }
     for item in &args.items {
         match item {
@@ -123,7 +183,9 @@ pub fn send_at(port: u16, args: &SendArgs) -> Result<(), String> {
         .map_err(|_| "FEditor 沒有回應".to_owned())?;
     let reply = reply.trim_end_matches(['\r', '\n']);
     if reply == "OK" {
-        Ok(())
+        Ok(String::new())
+    } else if let Some(info) = reply.strip_prefix("OK\t") {
+        Ok(unescape(info))
     } else if let Some(message) = reply.strip_prefix("ERR\t") {
         Err(unescape(message))
     } else {
@@ -155,7 +217,7 @@ fn address(port: u16) -> SocketAddr {
 /// 決定這個行程的角色。沒有檔案的啟動（例如從開始功能表）一律開新視窗，不會去驚動別的視窗；
 /// 有檔案時，已經有 FEditor 在跑就轉交給它（`wait` 時等到那些檔案關閉才回來）；`new_window` 則不轉交。
 pub fn claim(targets: &[Target], wait: bool, new_window: bool) -> Claim {
-    claim_at(PORT, targets, wait, new_window)
+    claim_at(port(), targets, wait, new_window)
 }
 
 pub fn claim_at(port: u16, targets: &[Target], wait: bool, new_window: bool) -> Claim {
@@ -255,8 +317,12 @@ pub fn serve(
                         done: None,
                         send: Some(SendRequest {
                             terminal: args.terminal,
+                            terminal_id: args.terminal_id,
                             items: args.items,
                             paste: args.paste,
+                            new_terminal: args.new_terminal,
+                            from_uid: args.from_uid,
+                            lookup: args.lookup,
                             reply: reply_tx,
                         }),
                     };
@@ -265,7 +331,8 @@ pub fn serve(
                     }
                     notify();
                     let answer = match reply_rx.recv_timeout(Duration::from_secs(8)) {
-                        Ok(Ok(())) => "OK\n".to_owned(),
+                        Ok(Ok(info)) if info.is_empty() => "OK\n".to_owned(),
+                        Ok(Ok(info)) => format!("OK\t{}\n", escape(&info)),
                         Ok(Err(message)) => format!("ERR\t{}\n", escape(&message)),
                         Err(_) => format!(
                             "ERR\t{}\n",
@@ -361,6 +428,25 @@ fn read_request(stream: TcpStream) -> Option<Parsed> {
             send.as_mut()?.items.push(SendItem::Key(unescape(rest)));
         } else if line == "paste" {
             send.as_mut()?.paste = true;
+        } else if let Some(rest) = line.strip_prefix("to\t") {
+            send.as_mut()?.terminal_id = Some(rest.trim().parse().ok()?);
+        } else if line == "lookup" {
+            send.as_mut()?.lookup = true;
+        } else if let Some(rest) = line.strip_prefix("from\t") {
+            send.as_mut()?.from_uid = Some(rest.trim().parse().ok()?);
+        } else if let Some(rest) = line.strip_prefix("new\t") {
+            let mut f = rest.splitn(3, '\t');
+            let (name, shell, cwd) = (
+                unescape(f.next()?),
+                unescape(f.next()?),
+                unescape(f.next()?),
+            );
+            let some = |t: String| (!t.is_empty()).then_some(t);
+            send.as_mut()?.new_terminal = Some(NewTerminal {
+                name: some(name),
+                shell: some(shell),
+                cwd: some(cwd).map(PathBuf::from),
+            });
         } else if let Some(rest) = line.strip_prefix("open\t") {
             let mut f = rest.splitn(3, '\t');
             let (l, c, path) = (f.next()?, f.next()?, f.next()?);
@@ -570,7 +656,7 @@ mod tests {
                 let answer = if send.terminal.as_deref() == Some("壞") {
                     Err("找不到終端機「壞」".to_owned())
                 } else {
-                    Ok(())
+                    Ok(String::new())
                 };
                 if answer.is_ok() {
                     assert_eq!(send.terminal.as_deref(), Some("伺服器"));
@@ -594,12 +680,13 @@ mod tests {
                 SendItem::Key("Enter".into()),
             ],
             paste: true,
+            ..Default::default()
         };
-        assert_eq!(send_at(port, &args), Ok(()));
+        assert_eq!(send_at(port, &args), Ok(String::new()));
         let bad = SendArgs {
             terminal: Some("壞".into()),
             items: vec![SendItem::Key("Enter".into())],
-            paste: false,
+            ..Default::default()
         };
         assert_eq!(send_at(port, &bad), Err("找不到終端機「壞」".to_owned()));
         app.join().unwrap();
@@ -627,9 +714,8 @@ mod tests {
             send_at(
                 port,
                 &SendArgs {
-                    terminal: None,
                     items: vec![SendItem::Text(sent)],
-                    paste: false,
+                    ..Default::default()
                 },
             )
         });
@@ -648,8 +734,103 @@ mod tests {
             .collect();
         assert_eq!(joined, long, "拆成好幾行送，收到的接起來和原本一樣");
         assert!(send.items.len() >= 3 && send.terminal.is_none());
-        send.reply.send(Ok(())).unwrap();
-        assert_eq!(client.join().unwrap(), Ok(()));
+        send.reply.send(Ok(String::new())).unwrap();
+        assert_eq!(client.join().unwrap(), Ok(String::new()));
+    }
+
+    #[test]
+    fn new_terminal_and_from_travel_to_the_receiver_and_the_new_name_comes_back() {
+        let port = free_port();
+        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+            panic!()
+        };
+        let rx = serve(listener, || {});
+        let client = std::thread::spawn(move || {
+            send_at(
+                port,
+                &SendArgs {
+                    items: vec![SendItem::Key("Enter".into())],
+                    new_terminal: Some(NewTerminal {
+                        name: Some("伺服\t器".into()),
+                        shell: Some("pwsh -NoLogo".into()),
+                        cwd: Some(std::env::temp_dir()),
+                    }),
+                    from_uid: Some(7),
+                    terminal_id: Some(3),
+                    ..Default::default()
+                },
+            )
+        });
+        let send = rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .send
+            .unwrap();
+        let new = send.new_terminal.expect("有開新終端機的要求");
+        assert_eq!(new.name.as_deref(), Some("伺服\t器"));
+        assert_eq!(new.shell.as_deref(), Some("pwsh -NoLogo"));
+        assert_eq!(new.cwd, Some(std::env::temp_dir()));
+        assert_eq!(send.from_uid, Some(7));
+        assert_eq!(send.terminal_id, Some(3), "用編號指定的目的地送到");
+        send.reply.send(Ok("伺服\t器".into())).unwrap();
+        assert_eq!(client.join().unwrap(), Ok("伺服\t器".to_owned()));
+        // 沒指定的欄位（空字串）收到是 None；沒指定資料夾時用送出者所在的資料夾
+        let client = std::thread::spawn(move || {
+            send_at(
+                port,
+                &SendArgs {
+                    new_terminal: Some(NewTerminal::default()),
+                    ..Default::default()
+                },
+            )
+        });
+        let send = rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .send
+            .unwrap();
+        let new = send.new_terminal.unwrap();
+        assert!(new.name.is_none() && new.shell.is_none());
+        assert_eq!(new.cwd, std::env::current_dir().ok());
+        assert!(send.items.is_empty() && send.from_uid.is_none());
+        send.reply.send(Err("窗格太小".into())).unwrap();
+        assert_eq!(client.join().unwrap(), Err("窗格太小".to_owned()));
+    }
+
+    #[test]
+    fn name_of_asks_for_the_name_of_a_terminal_by_its_number() {
+        let port = free_port();
+        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+            panic!()
+        };
+        let rx = serve(listener, || {});
+        let client = std::thread::spawn(move || {
+            send_at(
+                port,
+                &SendArgs {
+                    terminal_id: Some(9),
+                    lookup: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let send = rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .send
+            .unwrap();
+        assert!(send.lookup && send.terminal_id == Some(9) && send.items.is_empty());
+        send.reply.send(Ok("審查".into())).unwrap();
+        assert_eq!(client.join().unwrap(), Ok("審查".to_owned()));
+    }
+
+    #[test]
+    fn the_port_defaults_to_the_standard_port_unless_overridden() {
+        // 只讀、不改環境變數，也不呼叫 set_port（測試是平行跑的，全域狀態會互相影響）：
+        // 沒設時是預設，設了的測試環境就不比
+        if std::env::var_os("FEDITOR_PORT").is_none() {
+            assert_eq!(port(), DEFAULT_PORT);
+        }
     }
 
     #[test]

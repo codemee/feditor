@@ -750,6 +750,17 @@ impl App {
 
     /// 新增一個終端機，指定要執行的 shell（程式加參數）；`None` 用設定裡的預設終端機。
     pub(crate) fn new_terminal_with(&mut self, shell: Option<String>) {
+        let _ = self.open_terminal(shell, None, None);
+    }
+
+    /// 新增一個終端機：`shell` 同 [`App::new_terminal_with`]；`dir` 指定起始資料夾（`None` 沿用目前的）；
+    /// `name` 是自訂名稱。成功回傳它的識別編號；放不下時除了提示，也把原因傳回去。
+    pub(crate) fn open_terminal(
+        &mut self,
+        shell: Option<String>,
+        dir_override: Option<std::path::PathBuf>,
+        name: Option<&str>,
+    ) -> Result<u64, String> {
         let rect_of = |app: &App, id: PaneId| {
             app.pane_rects
                 .iter()
@@ -776,7 +787,7 @@ impl App {
         });
         let Some(target) = target else {
             self.push(LogKind::Warn, t("窗格太小，放不下終端機"));
-            return;
+            return Err(t("窗格太小，放不下終端機").to_owned());
         };
         let mut numbers = Vec::new();
         for id in self.layout.root.leaves() {
@@ -799,8 +810,16 @@ impl App {
                     .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             });
         let shell = shell.unwrap_or_else(|| self.settings.terminal_shell.clone());
-        let dir = dir.or_else(|| std::env::current_dir().ok());
-        let doc = Document::new_terminal(lowest_free_number(numbers), dir, shell);
+        let dir = dir_override
+            .or(dir)
+            .or_else(|| std::env::current_dir().ok());
+        let mut doc = Document::new_terminal(lowest_free_number(numbers), dir, shell);
+        let uid = doc.terminal.as_deref_mut().map_or(0, |t| {
+            if let Some(name) = name {
+                t.set_custom_name(name);
+            }
+            t.uid()
+        });
         self.open_tab_in_new_pane(
             target,
             PaneSide::Bottom,
@@ -809,6 +828,103 @@ impl App {
                 editor: EditorState::default(),
             },
         );
+        Ok(uid)
+    }
+
+    /// `feditor --send`／`--new-terminal` 的處理：需要的話先開新終端機，再把內容送進去（送給誰見 [`App::send_to_terminal`]）。
+    /// 成功回傳要告訴對方的資訊（開了新終端機就是它的名稱，否則空字串）。
+    /// 開新終端機不把視窗叫到前面，輸入焦點也回到原來的窗格；送出者（`--from`）找不到時整個要求都不執行。
+    pub(crate) fn handle_send(
+        &mut self,
+        request: &crate::single_instance::SendRequest,
+    ) -> Result<String, String> {
+        // `--name-of`：用編號反查名稱，不送任何東西
+        if request.lookup {
+            let id = request.terminal_id.ok_or("沒有指定終端機的編號")?;
+            return self
+                .all_terminals_mut()
+                .into_iter()
+                .find(|t| t.uid() == id)
+                .map(|t| t.name())
+                .ok_or_else(|| {
+                    format!("找不到編號 #{id} 的終端機（可能已經關掉，或是在另一個 FEditor 視窗）")
+                });
+        }
+        let mut items = request.items.clone();
+        let from = match request.from_uid {
+            Some(uid) => Some(
+                self.all_terminals_mut()
+                    .into_iter()
+                    .find(|t| t.uid() == uid)
+                    .map(|t| t.name())
+                    .ok_or_else(|| {
+                        "找不到送出者所在的終端機（它可能已經關掉，或是在另一個 FEditor 視窗）"
+                            .to_owned()
+                    })?,
+            ),
+            None => None,
+        };
+        if let Some(from) = from {
+            // 附上編號：對方回覆時用 `feditor --send -i 編號` 就能指到送出者，不必靠名稱
+            // 固定用英文 from，不隨介面語言變：收的一方常是程式，格式要穩定
+            let prefix = format!("[from {from} #{}] ", request.from_uid.unwrap_or(0));
+            match items.first_mut() {
+                Some(crate::cli::SendItem::Text(text)) => text.insert_str(0, &prefix),
+                _ => items.insert(0, crate::cli::SendItem::Text(prefix)),
+            }
+        }
+        let Some(new) = &request.new_terminal else {
+            // `-i 編號`：直接用識別編號找，優先於名稱
+            if let Some(id) = request.terminal_id {
+                let mut terminals = self.all_terminals_mut();
+                let names: Vec<String> = terminals.iter().map(|t| t.name()).collect();
+                return match terminals.iter_mut().find(|t| t.uid() == id) {
+                    Some(terminal) => terminal
+                        .send_input(&items, request.paste)
+                        .map(|()| String::new()),
+                    None if names.is_empty() => {
+                        Err(format!("找不到編號 #{id} 的終端機。目前沒有終端機"))
+                    }
+                    None => Err(format!(
+                        "找不到編號 #{id} 的終端機（可能已經關掉，或是在另一個 FEditor 視窗）。現有的終端機：{}",
+                        names.join("、")
+                    )),
+                };
+            }
+            return self
+                .send_to_terminal(request.terminal.as_deref(), &items, request.paste)
+                .map(|()| String::new());
+        };
+        // 已經有同名的終端機：之後 `-t 名稱` 會分不清，不開
+        let wanted = new.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        if let Some(wanted) = wanted
+            && self
+                .all_terminals_mut()
+                .iter()
+                .any(|t| t.name().eq_ignore_ascii_case(wanted))
+        {
+            return Err(format!("已經有叫「{wanted}」的終端機"));
+        }
+        let dir = new.cwd.clone().filter(|d| d.is_dir());
+        if let Some(cwd) = &new.cwd
+            && dir.is_none()
+        {
+            return Err(format!("資料夾不存在：{}", cwd.display()));
+        }
+        let previous = self.layout.focus;
+        let uid = self.open_terminal(new.shell.clone(), dir, wanted)?;
+        // 新終端機開在新窗格並取得焦點；送出者在別的終端機時，不能把他的輸入焦點搶走
+        self.focus_pane(previous);
+        let terminal = self
+            .all_terminals_mut()
+            .into_iter()
+            .find(|t| t.uid() == uid)
+            .ok_or_else(|| "開不了終端機".to_owned())?;
+        let name = terminal.name();
+        if !items.is_empty() {
+            terminal.send_input(&items, request.paste)?;
+        }
+        Ok(name)
     }
 
     /// 切到第 `idx` 個分頁（在窗格 `pane`）並把鍵盤焦點給它。
@@ -1121,12 +1237,22 @@ pub(crate) fn draw_body(
     };
 
     if pane.term.is_none() && pane.error.is_none() {
-        match Terminal::spawn(
+        // FEDITOR_TERMINAL：讓裡面的程式用 `feditor --send --from` 認出自己是哪個終端機（用編號，改名也不會失效）；
+        // FEDITOR_PORT：裡面的 `feditor` 指令要找的就是這個 FEditor（同一台機器開了不同埠的 FEditor 時才分得清）
+        let env = std::collections::HashMap::from([
+            (crate::cli::FROM_ENV.to_owned(), pane.uid.to_string()),
+            (
+                "FEDITOR_PORT".to_owned(),
+                crate::single_instance::port().to_string(),
+            ),
+        ]);
+        match Terminal::spawn_with_env(
             &ctx,
             size,
             (cw as u16, ch as u16),
             pane.dir.clone(),
             &pane.shell,
+            env,
         ) {
             Ok(t) => {
                 if !pane.pending_input.is_empty() {

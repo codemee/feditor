@@ -6870,7 +6870,7 @@ impl eframe::App for App {
         }
         // `feditor --send`：把文字、按鍵送進指定的終端機（不動視窗與焦點），結果回給對方
         for send in sends {
-            let result = self.send_to_terminal(send.terminal.as_deref(), &send.items, send.paste);
+            let result = self.handle_send(&send);
             let _ = send.reply.send(result);
         }
         // 有對話框在等回答時先不開（資料夾的選檔交談窗不能疊上去），等對話框關了再處理
@@ -11414,6 +11414,10 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
+    // `--port`：在做任何和別的 FEditor 溝通的事之前先決定埠（之後開的終端機也會帶著它）
+    if let Some(port) = args.port {
+        single_instance::set_port(port);
+    }
     if args.help {
         cli_print(false, cli::USAGE);
         return Ok(());
@@ -11422,26 +11426,41 @@ fn main() -> eframe::Result {
         cli_print(false, &format!("feditor {}\n", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
-    // `feditor --send`：把文字、按鍵交給執行中的 FEditor 就結束，不開視窗
+    // `feditor --send`／`--new-terminal`：把文字、按鍵交給執行中的 FEditor（或請它開新終端機）就結束，不開視窗
     if let Some(mut send) = args.send {
+        let what = if send.lookup {
+            "--name-of"
+        } else if send.new_terminal.is_some() {
+            "--new-terminal"
+        } else {
+            "--send"
+        };
         let result = send
-            .resolve_inputs(
-                || {
-                    let mut text = Vec::new();
-                    std::io::Read::read_to_end(&mut std::io::stdin(), &mut text)
-                        .map_err(|e| format!("讀不到標準輸入：{e}"))?;
-                    Ok(String::from_utf8_lossy(&text).into_owned())
-                },
-                |path| {
-                    std::fs::read(path)
-                        .map(|b| String::from_utf8_lossy(&b).into_owned())
-                        .map_err(|e| format!("讀不到檔案 {path}：{e}"))
-                },
-            )
+            .resolve_from(std::env::var(cli::FROM_ENV).ok().as_deref())
+            .and_then(|()| {
+                send.resolve_inputs(
+                    || {
+                        let mut text = Vec::new();
+                        std::io::Read::read_to_end(&mut std::io::stdin(), &mut text)
+                            .map_err(|e| format!("讀不到標準輸入：{e}"))?;
+                        Ok(String::from_utf8_lossy(&text).into_owned())
+                    },
+                    |path| {
+                        std::fs::read(path)
+                            .map(|b| String::from_utf8_lossy(&b).into_owned())
+                            .map_err(|e| format!("讀不到檔案 {path}：{e}"))
+                    },
+                )
+            })
             .and_then(|()| single_instance::send(&send));
-        if let Err(e) = result {
-            cli_print(true, &format!("feditor --send: {e}\n"));
-            std::process::exit(1);
+        match result {
+            // 開了新終端機：印出它的名稱，讓呼叫的人（或程式）之後用 -t 指它
+            Ok(name) if !name.is_empty() => cli_print(false, &format!("{name}\n")),
+            Ok(_) => {}
+            Err(e) => {
+                cli_print(true, &format!("feditor {what}: {e}\n"));
+                std::process::exit(1);
+            }
         }
         return Ok(());
     }
