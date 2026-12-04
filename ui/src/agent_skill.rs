@@ -211,7 +211,8 @@ mod tests {
     fn line_endings_do_not_make_the_skill_look_outdated() {
         let dir = tempfile::tempdir().unwrap();
         let file = install(dir.path()).unwrap();
-        std::fs::write(&file, SKILL_MD.replace('\n', "\r\n")).unwrap();
+        // 檢出時 SKILL_MD 可能已經是 CRLF（Windows 的 autocrlf），先正規化再轉，才不會變成 \r\r\n
+        std::fs::write(&file, SKILL_MD.replace("\r\n", "\n").replace('\n', "\r\n")).unwrap();
         assert_eq!(state(dir.path()), State::Current);
     }
 
