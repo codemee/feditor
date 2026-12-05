@@ -43,12 +43,14 @@ Every terminal FEditor starts has `FEDITOR_TERMINAL` set to its own id
 | `-e`, `--enter` | Send Enter (same as `-k Enter`) |
 | `-k`, `--key KEY` | One key: `Enter`, `Esc`, `Tab`, `Up`, `Ctrl+C`, `Alt+B`, `F5`… |
 | `--paste` | Send the text as a bracketed paste, so newlines in multi-line text are not treated as Enter. **Use this when the target is an interactive program such as another coding agent**, then add `-e` to submit |
+| `--delay MS` | Fixed wait between a `--paste` text and the following key. **Normally omit it**: by default the wait scales with the text length (200 ms + 1.5 ms per character) |
 | `-f`, `--file FILE` | Send a file's content as text |
 | `--stdin` | Read the text from standard input |
 | `--from` | Prefix the text with `[from NAME #ID] ` so the receiver knows who wrote and how to reply (only works inside a FEditor terminal) |
 | `--port N` | Talk to a FEditor started with a different port (only for testing) |
 
-Text and keys are sent in command-line order.
+Text and keys are sent in command-line order, so **`-e` goes AFTER the text**: with `-e` first, Enter is sent
+before the message and the message is left typed but not submitted.
 
 ## `new` options
 
@@ -72,10 +74,10 @@ feditor terminal send -t server -k Ctrl+C
 feditor terminal new build -d ~/code/app --text "cargo build" -e
 
 # Hand a multi-line task to another coding agent and submit it, telling it who you are
-feditor terminal send --from -t id:7 --paste -e "Please review src/main.rs and reply to me."
+feditor terminal send --from -t id:7 --paste "Please review src/main.rs and reply to me." -e
 
 # Send the content of a file as one paste
-feditor terminal send -t id:7 --paste -e -f task.md
+feditor terminal send -t id:7 --paste -f task.md -e
 ```
 
 ## Replying to a message
@@ -83,7 +85,7 @@ feditor terminal send -t id:7 --paste -e -f task.md
 A message that starts with `[from NAME #7]` was sent by terminal `#7`. Reply with:
 
 ```bash
-feditor terminal send --from -t id:7 --paste -e "Done, see the diff in src/main.rs."
+feditor terminal send --from -t id:7 --paste "Done, see the diff in src/main.rs." -e
 ```
 
 Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal list` to see all terminals.
@@ -92,7 +94,10 @@ Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal
 
 - Prefer `id:N` over names; ids are stable.
 - Use `--paste` for anything multi-line or going to an interactive program; plain text for shell commands.
-- Text is not submitted until you add `-e`.
+- Text is not submitted until you add `-e`. **Put `-e` AFTER the text** (items are sent in command-line order;
+  `--from` only prefixes the first text item, so with `-e` first the prefix would be submitted alone).
+- With `--paste ... -e` FEditor waits for the target to digest the paste before sending Enter (longer text waits
+  longer), so you do not need `--delay`; use it only to force a fixed wait.
 - Run `feditor terminal list` first if you are unsure which terminals exist; never guess an id.
 - This only reaches terminals of the FEditor instance on the same machine and port; errors such as
   "terminal not found" list the terminals that do exist.

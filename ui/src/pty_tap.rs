@@ -274,6 +274,8 @@ pub struct TapReader<R> {
     found: Vec<Osc>,
     on_found: Box<dyn FnMut(Osc) + Send>,
     dump: Option<(std::fs::File, Arc<DumpLog>)>,
+    /// 每次讀到資料就呼叫（記下「最後輸出時間」用）。
+    on_read: Option<Box<dyn Fn() + Send>>,
     /// 事件迴圈登記讀取時給的（poller, 事件），讀到資料之後用來補投喚醒（見 [`TapReader::nudge`]）。
     wake: Arc<std::sync::Mutex<Option<(Arc<Poller>, Event)>>>,
 }
@@ -312,6 +314,9 @@ impl<R: io::Read> io::Read for TapReader<R> {
             log.note(&format!("read {n} bytes"));
         }
         if n > 0 {
+            if let Some(f) = &self.on_read {
+                f();
+            }
             self.nudge();
         }
         self.scanner.feed(&buf[..n], &mut self.found);
@@ -343,6 +348,7 @@ impl<P: EventedReadWrite> Tapped<P> {
                 found: Vec::new(),
                 on_found: Box::new(on_found),
                 dump: None,
+                on_read: None,
                 wake: wake.clone(),
             },
             wake,
@@ -351,6 +357,12 @@ impl<P: EventedReadWrite> Tapped<P> {
 
     fn remember(&self, poller: &Arc<Poller>, event: Event) {
         *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some((poller.clone(), event));
+    }
+
+    /// 每次讀到資料就呼叫 `f`。
+    pub fn with_on_read(mut self, f: impl Fn() + Send + 'static) -> Self {
+        self.reader.on_read = Some(Box::new(f));
+        self
     }
 
     /// 開啟除錯記錄（見 [`open_dump`]）。

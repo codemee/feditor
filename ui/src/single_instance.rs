@@ -51,9 +51,19 @@ pub fn valid_instance(name: &str) -> bool {
 }
 
 /// 舊的 `--port 埠`、`FEDITOR_PORT` 換成執行個體名稱，讓原本的用法繼續能分開多個 FEditor。
+///
+/// 舊的預設埠 49731 就是「沒指定」，要對到 `default`：舊版開的終端機帶著 `FEDITOR_PORT=49731`，
+/// 對到別的名稱的話，裡面的 `feditor` 就找不到現在的視窗（codex 回報失敗就是這樣來的）。
 pub fn instance_for_port(port: u16) -> String {
-    format!("port-{port}")
+    if port == LEGACY_DEFAULT_PORT {
+        DEFAULT_INSTANCE.to_owned()
+    } else {
+        format!("port-{port}")
+    }
 }
+
+/// 舊版（TCP）的預設埠。
+const LEGACY_DEFAULT_PORT: u16 = 49731;
 
 /// 實際用的執行個體名稱：命令列優先，其次環境變數 `FEDITOR_INSTANCE`，再其次舊的 `FEDITOR_PORT`，
 /// 都沒有就是 [`DEFAULT_INSTANCE`]。這個 FEditor 開的終端機會帶著 `FEDITOR_INSTANCE`，
@@ -996,6 +1006,11 @@ mod tests {
         assert!(!valid_instance("") && !valid_instance("a b") && !valid_instance("../x"));
         assert!(!valid_instance(&"x".repeat(33)));
         assert_eq!(instance_for_port(49732), "port-49732");
+        assert_eq!(
+            instance_for_port(49731),
+            DEFAULT_INSTANCE,
+            "舊的預設埠就是沒指定：舊版開的終端機帶著它，也要找得到現在的視窗"
+        );
         // 只讀、不改環境變數，也不呼叫 set_instance（測試是平行跑的，全域狀態會互相影響）：
         // 沒設時是預設，設了的測試環境就不比
         if std::env::var_os("FEDITOR_INSTANCE").is_none() && std::env::var_os("FEDITOR_PORT").is_none() {

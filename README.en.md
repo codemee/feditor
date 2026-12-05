@@ -41,7 +41,7 @@ You can also open files from the command line (`feditor path/to/file`; when the 
 | `-k KEY`, `--key KEY` | Send a key: `Enter`, `Esc`, `Tab`, `Space`, `Backspace`, `Delete`, `Up` / `Down` / `Left` / `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1`-`F12`, letters and digits, optionally with `Ctrl+`, `Shift+`, `Alt+` (for example `Ctrl+C`) |
 | `-e`, `--enter` | Send Enter, the same as `-k Enter` |
 | `--paste` | Send the text as a "bracketed paste": the newlines of multi-line text are not taken as Enter, which suits interactive programs such as Claude Code (add `-e` to submit). When the program has not enabled bracketed paste it is the same as the normal way |
-| `--delay MS` | How long to wait between the `--paste` text and the following key (for example Enter); default 200, `0` means no wait. Programs such as Codex take an Enter that arrives right after a paste as a newline and do not submit, so raise it for long text (for example `--delay 1500`) |
+| `--delay MS` | How long to wait between the `--paste` text and the following key (for example Enter); without it the wait scales with the text length (200 ms + 1.5 ms per character, at most 8 s); a number fixes the wait and `0` means no wait. Programs such as Codex take an Enter that arrives too soon after a paste as a newline and do not submit, so longer text needs a longer wait |
 | `-f FILE`, `--file FILE` | Send the content of a file as the text (the last newline is dropped); no command-line length limit |
 | `--stdin` | Read the text from standard input (the last newline is dropped); works with pipes and `<` redirection (in PowerShell use `Get-Content -Raw` to keep the newlines). Empty input is reported as an error rather than sending an empty string |
 

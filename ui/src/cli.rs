@@ -223,7 +223,7 @@ pub const SEND_USAGE: &str = "\
   -e, --enter           送 Enter，等於 -k Enter
   --paste               文字用「括號貼上」送：多行文字的換行不會被當成 Enter
                         （Claude Code 這類互動程式適用；要送出再加 -e）
-  --delay 毫秒          --paste 的文字和後面的按鍵（例如 Enter）之間等多久，預設 200。
+  --delay 毫秒          --paste 的文字和後面的按鍵（例如 Enter）之間等多久；不指定就依文字長度自動決定。
                         Codex 這類程式把貼上後馬上來的 Enter 當成換行，不會送出；
                         還是沒送出就調大，0 表示不等
   -f, --file 檔案      把檔案的內容當成文字送（最後一個換行去掉）

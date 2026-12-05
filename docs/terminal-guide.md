@@ -336,7 +336,7 @@ IME 是終端機最容易被忽略、也最難纏的部分。
 | `FEDITOR_PTY_DUMP=檔名前綴` | 每個終端機存下 shell 的**原始輸出**（`.bin`）與帶時間戳的文字記錄（`.log`：讀了幾位元組、視窗大小、程式問了什麼、我們答了什麼、送給 shell 的輸入）。可重播、重現。沒設變數時完全不啟用 |
 | `examples\terminal-colors.ps1` | 顏色測試：SGR 色、256 色、真彩色與對比保護（第 10 段） |
 | `feditor terminal send -t 名稱 -k Enter "文字"` | 從命令列對終端機送字或按鍵，不需要手動操作，適合自動化重現 |
-| `feditor terminal send --paste` | 以括號貼上送多行文字；Enter 沒送出時加 `--delay 毫秒`（預設 200）拉長貼上和 Enter 的間隔 |
+| `feditor terminal send --paste` | 以括號貼上送多行文字；Enter 沒送出時可加 `--delay 毫秒` 固定貼上和 Enter 的間隔（不加就依文字長度自動等） |
 | `feditor terminal new 名稱` | 從命令列開新終端機（可順便送內容），自動化測試時不用手動開 |
 | `feditor terminal send --from`／`-t id:編號`、`terminal name 編號`、`terminal list` | 終端機之間互相送訊息、用編號回覆、反查名稱、列出所有終端機，見[命令列與單一執行個體的通訊](cli-ipc.md) |
 | 真實程式 | Claude Code、Codex、vim、htop、Neovim，各自會觸發不同的序列 |

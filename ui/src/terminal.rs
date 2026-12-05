@@ -56,6 +56,14 @@ struct Shared {
     window: parking_lot_free::Mutex<Option<WindowSize>>,
     /// 除錯記錄（`FEDITOR_PTY_DUMP`），平常是 `None`。
     log: parking_lot_free::Mutex<Option<Arc<crate::pty_tap::DumpLog>>>,
+    /// 最近一次收到程式輸出的時間（[`now_ms`]；0 是還沒收過）。`feditor terminal send --paste` 用它判斷對方有沒有消化完。
+    last_output_ms: std::sync::atomic::AtomicU64,
+}
+
+/// 這個行程啟動以來的毫秒數（單調時鐘），給 [`Shared::last_output_ms`] 用。
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
 }
 
 impl Shared {
@@ -303,6 +311,8 @@ impl EventListener for Listener {
                 }
             }
             Event::ResetTitle => *self.shared.program_title.lock() = None,
+            // 讀到並處理了一批程式的輸出
+            Event::Wakeup => self.shared.last_output_ms.store(now_ms(), Ordering::Relaxed),
             Event::Bell => {
                 self.shared.bells.fetch_add(1, Ordering::Relaxed);
             }
@@ -882,8 +892,12 @@ impl Terminal {
             log.note(&format!("start {}x{}", size.cols, size.lines));
             *shared.log.lock() = Some(log.clone());
         }
-        let pty =
-            Tapped::new(Box::new(pty), move |osc| tap_shared.on_osc(osc, &tap_ctx)).with_dump(dump);
+        let read_shared = shared.clone();
+        let pty = Tapped::new(Box::new(pty), move |osc| tap_shared.on_osc(osc, &tap_ctx))
+            .with_on_read(move || {
+                read_shared.last_output_ms.store(now_ms(), Ordering::Relaxed);
+            })
+            .with_dump(dump);
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let sender = event_loop.channel();
         *shared.sender.lock() = Some(sender.clone());
@@ -927,20 +941,29 @@ impl Terminal {
     }
 
     /// 依序送出幾段資料：第一段馬上送，之後每一段都隔 `delay` 再送（在另一條執行緒等，不卡住畫面）。
-    pub fn write_chunks(&self, mut chunks: Vec<Vec<u8>>, delay: std::time::Duration) {
+    /// `delay` 是 `None`（沒指定 `--delay`）時，改成依前一段的長度等到對方消化完才送，見 [`wait_for_settle`]。
+    pub fn write_chunks(&self, mut chunks: Vec<Vec<u8>>, delay: Option<std::time::Duration>) {
         if chunks.is_empty() {
             return;
         }
         let first = chunks.remove(0);
-        self.write(first);
+        self.write(first.clone());
         if chunks.is_empty() {
             return;
         }
         let sender = self.sender.clone();
+        let shared = self.shared.clone();
         std::thread::spawn(move || {
+            let mut previous = first;
             for chunk in chunks {
-                std::thread::sleep(delay);
-                let _ = sender.send(Msg::Input(chunk.into()));
+                match delay {
+                    Some(delay) => std::thread::sleep(delay),
+                    None => wait_for_settle(&shared, &previous),
+                }
+                // 延遲送出的這一段也要留下輸入記錄（FEDITOR_PTY_DUMP），不然查問題時看不到它
+                shared.note(&format!("input (delayed): {:?}", String::from_utf8_lossy(&chunk)));
+                let _ = sender.send(Msg::Input(chunk.clone().into()));
+                previous = chunk;
             }
         });
     }
@@ -1314,18 +1337,51 @@ pub fn send_bytes(
     Ok(send_chunks(items, paste, mode)?.concat())
 }
 
-/// 貼上和後面的按鍵（例如 Enter）之間要等多久再送。
+/// 貼上和後面的按鍵（例如 Enter）之間，不管多短至少要等多久再送。
 /// Codex 這類程式會把「貼上之後馬上來的 Enter」當成貼上內容的換行，不會送出；實測 50ms 不夠、150ms 可以。
 pub const PASTE_ENTER_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// 和 [`send_bytes`] 一樣，但程式開了括號貼上模式、又用 `paste` 時，貼上的文字之後的內容會另成一段，
-/// 呼叫端要隔 [`PASTE_ENTER_DELAY`] 再送（見 [`Term::write_chunks`]）；其他情況只有一段。
+/// 沒指定 `--delay` 時，貼上之後等多久才送後面的按鍵：程式消化貼上文字的時間和長度成正比（Windows 上的 Codex
+/// 是把貼上拆成一連串按鍵事件逐一處理，處理時完全不輸出，所以看畫面或「輸出安靜」都判斷不出來），
+/// 實測固定 200～500ms 對長文字會失敗（1070 字元要 0.8 秒以上）。這裡取 200ms + 每字 1.5ms，上限 8 秒。
+const PASTE_PER_CHAR: std::time::Duration = std::time::Duration::from_micros(1500);
+const PASTE_SCALED_MAX: std::time::Duration = std::time::Duration::from_secs(8);
+/// 輸出要安靜多久才算對方處理完，以及最多等多久（程式一直在輸出，例如轉圈圈，就等到上限為止）。
+const PASTE_QUIET: std::time::Duration = std::time::Duration::from_millis(300);
+const PASTE_QUIET_MAX: std::time::Duration = std::time::Duration::from_secs(5);
+/// 最後再多等一下，讓對方的「貼上之後的 Enter 當換行」視窗（Codex 是 120ms）過去。
+const PASTE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// 貼上 `pasted` 之後、沒指定 `--delay` 時的最短等待時間（見 [`PASTE_PER_CHAR`]）。
+pub fn auto_delay(pasted: &[u8]) -> std::time::Duration {
+    let chars = String::from_utf8_lossy(pasted).chars().count() as u32;
+    (PASTE_ENTER_DELAY + PASTE_PER_CHAR * chars).min(PASTE_SCALED_MAX)
+}
+
+/// 貼上 `pasted` 之後、送後面的按鍵之前：先等 [`auto_delay`]，再等到程式的輸出安靜了 [`PASTE_QUIET`]
+/// （最多 [`PASTE_QUIET_MAX`]），最後多等 [`PASTE_SETTLE`]。
+fn wait_for_settle(shared: &Shared, pasted: &[u8]) {
+    std::thread::sleep(auto_delay(pasted));
+    let deadline = std::time::Instant::now() + PASTE_QUIET_MAX;
+    let quiet_ms = PASTE_QUIET.as_millis() as u64;
+    while std::time::Instant::now() < deadline
+        && now_ms().saturating_sub(shared.last_output_ms.load(Ordering::Relaxed)) < quiet_ms
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(PASTE_SETTLE);
+}
+/// 和 [`send_bytes`] 一樣，但用 `paste` 時，貼上的文字之後的內容會另成一段，
+/// 呼叫端要隔 [`PASTE_ENTER_DELAY`] 再送（見 [`Term::write_chunks`]）；沒用 `paste` 就只有一段。
+///
+/// 程式有沒有開括號貼上模式都要分段：Windows 上的 Codex 在 FEditor 眼中沒開括號貼上，文字是當成快速打字送進去的，
+/// 緊接在後面的 Enter 會被它的「貼上偵測」當成換行而不送出（實測：輸入列留著文字、游標在下一行）。
 pub fn send_chunks(
     items: &[crate::cli::SendItem],
     paste: bool,
     mode: TermMode,
 ) -> Result<Vec<Vec<u8>>, String> {
-    let split = paste && mode.contains(TermMode::BRACKETED_PASTE);
+    let split = paste;
     let mut chunks: Vec<Vec<u8>> = vec![Vec::new()];
     let mut after_paste = false;
     for item in items {
@@ -1336,7 +1392,14 @@ pub fn send_chunks(
         let out = chunks.last_mut().expect("至少有一段");
         match item {
             crate::cli::SendItem::Text(text) if paste => {
-                out.extend(paste_bytes(text, mode));
+                out.extend(if mode.contains(TermMode::BRACKETED_PASTE) {
+                    paste_bytes(text, mode)
+                } else {
+                    // 沒有括號貼上可用（例如 Windows 上的 Codex）：換行送 LF（Ctrl+J）。CR 是 Enter，
+                    // 文字長了、分批送到的間隔一拉長，程式就會把中間的 Enter 當成送出，一則訊息被拆成好幾則
+                    // （實測 30 行被拆開）；LF 在 Codex、readline 這類輸入框都是「只換行」。
+                    text.replace("\r\n", "\n").replace('\r', "\n").into_bytes()
+                });
                 after_paste = true;
             }
             crate::cli::SendItem::Text(text) => {
@@ -2040,8 +2103,10 @@ mod tests {
             paste(TermMode::BRACKETED_PASTE),
             b"\x1b[200~a\rb\x1b[201~\r"
         );
-        assert_eq!(paste(TermMode::NONE), b"a\rb\r");
-        // 括號貼上模式下，貼上之後的 Enter 另成一段（呼叫端隔一下再送）；沒開括號貼上就只有一段
+        // 沒開括號貼上：換行送 LF（只換行、不送出），後面的 Enter 才是 CR
+        assert_eq!(paste(TermMode::NONE), b"a\nb\r");
+        // 用 --paste 時，貼上之後的 Enter 一律另成一段（呼叫端隔一下再送），有沒有開括號貼上都一樣；
+        // 沒用 --paste 就只有一段
         let items = [Text("a\nb".into()), Key("Enter".into())];
         assert_eq!(
             send_chunks(&items, true, TermMode::BRACKETED_PASTE).unwrap(),
@@ -2049,6 +2114,15 @@ mod tests {
         );
         assert_eq!(
             send_chunks(&items, true, TermMode::NONE).unwrap(),
+            vec![b"a\nb".to_vec(), b"\r".to_vec()]
+        );
+        assert_eq!(
+            send_chunks(&[Text("a\r\nb\rc".into())], true, TermMode::NONE).unwrap(),
+            vec![b"a\nb\nc".to_vec()],
+            "CRLF、CR、LF 都統一成 LF"
+        );
+        assert_eq!(
+            send_chunks(&items, false, TermMode::NONE).unwrap(),
             vec![b"a\rb\r".to_vec()]
         );
         assert_eq!(
@@ -2060,6 +2134,17 @@ mod tests {
             vec![b"\x1b[200~x\x1b[201~".to_vec()]
         );
         assert!(send_bytes(&[crate::cli::SendItem::Stdin], false, TermMode::NONE).is_err());
+    }
+
+    #[test]
+    fn the_automatic_paste_delay_grows_with_the_text_and_is_capped() {
+        use std::time::Duration;
+        assert_eq!(auto_delay(b""), Duration::from_millis(200));
+        // 1000 個字元：200ms + 1000 × 1.5ms
+        assert_eq!(auto_delay("a".repeat(1000).as_bytes()), Duration::from_millis(1700));
+        // 用字元數而不是位元組數，中文不會多算
+        assert_eq!(auto_delay("字".repeat(100).as_bytes()), Duration::from_millis(350));
+        assert_eq!(auto_delay("a".repeat(100_000).as_bytes()), Duration::from_secs(8));
     }
 
     #[test]

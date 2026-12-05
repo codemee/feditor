@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`terminal send --paste … -e` to Codex left the message in the composer (Enter was taken as a newline)**: Codex handles a paste as a stream of key events, and an Enter arriving too soon after it falls inside its paste-detection window; longer text takes longer to process. Without `--delay`, the wait between the paste and Enter now scales with the text length (200 ms + 1.5 ms per character, at most 8 s) and then waits for the terminal output to go quiet; `--delay` still fixes the wait. Verified against a real Codex with 1–60 lines.
+- **`-e` position in the Skill examples**: `-e` must come after the text (before it, Enter is sent first); examples and notes corrected, and manual `--delay 1500` is no longer recommended.
+
 ## [0.14.1] - 2026-12-05
 
 ### Added
