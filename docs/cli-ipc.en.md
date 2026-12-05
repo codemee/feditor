@@ -180,6 +180,41 @@ Currently it is **TCP on 127.0.0.1 with a fixed port**. Its advantage is one cod
 
 The **smallest change that only lowers the chance of a clash**: move the default port outside the dynamic range (for example below 40000). The cost is that an installed old version cannot reach the new one, so both must be upgraded together.
 
+### A working example: repdf
+
+[repdf](https://github.com/codemee/repdf), a PDF tool by the same author (Python + PySide6), already uses a named pipe / Unix socket for its single instance instead of a port. The code is in its `src/repdf/desktop_open.py` and `early_open.py`.
+
+| Aspect | What repdf does |
+|---|---|
+| **Channel** | Qt's `QLocalServer` / `QLocalSocket`: a named pipe on Windows underneath, a Unix domain socket on macOS and Linux |
+| **Isolation** | `UserAccessOption`: only the same user can connect, so no user-name handshake is needed |
+| **Name** | `io.github.codemee.repdf-<first 20 hex digits of the sha256 of the home folder path>`: different per user, so no port to pick |
+| **Who is primary** | A lock file in the temp folder (`QLockFile`). Only the lock owner may listen; a process that cannot get the lock connects, hands over and exits (retrying for up to 5 seconds) |
+| **Stale sockets** | Only after getting the lock does it call `QLocalServer.removeServer(name)` to clear an old file and then listen, so there is no need to test whether it is "connectable" |
+| **Protocol** | One line of UTF-8 JSON (an array of absolute paths), at most 1 MB; it is only acted on if every entry is an absolute path |
+| **Fast path** | On Windows, before Qt is loaded, it uses ctypes to call the native API (`CreateFileW` on `\\.\pipe\<name>`, `WriteFile` to write, `CancelIoEx` to cancel on a timeout); on success it exits right away, otherwise it falls back to the full startup |
+
+**Compared with FEditor**
+
+| | FEditor today | repdf |
+|---|---|---|
+| Transport | TCP 127.0.0.1, fixed port | Named pipe / Unix socket |
+| Running several | `--port` | The name comes from a hash of the home folder |
+| Other users on the machine | Kept out by the `FEDITOR3 <user name>` header | System permissions |
+| Who is primary | Whoever binds the port first | Lock file, then listen |
+| Reply | Yes (`OK` / `ERR`; `terminal` waits for the result and exit code) | No, a one-way hand-over of file names |
+
+**What can be borrowed**
+
+- **Lock file plus `removeServer`**: solves the "a crash leaves the socket file behind" row above, and is simpler than "alive only if connectable".
+- **The naming rule**: a hash of the home folder separates users; FEditor would also put the `--instance NAME` into the hash, which replaces `--port`.
+- **The native Windows pipe code**: the `CreateFileW`, `WriteFile`, `CancelIoEx` flow maps onto the `windows-sys` crate the project already has.
+
+**Differences to watch for**
+
+- **repdf is one-way**: it sends and leaves without waiting for a reply. `terminal send` in FEditor needs two-way traffic (reporting an unknown terminal, the exit code), so "write once and exit" cannot simply be copied; the pipe has to be read for a reply too.
+- **Different language**: repdf relies on ready-made Qt classes; FEditor is Rust, whose standard library has no named pipes, so on Windows it has to be written with `windows-sys` or use the `interprocess` crate.
+
 ## 8. Known limits
 
 | Limit | Reason | Workaround |

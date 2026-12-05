@@ -180,6 +180,41 @@ feditor.exe --port 49732              ← 測試版，另起一個「世界」
 
 只想**降低撞埠機率**的最小改法：把預設埠換到動態範圍之外（例如 4 萬以下）。代價是已安裝的舊版連不上新版，兩邊要同時升級。
 
+### 實際案例：repdf
+
+同一位作者的 [repdf](https://github.com/codemee/repdf)（Python＋PySide6 的 PDF 工具）已經用「具名管道／Unix socket」做單一執行個體，沒有用埠。程式在它的 `src/repdf/desktop_open.py` 與 `early_open.py`。
+
+| 項目 | repdf 的做法 |
+|---|---|
+| **通道** | Qt 的 `QLocalServer`／`QLocalSocket`：Windows 底層是具名管道，macOS、Linux 是 Unix domain socket |
+| **隔離** | `UserAccessOption`：只有同一使用者連得到，不需要使用者名稱的握手 |
+| **名稱** | `io.github.codemee.repdf-<家目錄路徑 sha256 的前 20 碼>`：不同使用者名稱不同，沒有埠要挑 |
+| **誰是主角** | 暫存資料夾裡的鎖檔（`QLockFile`）。搶到鎖的才能 listen；搶不到的連上去交付後結束（最多重試 5 秒） |
+| **殭屍 socket** | 搶到鎖之後才呼叫 `QLocalServer.removeServer(名稱)` 清掉舊檔再 listen，不需要判斷「連不連得上」 |
+| **協定** | 一行 UTF-8 JSON（絕對路徑的陣列），上限 1 MB，收到後驗證都是絕對路徑才處理 |
+| **快速路徑** | Windows 在載入 Qt 之前先用 ctypes 呼叫原生 API（`CreateFileW` 開 `\\.\pipe\<名稱>`、`WriteFile` 寫入，逾時用 `CancelIoEx` 取消）；成功就直接結束，失敗才走完整啟動 |
+
+**和 FEditor 比較**
+
+| | FEditor 現況 | repdf |
+|---|---|---|
+| 傳輸 | TCP 127.0.0.1 固定埠 | 具名管道／Unix socket |
+| 多開隔離 | `--port` | 名稱由家目錄雜湊決定 |
+| 同機其他使用者 | 靠 `FEDITOR3 <使用者名稱>` 開頭擋 | 系統權限 |
+| 誰是主角 | 誰先綁到埠 | 鎖檔，再 listen |
+| 回覆 | 有（`OK`／`ERR`，`terminal` 要等結果與結束碼） | 沒有，單向傳檔名 |
+
+**可以借用的**
+
+- **鎖檔加 `removeServer`**：解決上表「當掉會留下 socket 檔」的問題，比「連得上才算活著」簡單。
+- **名稱規則**：用家目錄雜湊分開不同使用者；FEditor 再把 `--instance 名稱` 放進雜湊，就取代 `--port`。
+- **Windows 原生管道的寫法**：`CreateFileW`、`WriteFile`、`CancelIoEx` 的流程，可以用專案已有的 `windows-sys` 在 Rust 對應寫出來。
+
+**要注意的差異**
+
+- **repdf 是單向的**：送完就走，不等回覆。FEditor 的 `terminal send` 需要雙向（回報找不到終端機、結束碼），所以不能只照抄「寫完就結束」，管道上還要讀回覆。
+- **語言不同**：repdf 靠 Qt 現成的類別；FEditor 是 Rust，標準庫沒有具名管道，Windows 要自己用 `windows-sys` 寫，或加 `interprocess` 套件。
+
 ## 8. 已知限制
 
 | 限制 | 原因 | 解法 |
