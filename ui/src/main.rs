@@ -11567,9 +11567,11 @@ fn main() -> eframe::Result {
         cli_print(false, text);
         return Ok(());
     }
-    // `--port`：在做任何和別的 FEditor 溝通的事之前先決定埠（之後開的終端機也會帶著它）
-    if let Some(port) = args.port {
-        single_instance::set_port(port);
+    // `--instance`（或舊的 `--port`）：在做任何和別的 FEditor 溝通的事之前先決定執行個體名稱（之後開的終端機也會帶著它）
+    if let Some(name) = &args.instance {
+        single_instance::set_instance(name);
+    } else if let Some(port) = args.port {
+        single_instance::set_instance(&single_instance::instance_for_port(port));
     }
     if args.help {
         cli_print(false, cli::USAGE);

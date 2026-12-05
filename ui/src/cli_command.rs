@@ -265,7 +265,7 @@ pub fn script(exe: &Path) -> String {
     format!(
         "#!/bin/sh\n{MARKER}\n\
          a=\"$1\"\n\
-         case \"$1\" in --port) a=\"$3\" ;; --port=*) a=\"$2\" ;; esac\n\
+         case \"$1\" in --port|--instance) a=\"$3\" ;; --port=*|--instance=*) a=\"$2\" ;; esac\n\
          [ \"$a\" = terminal ] && exec {exe} \"$@\"\n\
          for a in \"$@\"; do\n\
          \x20 case \"$a\" in\n\
@@ -401,10 +401,10 @@ mod tests {
         );
         assert!(s.contains("-w|--wait|-h|--help|-v|--version) exec '/Applications/FEditor.app/Contents/MacOS/feditor' \"$@\""), "{s}");
         // terminal 子命令要看得到輸出與錯誤訊息、拿得到結束碼、讀得到標準輸入：前景執行；
-        // 最前面有 --port 埠（或 --port=埠）時，看它後面那個參數
+        // 最前面有 --instance 名稱或 --port 埠（或 =值 的寫法）時，看它後面那個參數
         assert!(s.contains("a=\"$1\""), "{s}");
         assert!(
-            s.contains("case \"$1\" in --port) a=\"$3\" ;; --port=*) a=\"$2\" ;; esac"),
+            s.contains("case \"$1\" in --port|--instance) a=\"$3\" ;; --port=*|--instance=*) a=\"$2\" ;; esac"),
             "{s}"
         );
         assert!(s.contains("[ \"$a\" = terminal ] && exec '/Applications/FEditor.app/Contents/MacOS/feditor' \"$@\""), "{s}");

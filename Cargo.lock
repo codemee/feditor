@@ -1231,6 +1231,7 @@ dependencies = [
  "skrifa",
  "tempfile",
  "toml",
+ "uds_windows",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",

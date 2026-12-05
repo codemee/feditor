@@ -1294,12 +1294,12 @@ pub(crate) fn draw_body(
 
     if pane.term.is_none() && pane.error.is_none() {
         // FEDITOR_TERMINAL：讓裡面的程式用 `feditor terminal send --from` 認出自己是哪個終端機（用編號，改名也不會失效）；
-        // FEDITOR_PORT：裡面的 `feditor` 指令要找的就是這個 FEditor（同一台機器開了不同埠的 FEditor 時才分得清）
+        // FEDITOR_INSTANCE：裡面的 `feditor` 指令要找的就是這個 FEditor（同一台機器開了不同名稱的 FEditor 時才分得清）
         let env = std::collections::HashMap::from([
             (crate::cli::FROM_ENV.to_owned(), pane.uid.to_string()),
             (
-                "FEDITOR_PORT".to_owned(),
-                crate::single_instance::port().to_string(),
+                "FEDITOR_INSTANCE".to_owned(),
+                crate::single_instance::instance(),
             ),
         ]);
         match Terminal::spawn_with_env(

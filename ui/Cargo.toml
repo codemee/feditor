@@ -28,6 +28,8 @@ toml = "1.1.8"
 tempfile = "3.27.0"
 
 [target."cfg(windows)".dependencies]
+# 單一執行個體與終端機指令的本機通訊：Windows 的 AF_UNIX，API 和標準庫的 UnixListener／UnixStream 一樣
+uds_windows = "1"
 # 工作列的跳躍清單（ICustomDestinationList）要用 COM；windows-sys 沒有 COM 介面的包裝
 windows-core = "0.62"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem"] }

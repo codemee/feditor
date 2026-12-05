@@ -139,8 +139,22 @@ pub struct Args {
     pub targets: Vec<Target>,
     /// `--port`：這次用哪個埠和別的 FEditor 溝通（測試時避開正式版）；沒指定就用 `FEDITOR_PORT` 或預設。
     pub port: Option<u16>,
+    /// `--instance`：這次用哪個執行個體名稱和別的 FEditor 溝通（優先於 `--port`）；沒指定用 `FEDITOR_INSTANCE` 或預設。
+    pub instance: Option<String>,
     /// 要求某個子命令的說明（`feditor terminal send --help`）：直接是那段說明文字，印出來就結束。
     pub help_for: Option<&'static str>,
+}
+
+/// `--instance` 的值：英數、`-`、`_`，1 到 32 個字元。
+fn parse_instance(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if crate::single_instance::valid_instance(text) {
+        Ok(text.to_owned())
+    } else {
+        Err(format!(
+            "--instance 要接英數、-、_ 組成的名稱（1 到 32 個字元）：{text}"
+        ))
+    }
 }
 
 /// `--port` 的值：1024 到 65535 的數字。
@@ -160,8 +174,10 @@ pub const USAGE: &str = "\
 選項：
   -n, --new-window   開新視窗，不交給已經開著的視窗
   -w, --wait         等檔案都關閉了才結束（例如 GIT_EDITOR=\"feditor --wait\"）
-  --port 埠          和其他 FEditor 溝通用的埠（1024–65535），測試時用來避開正式版；
-                     也可以用環境變數 FEDITOR_PORT。所有模式都適用，建議放在最前面
+  --instance 名稱    執行個體名稱（英數、-、_），預設 default；要同時開兩個互不干擾的 FEditor
+                     （例如測試版和正式版）時各用一個名稱，也可以用環境變數 FEDITOR_INSTANCE。
+                     所有模式都適用，建議放在最前面
+  --port 埠          舊的寫法，等於 --instance port-埠（1024–65535，也可以用 FEDITOR_PORT）
   -h, --help         顯示這段說明
   -v, --version      顯示版本
   --                 之後的都當成檔名
@@ -189,7 +205,7 @@ pub const TERMINAL_USAGE: &str = "\
 
 各子命令的說明：feditor terminal send --help（new、name、list 一樣）。
 終端機用名稱（-t 名稱）或識別編號（-t id:7）指定；FEditor 開的每個終端機都有環境變數
-FEDITOR_TERMINAL（它自己的編號）。--port 埠 可以放在最前面或任何選項之間。
+FEDITOR_TERMINAL（它自己的編號）。--instance 名稱（或舊的 --port 埠）可以放在最前面或任何選項之間。
 ";
 
 pub const SEND_USAGE: &str = "\
@@ -216,7 +232,7 @@ pub const SEND_USAGE: &str = "\
   --from                在送出的內容最前面加上「[from 終端機名稱 #編號] 」（固定是英文 from，不隨語言變），
                         讓對方知道是誰送的、怎麼回覆。只能在 FEditor 的終端機裡用
                         （靠環境變數 FEDITOR_TERMINAL 認出自己）
-  --port 埠             和其他 FEditor 溝通用的埠
+  --instance 名稱       和其他 FEditor 溝通用的執行個體名稱（--port 埠 是舊的寫法）
 
 文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
   feditor terminal send -t 伺服器 \"cargo run\" -e
@@ -236,7 +252,7 @@ pub const NEW_USAGE: &str = "\
   -d, --cwd 資料夾      起始資料夾；沒寫就是這個指令所在的資料夾
   --text、-k、-e、--paste、--delay、-f、--stdin、--from 的用法和 feditor terminal send 一樣：
                         開好之後依序送進去（這裡直接寫的文字是名稱，要送的文字用 --text）
-  --port 埠             和其他 FEditor 溝通用的埠
+  --instance 名稱       和其他 FEditor 溝通用的執行個體名稱（--port 埠 是舊的寫法）
 
 例如：
   feditor terminal new 審查
@@ -293,13 +309,18 @@ pub fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args,
     parse_with(args, |p| p.exists())
 }
 
-/// `text` 是 `--port` 或 `--port=埠` 就把埠記進 `out`（必要時從 `args` 取值），回傳有沒有處理。
+/// `text` 是 `--instance`、`--port` 或它們的 `=值` 寫法就記進 `out`（必要時從 `args` 取值），回傳有沒有處理。
 fn take_port(
     text: &str,
     args: &mut impl Iterator<Item = std::ffi::OsString>,
     out: &mut Args,
 ) -> Result<bool, String> {
-    if text == "--port" {
+    if text == "--instance" {
+        let value = args.next().ok_or("--instance 後面要接值")?;
+        out.instance = Some(parse_instance(&value.to_string_lossy())?);
+    } else if let Some(value) = text.strip_prefix("--instance=") {
+        out.instance = Some(parse_instance(value)?);
+    } else if text == "--port" {
         let value = args.next().ok_or("--port 後面要接值")?;
         out.port = Some(parse_port(&value.to_string_lossy())?);
     } else if let Some(value) = text.strip_prefix("--port=") {
@@ -333,10 +354,10 @@ fn parse_with(
     let mut out = Args::default();
     let mut only_files = false;
     let mut args = args.into_iter().peekable();
-    // 最前面的 --port 埠（或 --port=埠）：後面接哪種模式都適用
+    // 最前面的 --instance 名稱、--port 埠（或 =值 的寫法）：後面接哪種模式都適用
     while let Some(arg) = args.peek() {
         let text = arg.to_string_lossy().into_owned();
-        if !text.starts_with("--port") {
+        if !text.starts_with("--port") && !text.starts_with("--instance") {
             break;
         }
         args.next();
@@ -942,6 +963,40 @@ mod tests {
             .send
             .unwrap();
         assert_eq!(send.new_terminal.unwrap().name.as_deref(), Some("-x"));
+    }
+
+    #[test]
+    fn instance_works_in_every_mode_and_must_be_a_valid_name() {
+        assert_eq!(run(&["a.txt"], &[]).unwrap().instance, None);
+        let a = run(&["--instance", "dev", "a.txt"], &[]).unwrap();
+        assert_eq!((a.instance.as_deref(), a.targets.len()), (Some("dev"), 1));
+        assert_eq!(
+            run(&["--instance=dev-2", "-n"], &[]).unwrap().instance.as_deref(),
+            Some("dev-2")
+        );
+        let a = run(&["--instance", "dev", "terminal", "send", "hi"], &[]).unwrap();
+        assert_eq!(a.instance.as_deref(), Some("dev"));
+        assert_eq!(a.send.unwrap().items, vec![SendItem::Text("hi".into())]);
+        assert_eq!(
+            run(&["terminal", "list", "--instance", "x_1"], &[])
+                .unwrap()
+                .instance
+                .as_deref(),
+            Some("x_1")
+        );
+        // 名稱會變成檔名的一部分：路徑分隔、空白、空字串、太長都不行；缺值也不行
+        for bad in [
+            &["--instance", "../x"][..],
+            &["--instance", "a b"],
+            &["--instance", ""],
+            &["--instance"],
+            &["--instance="],
+            &["terminal", "send", "--instance", "a/b", "hi"],
+        ] {
+            assert!(run(bad, &[]).is_err(), "{bad:?}");
+        }
+        let long = "x".repeat(33);
+        assert!(run(&["--instance", &long], &[]).is_err());
     }
 
     #[test]

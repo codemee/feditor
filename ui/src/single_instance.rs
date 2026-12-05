@@ -1,9 +1,12 @@
 //! 單一執行個體：用命令列給路徑啟動（檔案總管、Finder 的右鍵選單）時，如果已經有 FEditor 在執行，
 //! 就把路徑交給它去開，自己直接結束；沒有才自己啟動。
 //!
-//! 做法：第一個啟動的 FEditor 在本機的固定埠（127.0.0.1）上監聽。埠只能被一個行程綁住，
-//! 所以「綁得到」就是「我是第一個」，這是不會有時間差的鎖；行程結束（包括當掉）時系統自動放掉，不會有殘留的鎖檔。
-//! 後來啟動的綁不到，就連上去把路徑傳過去。
+//! 做法：用「本機 socket」通訊，不佔網路埠。Unix 是 Unix domain socket（標準庫），Windows 是 AF_UNIX
+//! （`uds_windows`，API 和標準庫一樣），所以三個平台共用同一套程式。socket 與鎖檔都放在使用者自己的資料夾，
+//! 檔名帶使用者名稱與「執行個體名稱」（`--instance`，預設 `default`）。
+//!
+//! 誰是主角：先用鎖檔決定。搶到鎖的才能清掉舊的 socket 檔（上次當掉留下的）再 listen，搶不到的就連上去
+//! 把路徑傳過去。鎖由系統在行程結束（包括當掉）時放掉，所以不會有殘留的鎖。
 //!
 //! 通訊協定（一行一筆文字）：
 //! ```text
@@ -11,47 +14,92 @@
 //! 用戶端 → wait（要等檔案關閉才結束時才有這一行）
 //! 用戶端 → open<TAB><行><TAB><欄><TAB><絕對路徑>（有幾個就幾行；行、欄是 0 表示沒指定）
 //! 用戶端 → send<TAB><終端機名稱，可空>（feditor terminal send：之後接 text<TAB><文字>、key<TAB><按鍵>；文字裡的反斜線、換行、TAB 寫成 \\ \n \r \t）
-//! 用戶端 → to<TAB><目的地的終端機編號>、lookup（只問 to 那個終端機的名稱，回 OK<TAB><名稱>）、list（只問現在有哪些終端機，回 OK<TAB>每行「#編號<TAB>名稱<TAB>資料夾」，行與欄的分隔照上面的跳脫）、paste、from<TAB><送出者的終端機編號>、new<TAB><名稱><TAB><shell><TAB><資料夾>（send 才有；new 是先開新終端機，三個欄位都可以空）
+//! 用戶端 → to<TAB><目的地的終端機編號>、lookup（只問 to 那個終端機的名稱，回 OK<TAB><名稱>）、list（只問現在有哪些終端機，回 OK<TAB>每行「#編號<TAB>名稱<TAB>資料夾」，行與欄的分隔照上面的跳脫）、paste、delay<TAB><毫秒>、from<TAB><送出者的終端機編號>、new<TAB><名稱><TAB><shell><TAB><資料夾>（send 才有；new 是先開新終端機，三個欄位都可以空）
 //! 用戶端 → （空行，結束）
 //! 伺服器 → OK（send 是處理完才回；開了新終端機時是 OK<TAB><它的名稱>；失敗回 ERR<TAB><原因>）
 //! 伺服器 → DONE（只有 wait 才有：那些檔案都關閉之後）
 //! ```
-//! 第一行必須是這個固定的開頭加上同一個使用者名稱：網頁或別的程式亂送的資料（例如 HTTP 請求）
-//! 開頭對不上就直接丟掉；同一台機器上別的使用者的 FEditor 也不會互相收到路徑。
+//! 第一行必須是這個固定的開頭加上同一個使用者名稱：別的程式亂送的資料開頭對不上就直接丟掉。
 
 use crate::cli::{NewTerminal, SendArgs, SendItem, Target};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
+#[cfg(windows)]
+use uds_windows::{UnixListener as Listener, UnixStream as Stream};
 
-/// 預設監聽的埠。被別的軟體佔走時，FEditor 會當成「連不上」，照常自己啟動（只是不會互相轉交）。
-///
-/// 要同時跑兩個互不干擾的 FEditor（例如測試版和正式版）時，用 `--port` 或環境變數 `FEDITOR_PORT` 改埠。
-pub const DEFAULT_PORT: u16 = 49731;
+/// 沒指定時的執行個體名稱。
+pub const DEFAULT_INSTANCE: &str = "default";
 
-/// 命令列 `--port` 指定的埠（0 是沒指定）。啟動時由 `main` 設定一次。
-static PORT_OVERRIDE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+/// 命令列 `--instance`（或 `--port`）指定的執行個體名稱。啟動時由 `main` 設定一次。
+static INSTANCE_OVERRIDE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// 設定命令列 `--port` 指定的埠，之後 [`port`] 就用它。
-pub fn set_port(port: u16) {
-    PORT_OVERRIDE.store(port, std::sync::atomic::Ordering::Relaxed);
+/// 設定命令列指定的執行個體名稱，之後 [`instance`] 就用它。
+pub fn set_instance(name: &str) {
+    *INSTANCE_OVERRIDE.lock().unwrap() = Some(name.to_owned());
 }
 
-/// 實際用的埠：命令列 `--port` 優先，其次環境變數 `FEDITOR_PORT`（1024 以上的數字），否則 [`DEFAULT_PORT`]。
-/// 這個 FEditor 開的終端機會帶著 `FEDITOR_PORT`，所以從裡面下的 `feditor terminal` 指令會送到同一個 FEditor。
-pub fn port() -> u16 {
-    match PORT_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => std::env::var("FEDITOR_PORT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u16>().ok())
-            .filter(|&p| p >= 1024)
-            .unwrap_or(DEFAULT_PORT),
-        p => p,
+/// 執行個體名稱可以用的字元：英數、`-`、`_`，1 到 32 個（它會變成檔名的一部分）。
+pub fn valid_instance(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// 舊的 `--port 埠`、`FEDITOR_PORT` 換成執行個體名稱，讓原本的用法繼續能分開多個 FEditor。
+pub fn instance_for_port(port: u16) -> String {
+    format!("port-{port}")
+}
+
+/// 實際用的執行個體名稱：命令列優先，其次環境變數 `FEDITOR_INSTANCE`，再其次舊的 `FEDITOR_PORT`，
+/// 都沒有就是 [`DEFAULT_INSTANCE`]。這個 FEditor 開的終端機會帶著 `FEDITOR_INSTANCE`，
+/// 所以從裡面下的 `feditor terminal` 指令會送到同一個 FEditor。
+pub fn instance() -> String {
+    if let Some(name) = INSTANCE_OVERRIDE.lock().unwrap().clone() {
+        return name;
     }
+    if let Ok(name) = std::env::var("FEDITOR_INSTANCE") {
+        if valid_instance(name.trim()) {
+            return name.trim().to_owned();
+        }
+    }
+    if let Some(port) = std::env::var("FEDITOR_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&p| p >= 1024)
+    {
+        return instance_for_port(port);
+    }
+    DEFAULT_INSTANCE.to_owned()
 }
 
+/// socket 與鎖檔所在的資料夾：Linux 優先用 `XDG_RUNTIME_DIR`（只有自己讀得到），
+/// 其他是系統的暫存資料夾（Windows、macOS 都是每個使用者各自一個）。
+fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// 檔名用：使用者名稱只留英數與 `-`、`_`。
+fn user_tag() -> String {
+    user_name()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
+/// 某個執行個體的 socket 與鎖檔路徑。
+fn endpoint(name: &str) -> (PathBuf, PathBuf) {
+    let base = format!("feditor-{}-{name}", user_tag());
+    let dir = runtime_dir();
+    (dir.join(format!("{base}.sock")), dir.join(format!("{base}.lock")))
+}
 const MAGIC: &str = "FEDITOR2";
 /// `terminal` 系列用另一個開頭：不認得它的舊版會把它當成陌生資料直接丟掉（用戶端就知道對方太舊），
 /// 不會像開檔請求那樣不管內容就回 OK。
@@ -119,11 +167,11 @@ fn unescape(text: &str) -> String {
 /// `feditor terminal send|new|name|list`：把要求交給執行中的 FEditor。沒有 FEditor 在執行、或對方回報失敗（找不到終端機…）就回傳錯誤訊息。
 /// 成功時回傳對方附帶的資訊（開了新終端機或查名稱是名稱，`list` 是清單，否則是空字串）。
 pub fn send(args: &SendArgs) -> Result<String, String> {
-    send_at(port(), args)
+    send_at(&instance(), args)
 }
 
-pub fn send_at(port: u16, args: &SendArgs) -> Result<String, String> {
-    let mut stream = TcpStream::connect_timeout(&address(port), Duration::from_millis(500))
+pub fn send_at(name: &str, args: &SendArgs) -> Result<String, String> {
+    let mut stream = Stream::connect(endpoint(name).0)
         .map_err(|_| "FEditor 沒有在執行，沒辦法送".to_owned())?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -211,9 +259,39 @@ pub enum Claim {
     /// 已經有 FEditor 在執行，路徑已經交給它了：這個行程可以結束。
     Forwarded,
     /// 我是第一個：用 [`serve`] 開始接收別人轉交的路徑。
-    Primary(TcpListener),
-    /// 沒辦法協調（埠被別的軟體佔用、連不上、對方不是 FEditor…）：照常自己啟動。
+    Primary(Primary),
+    /// 沒辦法協調（連不上、對方不是 FEditor、建不了 socket…）：照常自己啟動。
     Standalone,
+}
+
+/// 主角：握著鎖檔（行程結束時由系統放掉）與監聽中的 socket。
+pub struct Primary {
+    listener: Listener,
+    _lock: std::fs::File,
+}
+
+/// 搶鎖檔；搶到的清掉舊的 socket 檔再 listen。任何一步失敗都回 `None`。
+fn become_primary(name: &str) -> Option<Primary> {
+    let (sock, lock_path) = endpoint(name);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+        .ok()?;
+    lock.try_lock().ok()?;
+    // 有鎖才動 socket 檔：這時候留著的一定是上次當掉的殘骸
+    let _ = std::fs::remove_file(&sock);
+    let listener = Listener::bind(&sock).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
+    }
+    Some(Primary {
+        listener,
+        _lock: lock,
+    })
 }
 
 fn user_name() -> String {
@@ -223,28 +301,24 @@ fn user_name() -> String {
         .replace(['\r', '\n'], " ")
 }
 
-fn address(port: u16) -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
-}
-
 /// 決定這個行程的角色。沒有檔案的啟動（例如從開始功能表）一律開新視窗，不會去驚動別的視窗；
 /// 有檔案時，已經有 FEditor 在跑就轉交給它（`wait` 時等到那些檔案關閉才回來）；`new_window` 則不轉交。
 pub fn claim(targets: &[Target], wait: bool, new_window: bool) -> Claim {
-    claim_at(port(), targets, wait, new_window)
+    claim_at(&instance(), targets, wait, new_window)
 }
 
-pub fn claim_at(port: u16, targets: &[Target], wait: bool, new_window: bool) -> Claim {
-    let addr = address(port);
+pub fn claim_at(name: &str, targets: &[Target], wait: bool, new_window: bool) -> Claim {
+    let sock = endpoint(name).0;
     if new_window {
-        return TcpListener::bind(addr).map_or(Claim::Standalone, Claim::Primary);
+        return become_primary(name).map_or(Claim::Standalone, Claim::Primary);
     }
-    // 同時啟動好幾個（在檔案總管選了很多個檔案）時，第一個綁到的是主角，其餘的稍等它開始接收再轉交
+    // 同時啟動好幾個（在檔案總管選了很多個檔案）時，第一個搶到鎖的是主角，其餘的稍等它開始接收再轉交
     for attempt in 0..10 {
-        match TcpListener::bind(addr) {
-            Ok(listener) => return Claim::Primary(listener),
-            Err(_) if targets.is_empty() => return Claim::Standalone,
-            Err(_) => {
-                if forward(addr, targets, wait) {
+        match become_primary(name) {
+            Some(primary) => return Claim::Primary(primary),
+            None if targets.is_empty() => return Claim::Standalone,
+            None => {
+                if forward(&sock, targets, wait) {
                     return Claim::Forwarded;
                 }
                 if attempt < 9 {
@@ -256,9 +330,9 @@ pub fn claim_at(port: u16, targets: &[Target], wait: bool, new_window: bool) -> 
     Claim::Standalone
 }
 
-/// 把檔案交給 `addr` 上的 FEditor。對方確認收到才回傳 `true`；`wait` 時還會等到對方說那些檔案關閉了。
-fn forward(addr: SocketAddr, targets: &[Target], wait: bool) -> bool {
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+/// 把檔案交給 `sock` 那個 socket 上的 FEditor。對方確認收到才回傳 `true`；`wait` 時還會等到對方說那些檔案關閉了。
+fn forward(sock: &Path, targets: &[Target], wait: bool) -> bool {
+    let Ok(mut stream) = Stream::connect(sock) else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -308,12 +382,18 @@ fn allow_foreground() {
 
 /// 開始接收別人轉交的路徑：背景執行緒處理連線，每收到一批就呼叫 `notify`（用來喚醒畫面）並把路徑送進回傳的通道。
 pub fn serve(
-    listener: TcpListener,
+    primary: Primary,
     notify: impl Fn() + Send + Sync + 'static,
 ) -> mpsc::Receiver<Request> {
     let (tx, rx) = mpsc::channel();
     let notify = std::sync::Arc::new(notify);
     std::thread::spawn(move || {
+        // 整個 Primary（含鎖檔）搬進執行緒：它活著，鎖就一直握著。
+        // 一定要具名綁定 `_lock`：closure 只會捕獲用到的欄位，不綁的話鎖檔在 serve 一回傳就被放掉了
+        let Primary {
+            listener,
+            _lock: _lock_held,
+        } = primary;
         for stream in listener.incoming().flatten() {
             // 每個連線各用一個執行緒：有人連上來卻不說話，不會卡住後面正常的請求
             let (tx, notify) = (tx.clone(), notify.clone());
@@ -389,12 +469,12 @@ struct Parsed {
     wait: bool,
     /// `send` 請求的內容。
     send: Option<SendArgs>,
-    stream: TcpStream,
+    stream: Stream,
 }
 
 /// 讀一個連線的請求；格式不對就 `None`。正確的話把連線交還：開檔的請求之後要先回 `OK`（`wait` 時再回 `DONE`），
 /// `send` 要等處理完才回 `OK` 或錯誤。
-fn read_request(stream: TcpStream) -> Option<Parsed> {
+fn read_request(stream: Stream) -> Option<Parsed> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut first = String::new();
@@ -484,19 +564,20 @@ fn read_request(stream: TcpStream) -> Option<Parsed> {
 mod tests {
     use super::*;
 
-    /// 找一個沒人用的埠（綁 0 讓系統挑，再放掉）。
-    fn free_port() -> u16 {
-        TcpListener::bind(address(0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+    /// 每個測試各用一個沒人用的執行個體名稱（行程編號加流水號；洩漏字串讓它可以複製進執行緒）。
+    fn free_name() -> &'static str {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::leak(format!("test-{}-{n}", std::process::id()).into_boxed_str())
     }
 
+    fn sock(name: &str) -> PathBuf {
+        endpoint(name).0
+    }
     #[test]
     fn the_first_instance_is_primary_and_later_ones_forward_their_paths() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!("第一個應該是主角")
         };
         let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -506,7 +587,7 @@ mod tests {
         });
         // 沒有路徑的啟動（開始功能表）：不轉交，自己開新視窗
         assert!(matches!(
-            claim_at(port, &[], false, false),
+            claim_at(name, &[], false, false),
             Claim::Standalone
         ));
         // 有路徑：轉交給主角，自己結束
@@ -521,7 +602,7 @@ mod tests {
             },
         ];
         assert!(matches!(
-            claim_at(port, &targets, false, false),
+            claim_at(name, &targets, false, false),
             Claim::Forwarded
         ));
         let got = rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -547,13 +628,13 @@ mod tests {
 
     #[test]
     fn relative_paths_become_absolute_for_the_receiver() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         assert!(forward(
-            address(port),
+            &sock(name),
             &[Target::plain("relative.txt")],
             false
         ));
@@ -566,13 +647,13 @@ mod tests {
 
     #[test]
     fn strangers_and_other_users_are_ignored() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         let send = |text: &str| {
-            let mut s = TcpStream::connect(address(port)).unwrap();
+            let mut s = Stream::connect(sock(name)).unwrap();
             s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             s.write_all(text.as_bytes()).unwrap();
             let mut reply = String::new();
@@ -603,7 +684,7 @@ mod tests {
         );
         // 之後正常的請求還是收得到
         assert!(forward(
-            address(port),
+            &sock(name),
             &[Target::plain("/tmp/ok.txt")],
             false
         ));
@@ -611,30 +692,63 @@ mod tests {
     }
 
     #[test]
-    fn a_port_taken_by_something_else_falls_back_to_a_normal_start() {
-        // 佔住埠但不是 FEditor（接受連線卻不回應）：轉交失敗，重試之後照常啟動
-        let blocker = TcpListener::bind(address(0)).unwrap();
-        let port = blocker.local_addr().unwrap().port();
+    fn a_socket_held_by_something_else_falls_back_to_a_normal_start() {
+        // 鎖被別人握著、socket 上也有東西接受連線卻不回應（不是 FEditor）：轉交失敗，重試之後照常啟動
+        let name = free_name();
+        let (sock_path, lock_path) = endpoint(name);
+        let lock = std::fs::File::create(lock_path).unwrap();
+        lock.try_lock().unwrap();
+        let blocker = Listener::bind(&sock_path).unwrap();
         std::thread::spawn(move || {
             for s in blocker.incoming().flatten() {
                 drop(s);
             }
         });
         assert!(matches!(
-            claim_at(port, &[Target::plain("x.txt")], false, false),
+            claim_at(name, &[Target::plain("x.txt")], false, false),
             Claim::Standalone
         ));
+        drop(lock);
     }
 
     #[test]
+    fn a_stale_socket_file_left_by_a_crash_is_replaced_by_the_next_primary() {
+        // 上次當掉：socket 檔還在，但沒有人握鎖、也沒有人在聽
+        let name = free_name();
+        let (sock_path, _) = endpoint(name);
+        drop(Listener::bind(&sock_path).unwrap());
+        assert!(sock_path.exists(), "殭屍檔還在");
+        let Claim::Primary(primary) = claim_at(name, &[], false, false) else {
+            panic!("沒有人握鎖，應該能接手")
+        };
+        let rx = serve(primary, || {});
+        assert!(forward(&sock_path, &[Target::plain("/tmp/s.txt")], false));
+        assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok());
+    }
+
+    #[test]
+    fn different_instance_names_are_independent_worlds() {
+        let (a, b) = (free_name(), free_name());
+        let Claim::Primary(pa) = claim_at(a, &[], false, false) else {
+            panic!()
+        };
+        let Claim::Primary(pb) = claim_at(b, &[], false, false) else {
+            panic!("另一個名稱不受影響，也該是主角")
+        };
+        let (rx_a, rx_b) = (serve(pa, || {}), serve(pb, || {}));
+        assert!(forward(&sock(b), &[Target::plain("/tmp/b.txt")], false));
+        assert!(rx_b.recv_timeout(Duration::from_secs(3)).is_ok());
+        assert!(rx_a.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+    #[test]
     fn a_waiting_client_returns_only_after_the_receiver_says_done() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         let client = std::thread::spawn(move || {
-            forward(address(port), &[Target::plain("/tmp/w.txt")], true)
+            forward(&sock(name), &[Target::plain("/tmp/w.txt")], true)
         });
         let req = rx.recv_timeout(Duration::from_secs(3)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -645,13 +759,13 @@ mod tests {
 
     #[test]
     fn a_waiting_client_gives_up_waiting_when_the_receiver_goes_away() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         let client = std::thread::spawn(move || {
-            forward(address(port), &[Target::plain("/tmp/w.txt")], true)
+            forward(&sock(name), &[Target::plain("/tmp/w.txt")], true)
         });
         drop(rx.recv_timeout(Duration::from_secs(3)).unwrap()); // 丟掉 done：不用等了
         assert!(client.join().unwrap());
@@ -659,8 +773,8 @@ mod tests {
 
     #[test]
     fn send_carries_text_and_keys_and_returns_the_receivers_answer() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
@@ -703,17 +817,17 @@ mod tests {
             delay_ms: Some(350),
             ..Default::default()
         };
-        assert_eq!(send_at(port, &args), Ok(String::new()));
+        assert_eq!(send_at(name, &args), Ok(String::new()));
         let bad = SendArgs {
             terminal: Some("壞".into()),
             items: vec![SendItem::Key("Enter".into())],
             ..Default::default()
         };
-        assert_eq!(send_at(port, &bad), Err("找不到終端機「壞」".to_owned()));
+        assert_eq!(send_at(name, &bad), Err("找不到終端機「壞」".to_owned()));
         app.join().unwrap();
         // 沒人在聽
         assert!(
-            send_at(free_port(), &args)
+            send_at(free_name(), &args)
                 .unwrap_err()
                 .contains("沒有在執行")
         );
@@ -724,8 +838,8 @@ mod tests {
         let text = "a\tb\\n\r\n中文\\";
         assert_eq!(unescape(&escape(text)), text);
         assert!(!escape(text).contains(['\n', '\r', '\t']));
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
@@ -733,7 +847,7 @@ mod tests {
         let sent = long.clone();
         let client = std::thread::spawn(move || {
             send_at(
-                port,
+                name,
                 &SendArgs {
                     items: vec![SendItem::Text(sent)],
                     ..Default::default()
@@ -761,14 +875,14 @@ mod tests {
 
     #[test]
     fn new_terminal_and_from_travel_to_the_receiver_and_the_new_name_comes_back() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         let client = std::thread::spawn(move || {
             send_at(
-                port,
+                name,
                 &SendArgs {
                     items: vec![SendItem::Key("Enter".into())],
                     new_terminal: Some(NewTerminal {
@@ -798,7 +912,7 @@ mod tests {
         // 沒指定的欄位（空字串）收到是 None；沒指定資料夾時用送出者所在的資料夾
         let client = std::thread::spawn(move || {
             send_at(
-                port,
+                name,
                 &SendArgs {
                     new_terminal: Some(NewTerminal::default()),
                     ..Default::default()
@@ -820,14 +934,14 @@ mod tests {
 
     #[test]
     fn name_of_asks_for_the_name_of_a_terminal_by_its_number() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         let client = std::thread::spawn(move || {
             send_at(
-                port,
+                name,
                 &SendArgs {
                     terminal_id: Some(9),
                     lookup: true,
@@ -847,14 +961,14 @@ mod tests {
 
     #[test]
     fn list_asks_for_all_terminals_and_the_multi_line_answer_comes_back_intact() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         let client = std::thread::spawn(move || {
             send_at(
-                port,
+                name,
                 &SendArgs {
                     list: true,
                     ..Default::default()
@@ -877,23 +991,26 @@ mod tests {
     }
 
     #[test]
-    fn the_port_defaults_to_the_standard_port_unless_overridden() {
-        // 只讀、不改環境變數，也不呼叫 set_port（測試是平行跑的，全域狀態會互相影響）：
+    fn instance_names_are_checked_and_the_old_port_maps_to_one() {
+        assert!(valid_instance("dev") && valid_instance("a-b_9"));
+        assert!(!valid_instance("") && !valid_instance("a b") && !valid_instance("../x"));
+        assert!(!valid_instance(&"x".repeat(33)));
+        assert_eq!(instance_for_port(49732), "port-49732");
+        // 只讀、不改環境變數，也不呼叫 set_instance（測試是平行跑的，全域狀態會互相影響）：
         // 沒設時是預設，設了的測試環境就不比
-        if std::env::var_os("FEDITOR_PORT").is_none() {
-            assert_eq!(port(), DEFAULT_PORT);
+        if std::env::var_os("FEDITOR_INSTANCE").is_none() && std::env::var_os("FEDITOR_PORT").is_none() {
+            assert_eq!(instance(), DEFAULT_INSTANCE);
         }
     }
-
     #[test]
     fn new_window_never_forwards() {
-        let port = free_port();
-        let Claim::Primary(listener) = claim_at(port, &[], false, false) else {
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
             panic!()
         };
         let rx = serve(listener, || {});
         assert!(matches!(
-            claim_at(port, &[Target::plain("/tmp/n.txt")], false, true),
+            claim_at(name, &[Target::plain("/tmp/n.txt")], false, true),
             Claim::Standalone
         ));
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
