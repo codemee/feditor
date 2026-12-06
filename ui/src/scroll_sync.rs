@@ -40,6 +40,8 @@ pub struct View<'a> {
     pub editor_at_bottom: bool,
     pub preview_offset: f32,
     pub preview_viewport_h: f32,
+    /// 滑鼠目前在預覽窗格上。
+    pub preview_hovered: bool,
 }
 
 impl SyncState {
@@ -59,9 +61,12 @@ impl SyncState {
             self.last_offset = Some(v.preview_offset);
             return Plan::default();
         }
-        let editor_moved = self
-            .last_line
-            .is_none_or(|l| (v.editor_line - l).abs() > LINE_EPS);
+        // 滑鼠在預覽上時以預覽為準：編輯區的位置是被我們推過去的，多半有量化誤差；
+        // 遇到很高的區塊（例如 Mermaid 圖只對應幾行原文），誤差換回像素會很大，會把預覽拉回去、讓人捲不動
+        let editor_moved = !v.preview_hovered
+            && self
+                .last_line
+                .is_none_or(|l| (v.editor_line - l).abs() > LINE_EPS);
         let preview_moved = self
             .last_offset
             .is_some_and(|o| (v.preview_offset - o).abs() > PIXEL_EPS);
@@ -175,7 +180,30 @@ mod tests {
             editor_at_bottom: false,
             preview_offset: offset,
             preview_viewport_h: 200.0,
+            preview_hovered: false,
         }
+    }
+
+    #[test]
+    fn hovering_the_preview_ignores_editor_drift_so_tall_blocks_cannot_pull_it_back() {
+        let mut s = SyncState::default();
+        s.step(&view(2.0, 0.0));
+        for _ in 0..SETTLE_FRAMES {
+            s.step(&view(2.0, 50.0));
+        }
+        // 使用者捲預覽
+        let mut v = view(2.0, 125.0);
+        v.preview_hovered = true;
+        assert_eq!(s.step(&v).editor_line, Some(7.0));
+        for _ in 0..SETTLE_FRAMES {
+            let mut v = view(7.0, 125.0);
+            v.preview_hovered = true;
+            s.step(&v);
+        }
+        // 編輯區的實際位置有誤差：滑鼠還在預覽上，不能把預覽拉回去
+        let mut v = view(6.4, 125.0);
+        v.preview_hovered = true;
+        assert_eq!(s.step(&v), Plan::default());
     }
 
     #[test]
@@ -281,6 +309,7 @@ mod tests {
             editor_at_bottom: false,
             preview_offset: 0.0,
             preview_viewport_h: 200.0,
+            preview_hovered: false,
         };
         assert_eq!(s.step(&empty), Plan::default());
         assert_eq!(s.last_line, None);

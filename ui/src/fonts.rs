@@ -375,7 +375,7 @@ fn lift_ui_cjk(fonts: &mut egui::FontDefinitions) {
 }
 
 /// 微軟正黑體的檔案內容。整個程式只讀一次、不釋放，讓字型設定重建時不必重複複製這份大檔案。
-fn cjk_font_bytes() -> Option<&'static [u8]> {
+pub(crate) fn cjk_font_bytes() -> Option<&'static [u8]> {
     static BYTES: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
         std::fs::read(r"C:\Windows\Fonts\msjh.ttc")

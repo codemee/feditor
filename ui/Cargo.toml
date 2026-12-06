@@ -11,11 +11,16 @@ eframe = "0.37.0"
 raw-window-handle = "0.6"
 egui_extras = { version = "0.37", features = ["svg", "image"] }
 encoding_rs = "0.8.44"
-feditor-core = { version = "0.14.3", path = "../core" }
-feditor-script = { version = "0.14.3", path = "../script" }
-feditor-script-js = { version = "0.14.3", path = "../script-js" }
+feditor-core = { version = "0.15.0", path = "../core" }
+feditor-script = { version = "0.15.0", path = "../script" }
+feditor-script-js = { version = "0.15.0", path = "../script-js" }
 fontique = "0.11.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+# Markdown 預覽的 Mermaid 圖：純 Rust 轉成 SVG（不需要瀏覽器），再用 resvg 畫成點陣圖。
+# merman 只開常見的圖表類型；排版量字寬用編輯區字型（native-fonts）
+merman = { version = "0.12.1", default-features = false, features = ["svg", "native-fonts", "layout-dagre", "layout-cytoscape", "core-diagrams", "diagram-journey", "diagram-timeline", "diagram-git-graph"] }
+merman-export = { version = "0.12.1", default-features = false, features = ["native-fonts"] }
+resvg = { version = "0.45.1", default-features = false, features = ["text"] }
 notify = "8"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 rfd = "0.17.2"

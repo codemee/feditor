@@ -2,6 +2,13 @@
 
 # Changelog
 
+## [0.15.0] - 2026-12-06
+
+### Added
+- **The Markdown preview draws Mermaid diagrams**: ` ```mermaid ` blocks become flowcharts, sequence diagrams, pie charts, state diagrams, etc., in your editor font and without network; they are redrawn at the real pixel size when the pane is resized, so they stay sharp. Right-click a diagram to copy the Mermaid source, the text inside it, the image, or the SVG; if it cannot be drawn, the source and the reason are shown. See [Mermaid preview](docs/mermaid-preview.en.md).
+
+### Fixed
+- **The preview could not be scrolled up (it was pulled back)**: with synced scrolling, the editor stops slightly off the requested line, and for very tall blocks (such as diagrams) that error became large in pixels and dragged the preview back. While the pointer is over the preview, the preview now wins.
 ## [0.14.3] - 2026-12-06
 
 ### Fixed

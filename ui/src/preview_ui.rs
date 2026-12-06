@@ -116,19 +116,55 @@ fn markdown(
                 // 清單與引用裡的段落靠緊一點
                 ui.add_space(if depth == 0 { 6.0 } else { 1.0 });
             }
-            Block::Code { text, .. } => {
-                let fill = ui.visuals().code_bg_color;
-                egui::Frame::new()
-                    .fill(fill)
-                    .corner_radius(4)
-                    .inner_margin(8)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let mono = mono_font(ui, 0.9);
-                        ui.add(egui::Label::new(RichText::new(text).font(mono)));
+            Block::Code { lang, text } if lang == "mermaid" => match crate::mermaid::render(ui.ctx(), text, ui.available_width()) {
+                Ok(diagram) => {
+                    // 圖已經依這個寬度取樣成整數像素；貼在整數像素的位置，才不會被重新取樣而變糊
+                    let (rect, response) = ui.allocate_exact_size(diagram.size, egui::Sense::click());
+                    let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
+                    ui.painter().image(
+                        diagram.texture.id(),
+                        rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                    // 圖裡的字選不到，右鍵提供複製：原始碼（Mermaid 文字）、圖片、SVG
+                    response.context_menu(|ui| {
+                        if ui.button(t("複製 Mermaid 原始碼")).clicked() {
+                            ui.ctx().copy_text(text.clone());
+                            ui.close();
+                        }
+                        if ui.button(t("複製文字")).clicked() {
+                            if let Some(plain) = crate::mermaid::plain_text(text) {
+                                ui.ctx().copy_text(plain);
+                            }
+                            ui.close();
+                        }
+                        if ui.button(t("複製圖片")).clicked() {
+                            if let Some(image) = crate::mermaid::clipboard_image(text) {
+                                ui.ctx().copy_image(image);
+                            }
+                            ui.close();
+                        }
+                        if ui.button(t("複製 SVG")).clicked() {
+                            if let Some(svg) = crate::mermaid::svg_text(text) {
+                                ui.ctx().copy_text(svg);
+                            }
+                            ui.close();
+                        }
                     });
-                ui.add_space(6.0);
-            }
+                    ui.add_space(6.0);
+                }
+                Err(message) => {
+                    // 畫不出來就顯示原文，並說明原因
+                    code_block(ui, text);
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        tf!("Mermaid 圖畫不出來：{}", message),
+                    );
+                    ui.add_space(6.0);
+                }
+            },
+            Block::Code { text, .. } => code_block(ui, text),
             Block::Quote(inner) => {
                 let bar = ui.visuals().widgets.noninteractive.bg_stroke.color;
                 let r = ui.horizontal(|ui| {
@@ -821,6 +857,21 @@ fn clip(s: &str) -> String {
     } else {
         head
     }
+}
+
+/// 程式碼區塊：灰底、等寬字。
+fn code_block(ui: &mut egui::Ui, text: &str) {
+    let fill = ui.visuals().code_bg_color;
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(4)
+        .inner_margin(8)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mono = mono_font(ui, 0.9);
+            ui.add(egui::Label::new(RichText::new(text).font(mono)));
+        });
+    ui.add_space(6.0);
 }
 
 // ── SVG ─────────────────────────────────────────────────────

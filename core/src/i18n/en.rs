@@ -1209,6 +1209,17 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "@output must be markdown, table, tree, svg, or text, not “{}”",
     ),
     (
+        "Mermaid 圖畫不出來：{}",
+        "Cannot draw this Mermaid diagram: {}",
+    ),
+    ("複製 Mermaid 原始碼", "Copy Mermaid source"),
+    ("複製文字", "Copy text"),
+    ("複製圖片", "Copy image"),
+    ("複製 SVG", "Copy SVG"),
+    ("找不到可用的字型", "No usable font was found"),
+    ("圖的大小不正確", "The diagram has an invalid size"),
+    ("圖太大", "The diagram is too large"),
+    (
         "外掛沒有定義 preview 函式",
         "The plugin does not define a preview function",
     ),

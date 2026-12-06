@@ -25,6 +25,7 @@ mod mac_titlebar;
 mod macos_open;
 mod macro_lib;
 mod macros;
+mod mermaid;
 mod modal;
 mod pane_ops;
 mod panes;
@@ -783,6 +784,8 @@ fn option_toggle(ui: &mut egui::Ui, icon: Icon, tip: &str, value: &mut bool) -> 
 
 /// 套用字型設定：編輯區用指定的等寬字型（`None` 表示系統預設）。
 fn install_fonts(ctx: &egui::Context, settings: &settings::Settings) {
+    // 預覽裡的 Mermaid 圖也用同一個字型（量文字寬度和畫字都要一致）
+    mermaid::set_font_family(settings.font_family.as_deref());
     ctx.set_fonts(fonts::build_fonts_with(
         settings.font_family.as_deref(),
         settings.terminal_font_family.as_deref(),

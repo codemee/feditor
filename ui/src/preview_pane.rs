@@ -397,6 +397,7 @@ impl App {
                     // 同步捲動：決定這一幀要不要把預覽、或編輯區推到對應的位置
                     let (editor_line, at_bottom, total_lines) = (self.editor.top_line, self.editor.at_bottom, self.doc.buffer.line_count());
                     let sync_on = self.settings.preview_sync_scroll;
+                    let preview_hovered = ui.rect_contains_pointer(ui.max_rect());
                     let mut sync = crate::preview_ui::ScrollSync::default();
                     let mut editor_request = None;
                     if let Some(p) = self.previews.get_mut(&id) {
@@ -413,6 +414,7 @@ impl App {
                             editor_at_bottom: at_bottom,
                             preview_offset: last.offset,
                             preview_viewport_h: last.viewport_h,
+                            preview_hovered,
                         });
                         last.set_offset = plan.preview_offset;
                         editor_request = plan.editor_line;
