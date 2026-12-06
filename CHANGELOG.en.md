@@ -2,7 +2,10 @@
 
 # Changelog
 
-## [Unreleased]
+## [0.14.2] - 2026-12-06
+
+### Changed
+- **editor terminal now talks over a local socket instead of a TCP port**: it used to listen on 127.0.0.1:49731, which could collide with other programs and be reached by other users on the same machine. Unix now uses a Unix domain socket and Windows uses AF_UNIX, with files named after the user and the instance (in XDG_RUNTIME_DIR or the temp folder) and a lock file to elect the primary window. New --instance NAME (environment variable FEDITOR_INSTANCE) runs two independent FEditors side by side; --port N stays as the legacy form, equal to --instance port-N, and a legacy FEDITOR_PORT=49731 maps to the default instance. **Old and new versions cannot talk to each other**: update both sides.
 
 ### Fixed
 - **`terminal send --paste … -e` to Codex left the message in the composer (Enter was taken as a newline)**: Codex handles a paste as a stream of key events, and an Enter arriving too soon after it falls inside its paste-detection window; longer text takes longer to process. Without `--delay`, the wait between the paste and Enter now scales with the text length (200 ms + 1.5 ms per character, at most 8 s) and then waits for the terminal output to go quiet; `--delay` still fixes the wait. Verified against a real Codex with 1–60 lines.

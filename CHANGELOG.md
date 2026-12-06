@@ -2,7 +2,10 @@
 
 # 更新紀錄
 
-## [未發布]
+## [0.14.2] - 2026-12-06
+
+### 變更
+- **editor terminal 改用本機 socket 溝通，不再佔用 TCP 埠**：以前固定用 127.0.0.1:49731，可能和其他程式撞埠，也能被同一台機器上的其他使用者連到。現在 Unix 用 Unix domain socket，Windows 用 AF_UNIX，檔案以使用者與實例名稱命名（放在 XDG_RUNTIME_DIR 或暫存資料夾），由鎖定檔決定誰是主要視窗。新增 --instance 名稱（環境變數 FEDITOR_INSTANCE）可以同時開兩個互不干擾的 FEditor；--port 埠 保留為舊寫法，等於 --instance port-埠，舊的 FEDITOR_PORT=49731 會對應到預設實例。**新舊版本不能互通**：舊版 FEditor 只聽 TCP，請兩邊都更新。
 
 ### 修正
 - **`terminal send --paste … -e` 送給 Codex 時，Enter 被當成換行、訊息停在輸入列沒送出**：Codex 把貼上拆成一連串按鍵逐一處理，貼上後太快來的 Enter 會落在它的「貼上偵測視窗」內被當成換行，而且文字越長處理越久。現在沒指定 `--delay` 時，貼上和 Enter 之間會依文字長度自動等待（200 毫秒 + 每字 1.5 毫秒，上限 8 秒），再等到終端機輸出安靜；指定 `--delay` 仍是固定等待。實機以 Codex 驗證 1～60 行都能送出。
