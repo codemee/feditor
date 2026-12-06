@@ -2,7 +2,17 @@
 
 # 更新紀錄
 
-## [未發布]
+## [0.14.3] - 2026-12-06
+
+### 修正
+- **在 Codex 裡執行的指令讀到別的終端機的 `FEDITOR_TERMINAL`（PowerShell 終端機已修正）**：
+  - **現象**：同時開了兩個以上的終端機各跑 Codex 時，其中一個的 `!` 指令與 shell 工具讀到的 `FEDITOR_TERMINAL` 是另一個終端機的編號，`terminal send --from` 因此認錯寄件人。
+  - **原因**：Codex 預設讓所有視窗共用一個背景程序（daemon），指令在 daemon 裡執行，繼承的是 **daemon 啟動那一刻**的環境；daemon 沒有閒置自動關閉，所以第一個啟動它的終端機的值會一直留著（Codex 自己的文件也寫明「per-client environment isolation is not provided」）。
+  - **做法**：FEditor 的 PowerShell 終端機（7 與 5.1）啟動時多定義一個 `codex` 函式。你照常輸入 `codex`，它會自動加上 `-c shell_environment_policy.set.FEDITOR_TERMINAL='編號'`（`FEDITOR_INSTANCE` 同理）。這個設定由每個 thread 各自帶給 daemon，只影響那個 thread：不必重啟 daemon、不影響別的視窗、保留共用 daemon 的好處。
+  - **細節**：值寫成 TOML 字串（`=5` 會被當成整數，Codex 載入設定失敗）、用單引號（Windows PowerShell 5.1 會吃掉傳給外部程式的雙引號）、只接受英數與 `-`、`_`；不在 FEditor 的終端機裡時原樣執行；你自己有叫 `codex` 的函式或別名時不覆蓋；不動環境變數與 `PATH`。
+  - **驗證**：對正在跑的 daemon 開兩個臨時 thread，帶設定的讀得到值、沒帶的是空的；自動測試會開真的 pwsh 7 與 5.1 檢查傳出去的參數；你可以在終端機輸入 `codex`，再輸入 `!echo $env:FEDITOR_TERMINAL` 自己確認。
+  - **限制**：已經在跑的 Codex 要重新啟動才會生效；cmd、bash、zsh、WSL 沒有這個保護，回覆訊息時仍用 `to #編號` 與 `--as`（一直都是可靠的）。
+  - 調查過程、Codex 原始碼出處與其他做法的比較見 [Codex 與環境變數](docs/codex-daemon-env.md)；README「終端機」與 Skill 也補了說明。
 
 ### 新增
 - **`--from` 前綴帶上收件者：`[from 寄件人 #3 to 收件者 #5] `**，收到訊息的 Agent 從 `to` 就知道自己真正是哪個終端機（Codex 的指令由背景常駐程序執行，環境變數 `FEDITOR_TERMINAL` 可能是舊值）。新增 `--as 編號`：明確指定寄件人（同時等於 `--from`，不看環境變數），回覆時用 `to` 那個編號。Skill 與文件已更新。

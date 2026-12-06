@@ -133,7 +133,7 @@ FEditor sets two environment variables for every terminal it opens (`spawn_with_
 | `FEDITOR_TERMINAL` | This terminal's uid | `--from` recognises the sender |
 | `FEDITOR_PORT` | The port this FEditor uses | `feditor` commands run inside find the same FEditor |
 
-**The prefix format is always `[from SENDER #ID to RECEIVER #ID] `**, whatever the interface language: the receiver is often a program (Claude Code), so a stable format is easier to parse, and it can reply by id. **`to` is included** because agents such as Codex run commands through a background daemon, so `FEDITOR_TERMINAL` may be stale (naming another terminal); the receiver id is decided by FEditor when it delivers the message, so it is always the terminal the receiver really is in. When replying, name the sender explicitly with `--as id:5` (the `to` id) instead of relying on the environment variable.
+**The prefix format is always `[from SENDER #ID to RECEIVER #ID] `**, whatever the interface language: the receiver is often a program (Claude Code), so a stable format is easier to parse, and it can reply by id. **`to` is included** because agents such as Codex run commands through a background daemon, so `FEDITOR_TERMINAL` may be stale (naming another terminal); the receiver id is decided by FEditor when it delivers the message, so it is always the terminal the receiver really is in. When replying, name the sender explicitly with `--as id:5` (the `to` id) instead of relying on the environment variable. Why it can be stale, and how PowerShell terminals correct it automatically, is covered in [Codex and environment variables](codex-daemon-env.en.md).
 
 ## 6. Choosing the port and testing
 

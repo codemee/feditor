@@ -97,6 +97,8 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 After installing, restart the agent (or start a new conversation) so it loads the skill.
 
 > Limits: `FEDITOR_TERMINAL` only exists in terminals **opened after** this change (restart an existing shell); environment variables may not survive ssh or WSL; with several FEditor windows (`-n`), only the first one (the one holding the socket) receives commands. For the protocol and transport details see [Command line and single-instance communication](docs/cli-ipc.en.md).
+>
+> By default Codex lets several windows share one background process, so the `FEDITOR_TERMINAL` seen inside it can belong to another terminal. In a **PowerShell terminal**, typing `codex` automatically passes the right id (restart `codex` for it to take effect); cmd, bash and zsh have no such protection, so rely on the `to #ID` in the message and `--as`. Why, and the details: [Codex and environment variables](docs/codex-daemon-env.en.md).
 
 ## Basics
 
@@ -169,6 +171,16 @@ The `>_` toolbar button (Ctrl+Shift+`) adds a terminal running the system's defa
 - When a program asks for mouse reporting (vim, htop and the like), mouse events are sent to it; holding Shift still lets you select text.
 - **URLs**: hold Ctrl and move the mouse over a URL (`http`, `https`, `ftp`, `file`) and the whole URL is underlined and the pointer becomes a hand; click to open it in the default browser. URLs that wrap over several rows work too. Hyperlinks a program marks with OSC 8 (the text and the address can differ) open the same way with Ctrl held, and the tooltip shows the real address; only `http`, `https` and `mailto` open. When a program asks for the terminal's foreground or background color (OSC 10 / 11), FEditor answers with the current color scheme; when a program asks to copy with OSC 52, the text goes to the system clipboard (requests to read the clipboard are not answered).
 - **Search**: press Ctrl+F while a terminal has the focus (the same as in the editor) and a search bar appears in its top-right corner. While a full-screen program such as vim or less is running, Ctrl+F still goes to the program. It searches as you type, ignoring case and including the history scrolled out of view; matches are highlighted, Enter finds the earlier match, Shift+Enter the later one, and Esc closes it.
+- **Running Codex in a PowerShell terminal**: by default Codex lets all windows share one background process, so the commands it runs can read the `FEDITOR_TERMINAL` of **another terminal** (and `--from` then names the wrong sender). FEditor's PowerShell terminals (7 and 5.1) therefore define a `codex` function: you type `codex` as usual, and it passes this terminal's id to Codex automatically, so each terminal reads its own.
+
+  | Item | Details |
+  |---|---|
+  | What actually runs | `codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5' -c shell_environment_policy.set.FEDITOR_INSTANCE='default' …your arguments` |
+  | When it takes effect | A `codex` **newly started** in a FEditor PowerShell terminal; one that is already running must be restarted |
+  | What it does not do | Runs unchanged outside a FEditor terminal; leaves a function or alias of your own called `codex` alone; changes neither environment variables nor `PATH` |
+  | cmd, bash, zsh, WSL | No such protection: when replying, use the `to #ID` of the message with `--as`, which is always right |
+
+  To check it yourself: in a FEditor PowerShell terminal type `codex`, then `!echo $env:FEDITOR_TERMINAL`; it should be this terminal's id. Why, how it was verified and the alternatives: [Codex and environment variables](docs/codex-daemon-env.en.md).
 
 ## Editing
 

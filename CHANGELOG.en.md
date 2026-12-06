@@ -2,7 +2,17 @@
 
 # Changelog
 
-## [Unreleased]
+## [0.14.3] - 2026-12-06
+
+### Fixed
+- **Commands run inside Codex read another terminal's `FEDITOR_TERMINAL` (fixed for PowerShell terminals)**:
+  - **Symptom**: with two or more terminals each running Codex, the `!` commands and shell tool of one read the id of another terminal in `FEDITOR_TERMINAL`, so `terminal send --from` named the wrong sender.
+  - **Cause**: by default Codex lets all windows share one background process (the daemon); commands run inside it and inherit the environment from **the moment the daemon was started**. The daemon has no idle shutdown, so the value from the terminal that started it stays for good (Codex's own docs say "per-client environment isolation is not provided").
+  - **What FEditor does**: when PowerShell (7 and 5.1) starts in a FEditor terminal, a `codex` function is defined. You type `codex` as usual and it adds `-c shell_environment_policy.set.FEDITOR_TERMINAL='ID'` (and the same for `FEDITOR_INSTANCE`). Every thread hands this setting to the daemon itself and only that thread is affected: no daemon restart, other windows untouched, the benefits of the shared daemon kept.
+  - **Details**: the value is written as a TOML string (`=5` is read as an integer and Codex fails to load its configuration), with single quotes (Windows PowerShell 5.1 strips double quotes passed to external programs), and only letters, digits, `-` and `_` are accepted; outside a FEditor terminal it runs unchanged; a function or alias of your own called `codex` is left alone; environment variables and `PATH` are untouched.
+  - **Verification**: two throw-away threads on the running daemon, the one with the setting read the value and the one without read nothing; an automated test starts real pwsh 7 and 5.1 and checks the arguments passed on; you can check yourself by typing `codex` in a terminal and then `!echo $env:FEDITOR_TERMINAL`.
+  - **Limits**: a Codex that is already running must be restarted for it to take effect; cmd, bash, zsh and WSL have no such protection, so keep replying with `to #ID` and `--as` (always reliable).
+  - The investigation, the Codex source references and a comparison of alternatives: [Codex and environment variables](docs/codex-daemon-env.en.md); the README "Terminal" section and the Skill were updated too.
 
 ### Added
 - **The `--from` prefix now names the receiver: `[from SENDER #3 to RECEIVER #5] `**, so an agent that receives a message learns which terminal it really is in (Codex runs commands through a background daemon, so `FEDITOR_TERMINAL` can be stale). New `--as ID` names the sender explicitly (implies `--from`, ignores the environment variable); use the `to` id when replying. Skill and docs updated.

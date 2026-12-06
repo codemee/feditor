@@ -199,9 +199,17 @@ pub fn parse_cwd_title(title: &str) -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
-/// PowerShell 啟動時執行的小程式：包住原本的 `prompt`（保留使用者的設定，例如 oh-my-posh），
-/// 每次顯示提示字元就用標題序列回報目前資料夾。放在設定檔載入之後執行，所以不會被設定檔蓋掉。
-/// 原本的 `prompt` 一定是第一個敘述，才不會動到它讀的 `$?`。
+/// PowerShell 啟動時執行的小程式（放在設定檔載入之後執行，所以不會被設定檔蓋掉）：
+///
+/// 1. 包住原本的 `prompt`（保留使用者的設定，例如 oh-my-posh），每次顯示提示字元就用標題序列回報目前資料夾。
+///    原本的 `prompt` 一定是第一個敘述，才不會動到它讀的 `$?`。
+/// 2. 定義 `codex` 函式：呼叫真正的 `codex` 時，用 `-c shell_environment_policy.set.…` 把這個終端機的
+///    `FEDITOR_TERMINAL`、`FEDITOR_INSTANCE` 交給 Codex。
+///    Codex 預設讓所有視窗共用一個背景 daemon，指令繼承的是 daemon 啟動那一刻的環境變數（可能是別的終端機的），
+///    而 `-c` 的設定是每個 thread 各自帶給 daemon 的，所以這樣才不會弄錯。細節見 `docs/codex-daemon-env.md`。
+///    - 值要寫成 TOML 字串（`'3'`）：寫成 `=3` 會被當成整數，Codex 載入設定時會報錯。
+///    - 只接受英數、`-`、`_` 的值（編號與執行個體名稱本來就是），免得奇怪的值弄壞命令列。
+///    - 使用者自己已經有叫 `codex` 的函式或別名就不動它。
 const POWERSHELL_CWD_SCRIPT: &str = "\
 $global:__feditor_prompt = $function:prompt
 function global:prompt {
@@ -211,6 +219,24 @@ function global:prompt {
         [Console]::Write(([char]27) + ']2;feditor:cwd:' + $loc.ProviderPath + ([char]7))
     }
     $p
+}
+if (-not (Get-Command codex -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
+    function global:codex {
+        $real = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $real) {
+            Write-Error 'codex: command not found'
+            return
+        }
+        $extra = @()
+        foreach ($n in 'FEDITOR_TERMINAL', 'FEDITOR_INSTANCE') {
+            $v = [Environment]::GetEnvironmentVariable($n)
+            if ($v -and $v -match '^[A-Za-z0-9_-]+$') {
+                $extra += '-c'
+                $extra += ('shell_environment_policy.set.{0}=''{1}''' -f $n, $v)
+            }
+        }
+        & $real.Source @extra @args
+    }
 }
 ";
 
@@ -253,7 +279,8 @@ fn has_command_arg(args: &[String]) -> bool {
     })
 }
 
-/// 開 PowerShell 時要多加的參數（`-NoExit -EncodedCommand …`），讓它回報目前資料夾；不需要加就是空的。
+/// 開 PowerShell 時要多加的參數（`-NoExit -EncodedCommand …`），讓它回報目前資料夾、並定義 `codex` 函式
+/// （見 [`POWERSHELL_CWD_SCRIPT`]）；不需要加就是空的。
 fn powershell_cwd_args(args: &[String]) -> Vec<String> {
     if has_command_arg(args) {
         return Vec::new();
@@ -2339,6 +2366,81 @@ mod tests {
             &["-EncodedCommand", "AAA="],
         ] {
             assert!(powershell_cwd_args(&args(custom)).is_empty(), "{custom:?}");
+        }
+    }
+
+    /// 用 `POWERSHELL_CWD_SCRIPT` 開一個 PowerShell（不載入使用者的設定檔），先執行 `before`，再執行 `call`，
+    /// 回傳輸出。`PATH` 最前面放了一個假的 `codex.cmd`（把收到的參數印出來），所以不會真的去呼叫 Codex。
+    #[cfg(windows)]
+    fn run_codex_function(
+        exe: &str,
+        before: &str,
+        call: &str,
+        env: &[(&str, &str)],
+        fake_dir: &std::path::Path,
+    ) -> String {
+        let text = format!("{before}\n{POWERSHELL_CWD_SCRIPT}\n{call}\n").replace('\n', "\r\n");
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut dirs = vec![fake_dir.to_path_buf()];
+        dirs.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            &base64(&utf16),
+        ])
+        .env("PATH", std::env::join_paths(dirs).unwrap())
+        .env_remove("FEDITOR_TERMINAL")
+        .env_remove("FEDITOR_INSTANCE");
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        // 只看 stdout：Windows PowerShell 5.1 用 -EncodedCommand 時 stderr 會多出進度的 CLIXML
+        let out = cmd.output().expect("PowerShell 要能執行");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// 真的開 PowerShell 7 與 Windows PowerShell 5.1（有裝的才測）：`codex` 函式要把這個終端機的編號與執行個體
+    /// 用 `-c shell_environment_policy.set.…='值'` 帶給 Codex；沒有這些環境變數、值不合格、或使用者自己有
+    /// `codex` 函式時，不能亂加。5.1 傳給外部程式的參數會吃掉雙引號，所以值只能用單引號。
+    #[cfg(windows)]
+    #[test]
+    fn the_codex_function_passes_this_terminals_identity_to_codex() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("codex.cmd"), "@echo ARGS: %*\r\n").unwrap();
+        // 兩種 PowerShell 都沒裝的機器上沒東西可測
+        for exe in ["pwsh.exe", "powershell.exe"] {
+            if !exists_in_path(exe) {
+                continue;
+            }
+            let run = |before: &str, env: &[(&str, &str)]| {
+                run_codex_function(exe, before, "codex resume --last", env, dir.path())
+            };
+            let both = [("FEDITOR_TERMINAL", "7"), ("FEDITOR_INSTANCE", "main")];
+            assert_eq!(
+                run("", &both).trim(),
+                "ARGS: -c shell_environment_policy.set.FEDITOR_TERMINAL='7' \
+                 -c shell_environment_policy.set.FEDITOR_INSTANCE='main' resume --last",
+                "{exe}：兩個變數都要帶，使用者的參數接在後面"
+            );
+            assert_eq!(
+                run("", &[]).trim(),
+                "ARGS: resume --last",
+                "{exe}：不在 FEditor 的終端機裡就照原樣"
+            );
+            assert_eq!(
+                run("", &[("FEDITOR_TERMINAL", "7 & calc")]).trim(),
+                "ARGS: resume --last",
+                "{exe}：不合格的值不能放進命令列"
+            );
+            assert_eq!(
+                run("function codex { 'mine' }", &both).trim(),
+                "mine",
+                "{exe}：使用者自己的 codex 函式優先"
+            );
         }
     }
 

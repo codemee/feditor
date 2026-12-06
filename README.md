@@ -86,6 +86,8 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 安裝後，助理要重新啟動（或開新的對話）才會載入。
 
 > 限制：`FEDITOR_TERMINAL` 只有**這次新開**的終端機才有，已經開著的 shell 要重開；用 ssh 或 WSL 進去的環境變數不一定帶得過去；同時開了好幾個 FEditor 視窗（`-n`）時，只有第一個（佔住 socket 的）收得到指令。協定與傳輸方式的細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
+>
+> Codex 預設讓多個視窗共用一個背景程序，裡面的 `FEDITOR_TERMINAL` 可能是別的終端機的。**PowerShell 終端機**裡輸入 `codex` 會自動帶上正確的編號（要重新啟動 `codex` 才生效）；cmd、bash、zsh 沒有這個保護，請靠訊息裡的 `to #編號` 與 `--as`。原因與細節見 [Codex 與環境變數](docs/codex-daemon-env.md)。
 
 ## 基本操作
 
@@ -158,6 +160,16 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 - 程式要求滑鼠回報（vim、htop 這類）時，滑鼠事件會送給程式；按住 Shift 仍然可以選取文字。
 - **網址**：按住 Ctrl 把滑鼠移到網址（`http`、`https`、`ftp`、`file`）上，整段網址會加底線、游標變成手指，點一下就用預設瀏覽器開啟；跨越折行的網址也能點。程式用 OSC 8 標出來的超連結（文字和網址可以不同）一樣按住 Ctrl 點開，提示會顯示真正的網址；只開 `http`、`https`、`mailto`。程式問終端機的前景、背景色（OSC 10／11）時，FEditor 會照目前配色回答；程式用 OSC 52 要求複製時，會寫入系統剪貼簿（不回應讀取剪貼簿的要求）。
 - **搜尋**：終端機有焦點時按 Ctrl+F（和編輯區一樣），右上角會出現搜尋列。vim、less 這類全螢幕程式執行時，Ctrl+F 仍然交給程式。輸入就即時找，不分大小寫，連往上捲出去的歷史也找；符合的字會標色，Enter 找較早的一筆、Shift+Enter 找較新的一筆，Esc 關閉。
+- **在 PowerShell 終端機裡跑 Codex**：Codex 預設讓所有視窗共用一個背景程序，裡面執行的指令讀到的 `FEDITOR_TERMINAL` 可能是**別的終端機**的編號（`--from` 就會認錯寄件人）。FEditor 的 PowerShell 終端機（7 與 5.1）因此多了一個 `codex` 函式：你照常輸入 `codex`，它會自動加上這個終端機的編號交給 Codex，每個終端機各讀到自己的。
+
+  | 項目 | 說明 |
+  |---|---|
+  | 實際執行的命令 | `codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5' -c shell_environment_policy.set.FEDITOR_INSTANCE='default' …你的參數` |
+  | 什麼時候生效 | 在 FEditor 的 PowerShell 終端機裡**新啟動**的 `codex`；已經在跑的要重新啟動 |
+  | 不會做的事 | 不在 FEditor 的終端機裡時原樣執行；你自己有叫 `codex` 的函式或別名就不覆蓋；不改環境變數與 `PATH` |
+  | cmd、bash、zsh、WSL | 沒有這個保護：回覆訊息時用訊息裡 `to #編號` 的那個編號與 `--as`，永遠正確 |
+
+  自己確認：在 FEditor 的 PowerShell 終端機輸入 `codex`，進去後輸入 `!echo $env:FEDITOR_TERMINAL`，應該是這個終端機的編號。原因、驗證過程與其他做法見[Codex 與環境變數](docs/codex-daemon-env.md)。
 
 ## 編輯
 

@@ -245,7 +245,7 @@ To show the "current folder" or a program title on the tab, the terminal does no
 
 | Shell | How the folder is obtained |
 |---|---|
-| PowerShell | At startup wrap the original `prompt` with `-NoExit -EncodedCommand` (**after** the profile loads, so the user's prompt and `$?` are unaffected); every prompt sends OSC 2 |
+| PowerShell | At startup wrap the original `prompt` with `-NoExit -EncodedCommand` (**after** the profile loads, so the user's prompt and `$?` are unaffected); every prompt sends OSC 2; the same snippet also defines a `codex` function (see "Other integration" below) |
 | cmd | Put a title sequence in front of the `PROMPT` environment variable; the original prompt is unchanged |
 | zsh / bash / fish (macOS, Linux) | Ask the OS: `proc_pidinfo` on macOS, `/proc/<pid>/cwd` on Linux; the user's config files are untouched |
 | Git Bash, Nushell | Send OSC 7 or OSC 9;9; only folders that **exist on this computer** are accepted |
@@ -266,6 +266,7 @@ To show the "current folder" or a program title on the tab, the terminal does no
 - **Shell list**: Windows checks `pwsh`, `powershell`, `cmd`, `wsl`, `nu` on PATH plus common Git Bash locations; other systems use `$SHELL` and `/etc/shells`. Each terminal remembers its shell when it is created.
 - **The Scoop shim trap**: Scoop's `pwsh` is a shim that launches the real PowerShell as a child. When deciding "is a program running?", it was mistaken for a user program and has to be recognized.
 - **Environment**: a terminal always uses the **system's original environment**; a detected virtual environment does not change `PATH` (it confused people). Only the Run button calls the detected interpreter directly.
+- **The PowerShell `codex` function** (`POWERSHELL_CWD_SCRIPT` in `terminal.rs`): by default Codex lets all windows share one background daemon, and commands inherit the environment the daemon had when it started, so `FEDITOR_TERMINAL` can belong to another terminal. Before calling the real `codex` the function adds `-c shell_environment_policy.set.FEDITOR_TERMINAL='ID'` (and the same for `FEDITOR_INSTANCE`), so each thread hands its own values to the daemon. This does **not contradict the previous point**: it only adds command-line arguments; environment variables and `PATH` are untouched. Three details matter: the value must be a TOML string (`=5` is read as an integer by Codex and the configuration fails to load), it must use single quotes (Windows PowerShell 5.1 strips double quotes passed to external programs), and nothing is defined if the user already has a `codex` function or alias. Why, how it was verified and the alternatives: [Codex and environment variables](codex-daemon-env.en.md).
 - **Notifications**: OSC 9/777/99 and BEL are all notifications. An unfocused terminal tab shows a bell; the taskbar button flashes when the window is in the background. A bell rather than ●, to avoid confusion with a file's unsaved mark.
 
 ## 9. Input methods (IME)

@@ -245,7 +245,7 @@ Claude Code 的吉祥物由方塊字元（U+2580–259F）組成，格子邊緣�
 
 | Shell | 取得資料夾的方式 |
 |---|---|
-| PowerShell | 啟動時用 `-NoExit -EncodedCommand` 包住原本的 `prompt`（在設定檔載入**之後**，使用者自己的 prompt 與 `$?` 不受影響），每次出提示字元送 OSC 2 |
+| PowerShell | 啟動時用 `-NoExit -EncodedCommand` 包住原本的 `prompt`（在設定檔載入**之後**，使用者自己的 prompt 與 `$?` 不受影響），每次出提示字元送 OSC 2；同一段程式還定義了 `codex` 函式（見下方「其他整合」） |
 | cmd | 在 `PROMPT` 環境變數前面加標題序列，原 prompt 不變 |
 | zsh / bash / fish（macOS、Linux） | 向作業系統查：macOS `proc_pidinfo`、Linux `/proc/<pid>/cwd`；不動使用者設定檔 |
 | Git Bash、Nushell | 送 OSC 7 或 OSC 9;9，只接受**本機真實存在**的資料夾 |
@@ -266,6 +266,7 @@ Claude Code 的吉祥物由方塊字元（U+2580–259F）組成，格子邊緣�
 - **Shell 清單**：Windows 檢查 PATH 裡的 `pwsh`、`powershell`、`cmd`、`wsl`、`nu` 與常見 Git Bash 位置；其他系統用 `$SHELL` 加 `/etc/shells`。每個終端機在建立時就記住自己的 shell。
 - **Scoop shim 陷阱**：Scoop 安裝的 `pwsh` 是一個轉呼叫的 shim，真正的 PowerShell 是它的子行程。判斷「有沒有程式在跑」時，會把它誤認成使用者程式，要特別辨別。
 - **環境**：終端機永遠用**系統原本的環境**，不因偵測到虛擬環境就改 `PATH`（會讓使用者困惑）。「執行」按鈕才直接呼叫偵測到的直譯器。
+- **PowerShell 的 `codex` 函式**（`terminal.rs` 的 `POWERSHELL_CWD_SCRIPT`）：Codex 預設讓所有視窗共用一個背景 daemon，指令繼承的是 daemon 啟動時的環境，`FEDITOR_TERMINAL` 因此可能是別的終端機的。函式在呼叫真正的 `codex` 前加上 `-c shell_environment_policy.set.FEDITOR_TERMINAL='編號'`（`FEDITOR_INSTANCE` 同理），讓每個 thread 各自帶給 daemon。這**不違反上一條**：它只多加命令列參數，環境變數與 `PATH` 都沒動。注意三個細節：值要寫成 TOML 字串（`=5` 會被 Codex 當成整數而載入失敗）、要用單引號（Windows PowerShell 5.1 會吃掉傳給外部程式的雙引號）、使用者自己有 `codex` 函式或別名就不定義。原因、驗證與其他做法見 [Codex 與環境變數](codex-daemon-env.md)。
 - **通知**：OSC 9／777／99 與 BEL 都是通知。未取得焦點的終端機分頁顯示鈴鐺；視窗在背景時工作列按鈕閃爍。用鈴鐺而不是 ●，避免與「檔案未儲存」混淆。
 
 ## 9. 中文輸入法

@@ -106,8 +106,11 @@ Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal
 - With `--paste ... -e` FEditor waits for the target to digest the paste before sending Enter (longer text waits
   longer), so you do not need `--delay`; use it only to force a fixed wait.
 - `$FEDITOR_TERMINAL` can be stale inside agents that run commands through a background daemon (Codex does:
-  commands inherit the environment of the terminal that first started the daemon), so `--from` may name the wrong
-  sender. Once a message has told you who you are (`to ... #5`), always reply with `--as id:5`. Before you have
+  commands inherit the environment of whoever started the daemon, which may be another terminal), so `--from` may
+  name the wrong sender. FEditor's PowerShell terminals fix this for a `codex` started there (a `codex` function adds
+  `-c shell_environment_policy.set.FEDITOR_TERMINAL=…`), but cmd, bash and zsh get no such help, and a Codex that was
+  already running keeps the old value.
+  Once a message has told you who you are (`to ... #5`), always reply with `--as id:5`. Before you have
   heard from anyone, `--from` is only as reliable as `$FEDITOR_TERMINAL`: if it differs from the terminal you were
   started in, check `feditor terminal list` (match the folder/name) and use `--as` with the id you worked out.
 - Run `feditor terminal list` first if you are unsure which terminals exist; never guess an id.
