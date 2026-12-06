@@ -47,7 +47,7 @@ Every terminal FEditor starts has `FEDITOR_TERMINAL` set to its own id
 | `-f`, `--file FILE` | Send a file's content as text |
 | `--stdin` | Read the text from standard input |
 | `--from` | Prefix the text with `[from NAME #ID] ` so the receiver knows who wrote and how to reply (only works inside a FEditor terminal) |
-| `--port N` | Talk to a FEditor started with a different port (only for testing) |
+| `--instance NAME` | Talk to a FEditor started with a different instance name (only for testing; default `default`; `--port N` is the legacy form) |
 
 Text and keys are sent in command-line order, so **`-e` goes AFTER the text**: with `-e` first, Enter is sent
 before the message and the message is left typed but not submitted.
@@ -98,7 +98,10 @@ Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal
   `--from` only prefixes the first text item, so with `-e` first the prefix would be submitted alone).
 - With `--paste ... -e` FEditor waits for the target to digest the paste before sending Enter (longer text waits
   longer), so you do not need `--delay`; use it only to force a fixed wait.
+- `$FEDITOR_TERMINAL` can be stale inside agents that run commands through a background daemon (Codex does:
+  commands inherit the environment of the terminal that first started the daemon), so `--from` may name the wrong
+  sender. If it differs from the terminal you were started in, check `feditor terminal list` (match the folder/name).
 - Run `feditor terminal list` first if you are unsure which terminals exist; never guess an id.
-- This only reaches terminals of the FEditor instance on the same machine and port; errors such as
+- This only reaches terminals of the FEditor instance on the same machine and instance name; errors such as
   "terminal not found" list the terminals that do exist.
 - A file literally named `terminal` is opened with `feditor ./terminal` (or `feditor -- terminal`).
