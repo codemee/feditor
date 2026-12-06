@@ -49,6 +49,57 @@ pub struct PreviewPane {
     sync_state: crate::scroll_sync::SyncState,
 }
 
+/// 預覽窗格的鍵盤瀏覽。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PreviewNav {
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    LineUp,
+    LineDown,
+}
+
+/// 這一幀有沒有按下瀏覽鍵：有就拿走（不讓別人再處理）並回傳。
+/// Home／End（含 Ctrl）、PageUp／PageDown、↑／↓、空白鍵（Shift 往上）。
+pub(crate) fn take_nav_key(input: &mut egui::InputState) -> Option<PreviewNav> {
+    use egui::{Key, Modifiers};
+    let table = [
+        (Modifiers::NONE, Key::Home, PreviewNav::Home),
+        (Modifiers::COMMAND, Key::Home, PreviewNav::Home),
+        (Modifiers::NONE, Key::End, PreviewNav::End),
+        (Modifiers::COMMAND, Key::End, PreviewNav::End),
+        (Modifiers::NONE, Key::PageUp, PreviewNav::PageUp),
+        (Modifiers::NONE, Key::PageDown, PreviewNav::PageDown),
+        (Modifiers::NONE, Key::ArrowUp, PreviewNav::LineUp),
+        (Modifiers::NONE, Key::ArrowDown, PreviewNav::LineDown),
+        (Modifiers::NONE, Key::Space, PreviewNav::PageDown),
+        (Modifiers::SHIFT, Key::Space, PreviewNav::PageUp),
+    ];
+    table
+        .into_iter()
+        .find(|(m, k, _)| input.consume_key(*m, *k))
+        .map(|(_, _, nav)| nav)
+}
+
+/// 瀏覽鍵要把預覽捲到哪裡（像素，從內容頂端算起）。`offset` 是目前的位置，`viewport` 是可視區高度，
+/// `content` 是整份內容的高度。結果一定落在真正能捲的範圍內：捲到超過底部的位置，
+/// 預覽會先空白一陣子，同步捲動也會拿著不存在的位置去推編輯區，兩邊來回捲動。
+pub(crate) fn nav_target(nav: PreviewNav, offset: f32, viewport: f32, content: f32) -> f32 {
+    let bottom = (content - viewport).max(0.0);
+    const LINE: f32 = 48.0;
+    // 翻頁時留一點重疊，才接得起來
+    let page = (viewport - 40.0).max(LINE);
+    match nav {
+        PreviewNav::Home => 0.0,
+        PreviewNav::End => bottom,
+        PreviewNav::PageUp => (offset - page).max(0.0),
+        PreviewNav::PageDown => (offset + page).min(bottom),
+        PreviewNav::LineUp => (offset - LINE).max(0.0),
+        PreviewNav::LineDown => (offset + LINE).min(bottom),
+    }
+}
+
 impl PreviewPane {
     pub fn new(source: PaneId) -> Self {
         Self {
@@ -398,6 +449,13 @@ impl App {
                     let (editor_line, at_bottom, total_lines) = (self.editor.top_line, self.editor.at_bottom, self.doc.buffer.line_count());
                     let sync_on = self.settings.preview_sync_scroll;
                     let preview_hovered = ui.rect_contains_pointer(ui.max_rect());
+                    // 點了預覽窗格之後的瀏覽鍵（按鍵在畫面開始時就拿走了，見 `take_nav_key`）
+                    let jump = self.preview_nav.take().map(|nav| {
+                        let (offset, viewport, content) = self.previews.get(&id).map_or((0.0, 0.0, 0.0), |p| {
+                            (p.sync.offset, p.sync.viewport_h, p.sync.tops.last().copied().unwrap_or(0.0))
+                        });
+                        nav_target(nav, offset, viewport, content)
+                    });
                     let mut sync = crate::preview_ui::ScrollSync::default();
                     let mut editor_request = None;
                     if let Some(p) = self.previews.get_mut(&id) {
@@ -416,7 +474,7 @@ impl App {
                             preview_viewport_h: last.viewport_h,
                             preview_hovered,
                         });
-                        last.set_offset = plan.preview_offset;
+                        last.set_offset = jump.or(plan.preview_offset);
                         editor_request = plan.editor_line;
                         sync = std::mem::take(last);
                     }
@@ -470,4 +528,26 @@ fn spawn_render(
         }
         ctx.request_repaint();
     });
+}
+
+#[cfg(test)]
+mod nav_tests {
+    use super::*;
+
+    #[test]
+    fn navigation_keys_move_by_line_page_or_to_the_ends() {
+        // 內容 2000、可視區 400：最多捲到 1600
+        assert_eq!(nav_target(PreviewNav::Home, 500.0, 400.0, 2000.0), 0.0);
+        assert_eq!(nav_target(PreviewNav::End, 500.0, 400.0, 2000.0), 1600.0, "End 是真正的最底，不是超過的位置");
+        assert_eq!(nav_target(PreviewNav::PageDown, 100.0, 400.0, 2000.0), 460.0);
+        assert_eq!(nav_target(PreviewNav::PageDown, 1500.0, 400.0, 2000.0), 1600.0, "翻頁不超過最底");
+        assert_eq!(nav_target(PreviewNav::PageUp, 100.0, 400.0, 2000.0), 0.0, "不會捲到負的");
+        assert_eq!(nav_target(PreviewNav::LineDown, 100.0, 400.0, 2000.0), 148.0);
+        assert_eq!(nav_target(PreviewNav::LineDown, 1590.0, 400.0, 2000.0), 1600.0);
+        assert_eq!(nav_target(PreviewNav::LineUp, 100.0, 400.0, 2000.0), 52.0);
+        // 內容比可視區短：哪裡都不能捲
+        assert_eq!(nav_target(PreviewNav::End, 0.0, 400.0, 300.0), 0.0);
+        // 可視區很矮時，翻頁至少也要動一行
+        assert!(nav_target(PreviewNav::PageDown, 0.0, 10.0, 2000.0) > 0.0);
+    }
 }

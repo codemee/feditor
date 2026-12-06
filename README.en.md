@@ -156,9 +156,20 @@ The **eye** button on the toolbar opens a preview pane to the right of the curre
 | JSON, TOML, YAML | A collapsible tree; on a syntax error, the line and column of the error |
 | SVG | The drawing itself, updated as you edit |
 
-A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diagram, pie chart, state diagram**, etc. (in your editor font, no network). **Right-click** a diagram to copy the Mermaid source, the text inside it, the image, or the SVG. If it cannot be drawn, the source and the reason are shown. See [Mermaid preview](docs/mermaid-preview.en.md).
+More about the Markdown preview: the **front matter** between `---` lines at the top is drawn as a tinted block with colored bold field names; a code block with a language (` ```rust `, ` ```py `…) is **syntax highlighted** with the editor's color scheme; quotes, tables and inline code each have their own background, and lines and headings have more room.
 
-Links in the preview: URLs, e-mail addresses and the like go to the default browser; a link to a **local file** (a relative path is relative to the document's folder) opens in a new editor tab, or switches to it if it is already open. The preview pane can be dragged anywhere in the layout, and clicking it lets Ctrl +/- adjust its own font size. To preview other file types, write a JavaScript **preview plugin** (see [Preview plugins](docs/preview-plugins.en.md)).
+A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diagram, pie chart, state diagram**, etc. (in your editor font, no network, following the dark / light theme). **Right-click** a diagram to copy the Mermaid source, the text inside it, the image, or the SVG. If it cannot be drawn, the source and the reason are shown. See [Mermaid preview](docs/mermaid-preview.en.md).
+
+Links in the preview: URLs, e-mail addresses and the like go to the default browser; a link to a **local file** (a relative path is relative to the document's folder) opens in a new editor tab, or switches to it if it is already open. While the preview pane has input focus (click it), you can browse the Markdown preview with the keyboard:
+
+| Key | Action |
+|---|---|
+| Home / End (also with Ctrl) | Very top / very bottom |
+| PageUp / PageDown | One page up / down |
+| Up / Down | A small step |
+| Space / Shift+Space | One page down / up |
+
+The preview pane can be dragged anywhere in the layout, and clicking it lets Ctrl +/- adjust its own font size. To preview other file types, write a JavaScript **preview plugin** (see [Preview plugins](docs/preview-plugins.en.md)).
 
 ## Terminal
 

@@ -104,20 +104,22 @@ fn markdown(
         match block {
             Block::Heading(level, spans) => {
                 let scale = [1.9, 1.6, 1.35, 1.2, 1.05, 1.0][usize::from(level.clamp(&1, &6) - 1)];
-                ui.add_space(6.0);
+                // 標題前後都要留足空間：前面和上一段分開，後面不要黏著內容
+                ui.add_space(if i == 0 { 4.0 } else { 14.0 });
                 inline(ui, spans, Some(body * scale), true, base_dir);
+                ui.add_space(4.0);
                 if *level <= 2 {
                     ui.separator();
                 }
-                ui.add_space(2.0);
+                ui.add_space(8.0);
             }
             Block::Paragraph(spans) => {
                 inline(ui, spans, None, false, base_dir);
                 // 清單與引用裡的段落靠緊一點
-                ui.add_space(if depth == 0 { 6.0 } else { 1.0 });
+                ui.add_space(if depth == 0 { 8.0 } else { 2.0 });
             }
-            Block::Code { lang, text } if lang == "mermaid" => match crate::mermaid::render(ui.ctx(), text, ui.available_width()) {
-                Ok(diagram) => {
+            Block::Code { lang, text } if lang == "mermaid" => match crate::mermaid::render(ui.ctx(), text, ui.available_width(), crate::mermaid::Look::from_visuals(ui.visuals())) {
+                crate::mermaid::Drawn::Ready(diagram) => {
                     // 圖已經依這個寬度取樣成整數像素；貼在整數像素的位置，才不會被重新取樣而變糊
                     let (rect, response) = ui.allocate_exact_size(diagram.size, egui::Sense::click());
                     let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
@@ -154,9 +156,30 @@ fn markdown(
                     });
                     ui.add_space(6.0);
                 }
-                Err(message) => {
+                crate::mermaid::Drawn::Busy(stale) => {
+                    // 還在背景畫：有之前的版本就先拿來頂著（縮到放得下），沒有就留一小塊空間寫「正在繪圖」
+                    match stale {
+                        Some(old) => {
+                            let scale = (ui.available_width() / old.size.x).min(1.0);
+                            let (rect, _) = ui.allocate_exact_size(old.size * scale, egui::Sense::hover());
+                            ui.painter().image(
+                                old.texture.id(),
+                                rect,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                        None => {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(t("正在繪圖…")).weak());
+                            ui.add_space(24.0);
+                        }
+                    }
+                    ui.add_space(6.0);
+                }
+                crate::mermaid::Drawn::Failed(message) => {
                     // 畫不出來就顯示原文，並說明原因
-                    code_block(ui, text);
+                    code_block(ui, "", text);
                     ui.colored_label(
                         ui.visuals().error_fg_color,
                         tf!("Mermaid 圖畫不出來：{}", message),
@@ -164,22 +187,35 @@ fn markdown(
                     ui.add_space(6.0);
                 }
             },
-            Block::Code { text, .. } => code_block(ui, text),
+            Block::Code { lang, text } => code_block(ui, lang, text),
             Block::Quote(inner) => {
-                let bar = ui.visuals().widgets.noninteractive.bg_stroke.color;
+                // 引用：前後空開，整塊淡底、左邊一條粗線，內容往右內縮，才一眼看得出是引用
+                // 底色和左線都用強調色的淡色（不是灰），才不會和行內程式碼的灰底混在一起
+                let (bar, fill) = {
+                    let accent = ui.visuals().hyperlink_color;
+                    (tint(accent, 150), tint(accent, 24))
+                };
+                ui.add_space(6.0);
+                let background = ui.painter().add(egui::Shape::Noop);
                 let r = ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| markdown(ui, inner, base_dir, depth + 1, None));
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(6.0);
+                        markdown(ui, inner, base_dir, depth + 1, None);
+                        ui.add_space(2.0);
+                    });
                 });
                 let rect = r.response.rect;
+                ui.painter().set(
+                    background,
+                    egui::Shape::rect_filled(rect, egui::CornerRadius::same(4), fill),
+                );
                 ui.painter().rect_filled(
-                    egui::Rect::from_min_size(
-                        rect.min + egui::vec2(2.0, 0.0),
-                        egui::vec2(3.0, rect.height()),
-                    ),
-                    egui::CornerRadius::same(1),
+                    egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())),
+                    egui::CornerRadius::same(2),
                     bar,
                 );
+                ui.add_space(10.0);
             }
             Block::List { start, items } => {
                 for (n, item) in items.iter().enumerate() {
@@ -198,10 +234,13 @@ fn markdown(
             }
             Block::Table { header, rows } => {
                 md_table(ui, header, rows, depth, i, base_dir);
-                ui.add_space(6.0);
+                ui.add_space(14.0);
             }
+            Block::FrontMatter(fields) => front_matter(ui, fields),
             Block::Rule => {
+                ui.add_space(4.0);
                 ui.separator();
+                ui.add_space(4.0);
             }
             Block::Image(img) => {
                 show_image(ui, img, base_dir, true);
@@ -222,10 +261,12 @@ fn inline(
     if spans.is_empty() {
         return;
     }
+    // 行距：內文放寬一些，行內程式碼的灰底才不會上下黏在一起
+    let line_height = size.unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()).size) * LINE_SPACING;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for s in spans {
-            let mut rich = RichText::new(&s.text);
+            let mut rich = RichText::new(&s.text).line_height(Some(line_height));
             if let Some(size) = size {
                 rich = rich.size(size);
             }
@@ -238,10 +279,16 @@ fn inline(
             if s.strike {
                 rich = rich.strikethrough();
             }
+            let mut chip_h = 0.0;
             if s.code {
                 // 標題裡的行內程式碼跟著標題的大小，其他的比內文略小
+                // 灰底自己畫（圓角、只比字高一點），不用文字的底色（它會撐滿整個行高）
                 let mono = size.map_or_else(|| mono_font(ui, 0.9), egui::FontId::monospace);
-                rich = rich.font(mono).background_color(ui.visuals().code_bg_color);
+                chip_h = chip_height(&mono);
+                rich = rich.line_height(Some(chip_h)).font(mono);
+                if s.link.is_some() {
+                    rich = rich.background_color(ui.visuals().code_bg_color);
+                }
             }
             if let Some(img) = &s.image {
                 show_image(ui, img, base_dir, false);
@@ -276,12 +323,127 @@ fn inline(
                         ui.label(rich.color(ui.visuals().hyperlink_color).underline());
                     }
                 },
+                None if s.code => {
+                    let fill = ui.visuals().code_bg_color;
+                    let color = ui.visuals().text_color();
+                    ui.add_space(CHIP_PAD_X);
+                    let (pos, galley, response) = egui::Label::new(rich.color(color)).layout_in_ui(ui);
+                    if ui.is_rect_visible(response.rect) {
+                        // 一列一列畫（換行時前一列可能是空的，不能直接用整個標籤的範圍）
+                        paint_chips(ui.painter(), pos, &galley, chip_h, chip_h, fill);
+                        ui.painter().galley(pos, galley, color);
+                    }
+                    ui.add_space(CHIP_PAD_X);
+                }
                 None => {
                     ui.label(rich);
                 }
             }
         }
     });
+}
+
+/// 表格儲存格裡行內程式碼的行高：和一般文字一樣高（垂直位置才不會偏），多一點點用來辨認。
+fn cell_marker_lh(body_size: f32) -> f32 {
+    body_size * LINE_SPACING + 0.5
+}
+
+/// 行內程式碼灰底的左右多出來的寬度與圓角。
+const CHIP_PAD_X: f32 = 3.0;
+const CHIP_RADIUS: f32 = 3.0;
+
+/// 行內程式碼的灰底高度：字型本身高度再多一點點。
+fn chip_height(font: &egui::FontId) -> f32 {
+    font.size * 1.25
+}
+
+/// 把排好的一段文字裡的「行內程式碼」畫上圓角灰底。這些字的行高被設成 `marker_lh`
+/// （和一般文字的行高差一點點），靠這個認出來；灰底高度是 `chip_h`，不會撐滿整個行距。
+fn paint_chips(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    galley: &egui::Galley,
+    marker_lh: f32,
+    chip_h: f32,
+    fill: egui::Color32,
+) {
+    for row in &galley.rows {
+        let mut run: Option<egui::Rect> = None;
+        let mut flush = |run: &mut Option<egui::Rect>| {
+            if let Some(r) = run.take() {
+                painter.rect_filled(r.expand2(egui::vec2(CHIP_PAD_X, 0.0)), CHIP_RADIUS, fill);
+            }
+        };
+        for g in &row.glyphs {
+            if (g.line_height - marker_lh).abs() < 0.01 {
+                let full = g.logical_rect().translate(origin.to_vec2() + row.pos.to_vec2());
+                // 字在行高範圍的上半部（多出來的行距加在下面），所以灰底要對著字本身置中，
+                // 不是對著整個行高置中（否則會往下掉）
+                let center = egui::pos2(full.center().x, full.top() + g.font_height / 2.0);
+                let r = egui::Rect::from_center_size(center, egui::vec2(full.width(), chip_h));
+                run = Some(run.map_or(r, |a| a.union(r)));
+            } else {
+                flush(&mut run);
+            }
+        }
+        flush(&mut run);
+    }
+}
+
+/// 強調色加透明度（0–255），用在表格的斑馬紋與引用的底色。
+fn tint(color: egui::Color32, alpha: u8) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
+/// 行高是字級的幾倍。
+const LINE_SPACING: f32 = 1.6;
+
+/// front matter：欄位名稱用顏色加粗，值和內文一樣大小。
+fn front_matter(ui: &mut egui::Ui, fields: &[(String, String)]) {
+    let colors = crate::theme::syntax_colors(ui.ctx(), ui.visuals().dark_mode);
+    let key_color = colors[crate::syntax::Kind::Keyword as usize];
+    let fill = ui.visuals().faint_bg_color;
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let line_height = body.size * LINE_SPACING;
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(4)
+        .inner_margin(8)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (key, value) in fields {
+                let mut job = egui::text::LayoutJob::default();
+                job.wrap.max_width = ui.available_width();
+                let text_color = ui.visuals().text_color();
+                if !key.is_empty() {
+                    job.append(
+                        &format!("{key}:"),
+                        0.0,
+                        egui::TextFormat {
+                            font_id: body.clone(),
+                            color: key_color,
+                            line_height: Some(line_height),
+                            ..Default::default()
+                        },
+                    );
+                }
+                if !value.is_empty() {
+                    let lead = if key.is_empty() { "" } else { " " };
+                    job.append(
+                        &format!("{lead}{value}"),
+                        0.0,
+                        egui::TextFormat {
+                            font_id: body.clone(),
+                            color: text_color,
+                            line_height: Some(line_height),
+                            ..Default::default()
+                        },
+                    );
+                }
+                ui.add(egui::Label::new(job));
+            }
+        });
+    ui.add_space(10.0);
 }
 
 /// 預覽裡的等寬字型：大小依「內文」的字級換算（`scale` 倍），不用編輯器的字級——
@@ -324,14 +486,9 @@ fn key_cap(ui: &mut egui::Ui, text: &str) {
 /// （連結只畫成連結的顏色，儲存格裡不能點）。
 fn cell_job(ui: &egui::Ui, spans: &[Span], bold: bool, width: f32) -> egui::text::LayoutJob {
     use egui::text::{LayoutJob, TextFormat};
-    let (text_color, strong, code_bg, link_color) = {
+    let (text_color, strong, link_color) = {
         let v = ui.visuals();
-        (
-            v.text_color(),
-            v.strong_text_color(),
-            v.code_bg_color,
-            v.hyperlink_color,
-        )
+        (v.text_color(), v.strong_text_color(), v.hyperlink_color)
     };
     let body = egui::TextStyle::Body.resolve(ui.style());
     let mono = mono_font(ui, 0.9);
@@ -346,13 +503,15 @@ fn cell_job(ui: &egui::Ui, spans: &[Span], bold: bool, width: f32) -> egui::text
             },
             color: if bold || s.bold { strong } else { text_color },
             italics: s.italic,
+            line_height: Some(if s.code || s.kbd {
+                cell_marker_lh(body.size)
+            } else {
+                body.size * LINE_SPACING
+            }),
             ..Default::default()
         };
         if s.strike {
             format.strikethrough = egui::Stroke::new(1.0, format.color);
-        }
-        if s.code || s.kbd {
-            format.background = code_bg;
         }
         if s.link.is_some() {
             format.color = link_color;
@@ -438,7 +597,9 @@ fn md_table(
         x += cw + spacing;
     }
     let row_width = cell_widths.iter().sum::<f32>() + spacing * (columns as f32 - 1.0);
-    let stripe = ui.visuals().faint_bg_color;
+    // 斑馬紋要和行內程式碼的灰底分得出來：用強調色（連結色）加很淡的透明度，帶一點色調而不是灰
+    let stripe = tint(ui.visuals().hyperlink_color, 22);
+    let code_bg = ui.visuals().code_bg_color;
     egui::ScrollArea::horizontal()
         .id_salt(ui.scope_id().with(("md_table_scroll", depth, index)))
         .auto_shrink([false, true])
@@ -466,6 +627,9 @@ fn md_table(
                         // 自己排好字（指定換行寬度）再畫在固定的位置：不靠標籤自己決定換行的位置
                         let galley = ui.painter().layout_job(cell_job(ui, cell, bold, *cw));
                         height = height.max(galley.size().y);
+                        let body_size = egui::TextStyle::Body.resolve(ui.style()).size;
+                        let chip_h = chip_height(&mono_font(ui, 0.9));
+                        paint_chips(ui.painter(), top_left, &galley, cell_marker_lh(body_size), chip_h, code_bg);
                         ui.painter().galley(top_left, galley, egui::Color32::WHITE);
                     }
                 }
@@ -860,8 +1024,10 @@ fn clip(s: &str) -> String {
 }
 
 /// 程式碼區塊：灰底、等寬字。
-fn code_block(ui: &mut egui::Ui, text: &str) {
+/// `lang` 是圍欄後面標的語言（```rust）；認得的話依編輯區的配色上色。
+fn code_block(ui: &mut egui::Ui, lang: &str, text: &str) {
     let fill = ui.visuals().code_bg_color;
+    let language = fence_language(lang);
     egui::Frame::new()
         .fill(fill)
         .corner_radius(4)
@@ -869,9 +1035,80 @@ fn code_block(ui: &mut egui::Ui, text: &str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let mono = mono_font(ui, 0.9);
-            ui.add(egui::Label::new(RichText::new(text).font(mono)));
+            match language {
+                Some(language) => {
+                    let colors = crate::theme::syntax_colors(ui.ctx(), ui.visuals().dark_mode);
+                    let plain = ui.visuals().text_color();
+                    let job = highlighted_job(language, text, &mono, plain, &colors);
+                    ui.add(egui::Label::new(job));
+                }
+                None => {
+                    ui.add(egui::Label::new(RichText::new(text).font(mono)));
+                }
+            }
         });
     ui.add_space(6.0);
+}
+
+/// 圍欄標的語言名稱 → 語法：先比對語言名稱（不分大小寫），再當副檔名／別名找（rs、py、js、sh…）。
+fn fence_language(lang: &str) -> Option<&'static crate::syntax::Language> {
+    // 圍欄的資訊字串可能帶其他東西（```rust,ignore、```js {1,3}）：只取第一個字
+    let word = lang
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if word.is_empty() {
+        return None;
+    }
+    crate::syntax::all_languages()
+        .into_iter()
+        .find(|l| l.name.eq_ignore_ascii_case(word))
+        .or_else(|| crate::syntax::language_for_name(word))
+}
+
+/// 把程式碼依語法上色，排成一份可以直接顯示的文字。
+fn highlighted_job(
+    language: &crate::syntax::Language,
+    text: &str,
+    font: &egui::FontId,
+    plain: egui::Color32,
+    colors: &[egui::Color32; 7],
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let mut state = crate::syntax::State::default();
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    for (n, line) in body.split('\n').enumerate() {
+        if n > 0 {
+            job.append("\n", 0.0, egui::TextFormat::simple(font.clone(), plain));
+        }
+        let (spans, end) = crate::syntax::highlight_line(language, line, state);
+        state = end;
+        let chars: Vec<char> = line.chars().collect();
+        let mut kinds = vec![crate::syntax::Kind::Plain; chars.len()];
+        for (range, kind) in spans {
+            for k in kinds.iter_mut().take(range.end).skip(range.start) {
+                *k = kind;
+            }
+        }
+        // 同一種顏色連續的字合成一段
+        let mut i = 0;
+        while i < chars.len() {
+            let kind = kinds[i];
+            let mut j = i;
+            while j < chars.len() && kinds[j] == kind {
+                j += 1;
+            }
+            let color = match kind {
+                crate::syntax::Kind::Plain => plain,
+                k => colors[k as usize],
+            };
+            let piece: String = chars[i..j].iter().collect();
+            job.append(&piece, 0.0, egui::TextFormat::simple(font.clone(), color));
+            i = j;
+        }
+    }
+    job
 }
 
 // ── SVG ─────────────────────────────────────────────────────
@@ -908,6 +1145,31 @@ fn svg_image(ui: &mut egui::Ui, svg: &str, salt: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_fence_languages_are_found_and_colored() {
+        for name in ["rust", "Rust", "rs", "python", "py", "js", "rust,ignore"] {
+            assert!(fence_language(name).is_some(), "{name}");
+        }
+        assert!(fence_language("").is_none());
+        assert!(fence_language("no-such-language").is_none());
+        let lang = fence_language("rust").unwrap();
+        let colors = [
+            egui::Color32::GRAY,
+            egui::Color32::GREEN,
+            egui::Color32::YELLOW,
+            egui::Color32::BLUE,
+            egui::Color32::RED,
+            egui::Color32::WHITE,
+            egui::Color32::BLACK,
+        ];
+        let font = egui::FontId::monospace(12.0);
+        let job = highlighted_job(lang, "fn main() {}\n// 註解\n", &font, egui::Color32::LIGHT_GRAY, &colors);
+        assert_eq!(job.text, "fn main() {}\n// 註解", "文字不能增減（尾端換行除外）");
+        let has = |c| job.sections.iter().any(|s| s.format.color == c);
+        assert!(has(egui::Color32::RED), "fn 是關鍵字");
+        assert!(has(egui::Color32::GREEN), "註解有顏色");
+    }
 
     fn png(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
         let path = dir.join(name);

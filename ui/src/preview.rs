@@ -87,6 +87,8 @@ pub enum Block {
         rows: Vec<Vec<Vec<Span>>>,
     },
     Rule,
+    /// 文件開頭 `---` 包起來的 front matter：（欄位名稱, 值）。
+    FrontMatter(Vec<(String, String)>),
     /// 單獨成一段的圖片。
     Image(SpanImage),
 }
@@ -117,7 +119,10 @@ pub fn parse_markdown(text: &str) -> Vec<Block> {
 /// 預覽和編輯區同步捲動時，靠它找出「畫面上這一段是原文的哪幾行」。
 pub fn parse_markdown_lines(text: &str) -> (Vec<Block>, Vec<usize>) {
     let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+        Options::ENABLE_TABLES
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     let mut b = MdBuilder::default();
     b.containers.push(Vec::new());
     b.line_starts = std::iter::once(0)
@@ -129,6 +134,38 @@ pub fn parse_markdown_lines(text: &str) -> (Vec<Block>, Vec<usize>) {
     }
     b.flush_paragraph();
     (b.containers.pop().unwrap_or_default(), b.starts)
+}
+
+/// 借用 `code_block` 累積 front matter 時，放在語言欄位的記號。
+const META_MARK: &str = "\0front-matter";
+
+/// 把 front matter 的文字拆成（欄位名稱, 值）：行首（沒縮排）的 `名稱:` 開一個新欄位，
+/// 其餘的行（縮排的、清單的 `- `）接在上一個欄位的值後面。
+fn parse_front_matter(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let key = line.split_once(':').filter(|(k, _)| {
+            !k.is_empty() && !k.starts_with(char::is_whitespace) && !k.starts_with('-') && !k.starts_with('#')
+        });
+        match key {
+            Some((k, v)) => out.push((k.trim().to_owned(), v.trim().to_owned())),
+            None => {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                match out.last_mut() {
+                    Some((_, v)) => {
+                        if !v.is_empty() {
+                            v.push('\n');
+                        }
+                        v.push_str(line.trim_end());
+                    }
+                    None => out.push((String::new(), line.trim().to_owned())),
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -334,6 +371,10 @@ impl MdBuilder {
                 self.flush_paragraph();
                 self.containers.push(Vec::new());
             }
+            Tag::MetadataBlock(_) => {
+                self.flush_paragraph();
+                self.code_block = Some((META_MARK.to_owned(), String::new()));
+            }
             Tag::CodeBlock(kind) => {
                 self.flush_paragraph();
                 let lang = match kind {
@@ -386,6 +427,11 @@ impl MdBuilder {
                 self.flush_paragraph();
                 let blocks = self.containers.pop().unwrap_or_default();
                 self.push_block(Block::Quote(blocks));
+            }
+            TagEnd::MetadataBlock(_) => {
+                if let Some((_, text)) = self.code_block.take() {
+                    self.push_block(Block::FrontMatter(parse_front_matter(&text)));
+                }
             }
             TagEnd::CodeBlock => {
                 if let Some((lang, text)) = self.code_block.take() {
@@ -1024,6 +1070,20 @@ mod tests {
         spans.iter().map(|s| s.text.as_str()).collect()
     }
 
+    #[test]
+    fn front_matter_becomes_fields_and_body_follows() {
+        let blocks = parse_markdown("---\ntitle: 標題\ntags:\n  - a\n  - b\n---\n\n# 內文\n");
+        assert_eq!(
+            blocks[0],
+            Block::FrontMatter(vec![
+                ("title".to_owned(), "標題".to_owned()),
+                ("tags".to_owned(), "  - a\n  - b".to_owned()),
+            ])
+        );
+        assert!(matches!(blocks[1], Block::Heading(1, _)));
+        // 不在開頭的 --- 還是分隔線
+        assert_eq!(parse_markdown("文字\n\n---\n\n再來")[1], Block::Rule);
+    }
     #[test]
     fn markdown_headings_paragraphs_and_inline_styles() {
         let blocks = parse_markdown(

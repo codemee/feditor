@@ -2,6 +2,22 @@
 
 # Changelog
 
+## [0.16.0] - 2026-12-06
+
+### Added
+- **Markdown preview look and keyboard browsing**:
+  - **Front matter**: the fields between `---` lines at the top are drawn as a tinted block with colored bold field names and body-size values (before, it was taken for a rule plus a heading).
+  - **Syntax highlighting in code blocks**: a fence with a language (` ```rust `, ` ```py `, ` ```js `…, case-insensitive, extension aliases too) is colored with the editor's color scheme, following the dark / light theme; blocks without a language or with an unknown one stay monochrome.
+  - **Spacing and backgrounds**: more room around headings; quotes are spaced, indented, tinted and have a left bar; room after tables; more line spacing in text and tables. Inline code has a rounded background only a little taller than the text; table stripes and quotes use a soft accent tint so they no longer look like the code gray.
+  - **Keyboard browsing**: after clicking the preview pane, Home / End (also with Ctrl), PageUp / PageDown, Up / Down and Space (Shift for up) scroll the preview.
+- **Mermaid diagrams follow the dark / light theme**: the background matches the preview pane and switching theme redraws automatically; dark pie charts use a brighter palette; the neo look is removed (its gradient borders vanish on the right in dark mode). See [Mermaid preview](docs/mermaid-preview.en.md).
+- **Mermaid is drawn in the background**: conversion and sampling no longer stall the UI; "Drawing…" is shown until ready, and the old image stays while resizing or switching theme.
+
+### Changed
+- The margins between the pane cards and the window's left / right edges and the status bar below are smaller and equal (4 px).
+
+### Fixed
+- Pressing Home / End in the preview pane also moved the editor and made the screen flicker: navigation keys are now taken at the start of the frame, and End scrolls to the real bottom.
 ## [0.15.0] - 2026-12-06
 
 ### Added

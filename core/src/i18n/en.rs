@@ -1214,6 +1214,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ),
     ("複製 Mermaid 原始碼", "Copy Mermaid source"),
     ("複製文字", "Copy text"),
+    ("正在繪圖…", "Drawing…"),
     ("複製圖片", "Copy image"),
     ("複製 SVG", "Copy SVG"),
     ("找不到可用的字型", "No usable font was found"),

@@ -711,11 +711,11 @@ fn flat_list(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// 中央面板（放窗格的地方）的左右內縮。
-const CENTRAL_SIDE_MARGIN: i8 = 8;
+const CENTRAL_SIDE_MARGIN: i8 = 0;
 /// 窗格下緣和下方面板（狀態列）之間的空隙：有明顯的區隔就好，不要留太多。
-const CENTRAL_BOTTOM_MARGIN: i8 = 2;
+const CENTRAL_BOTTOM_MARGIN: i8 = 0;
 /// 下方面板（狀態列、輸出面板）上緣的內縮。
-const BOTTOM_PANEL_TOP_MARGIN: i8 = 2;
+const BOTTOM_PANEL_TOP_MARGIN: i8 = 0;
 
 /// 下方面板（狀態列、輸出面板）用的外框：預設的面板外框，但左右內縮改成和窗格卡片的外緣一樣
 ///（中央面板的內縮加上編輯區的空隙），內容的兩端才會和圓角框對齊。
@@ -1089,6 +1089,8 @@ struct App {
     pending_editor_focus: bool,
     /// 鍵盤焦點在預覽窗格上（點了預覽窗格）：縮放快捷鍵調的是預覽的字級，不是編輯區的。
     preview_focused: bool,
+    /// 預覽窗格有輸入焦點時按下的瀏覽鍵（Home／End／PageUp…），由預覽窗格這一幀換成捲動位置。
+    preview_nav: Option<preview_pane::PreviewNav>,
     /// 拖進來的是資料夾時，用這個函式讓使用者從該資料夾選要開的檔案（預設是系統的「開啟檔案」交談窗；測試時換掉）。
     pick_files_in: fn(&std::path::Path) -> Vec<PathBuf>,
     /// 預覽窗格（窗格編號 → 狀態）。預覽窗格也是版面裡的葉子，但不在 `layout.others`。
@@ -1207,6 +1209,7 @@ impl App {
             // 剛啟動：鍵盤焦點要給有焦點的窗格（框線標藍色的那個），不然看起來有焦點卻打不了字
             pending_editor_focus: true,
             preview_focused: false,
+            preview_nav: None,
             pick_files_in: pick_files_in_dialog,
             previews: Default::default(),
             terminal_return: None,
@@ -7242,6 +7245,12 @@ impl eframe::App for App {
         let zoom_delta = ctx.input(|i| i.zoom_delta());
         // 沒有任何輸入框有焦點時，Ctrl+Z／Y 由我們負責（有焦點時由該輸入框自己處理）
         let nothing_focused = ctx.memory(|m| m.focused().is_none());
+        // 預覽窗格有輸入焦點：瀏覽鍵要在畫面畫出來之前就拿走，不然編輯區也會跟著動
+        if preview_zoom && nothing_focused && self.modal.is_none() {
+            if let Some(nav) = ctx.input_mut(preview_pane::take_nav_key) {
+                self.preview_nav = Some(nav);
+            }
+        }
         let mut action = ctx.input_mut(|i| {
             if nothing_focused && i.consume_shortcut(&REDO) {
                 Some(Action::Redo)

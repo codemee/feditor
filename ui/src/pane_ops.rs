@@ -28,7 +28,7 @@ use std::ops::Range;
 const CARD_RADIUS: u8 = 8;
 pub(crate) const CARD_INSET: f32 = 4.0;
 /// 編輯區（窗格卡片）離中央面板左右邊緣的空隙。狀態列等貼在下方的面板要和卡片的外緣對齊，會用到它。
-pub(crate) const AREA_INSET_X: f32 = 6.0;
+pub(crate) const AREA_INSET_X: f32 = 4.0;
 /// 終端機分頁標籤上 shell 圖示的大小。
 const TAB_ICON: f32 = 14.0;
 /// 分頁的高度與上緣圓角。分頁列下緣沒有留白，作用中的分頁才能和編輯區接在一起。
@@ -1073,7 +1073,7 @@ impl App {
         let full = ui.available_rect_before_wrap();
         let area = egui::Rect::from_min_max(
             full.min + egui::vec2(AREA_INSET_X, 2.0),
-            full.max - egui::vec2(AREA_INSET_X, 6.0),
+            full.max - egui::vec2(AREA_INSET_X, 4.0),
         );
         // 尋找面板停在視窗的一個邊緣、佔滿那一邊，剩下的空間才給窗格
         let full_area = area;
