@@ -25,6 +25,7 @@ mod mac_titlebar;
 mod macos_open;
 mod macro_lib;
 mod macros;
+mod math;
 mod mermaid;
 mod modal;
 mod pane_ops;
@@ -11553,14 +11554,45 @@ fn cli_print(to_stderr: bool, text: &str) {
     }
 }
 
-fn main() -> eframe::Result {
-    // 這台機器的 Vulkan 後端會崩潰，Windows 上預設改用 DX12（使用者仍可自行覆寫）
+/// 繪圖設定。
+///
+/// - 呈現：不等垂直同步、最多排一幀。預設的垂直同步在拖曳調整視窗大小時，畫面會比視窗的大小慢一拍。
+///   egui 只在有變化時才重畫，所以不會多耗電。
+/// - 後端：Windows 優先用 OpenGL。wgpu 預設的 DX12／Vulkan 在拖曳調整視窗大小時，舊畫面會被拉伸再換成新的，
+///   整個內容一直抖；OpenGL 不會。這台機器的 Vulkan 甚至一開就當掉。試不出 OpenGL 才退回預設。
+///   想指定後端時設環境變數 `WGPU_BACKEND`（`dx12`、`vulkan`、`gl`），程式就不去改。
+fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    // 沒指定後端時：先試 OpenGL；不行就退回 DX12（這台機器的 Vulkan 會崩潰）
     #[cfg(windows)]
-    if std::env::var_os("WGPU_BACKEND").is_none() {
-        // SAFETY: 在啟動任何執行緒之前、main 開頭設定環境變數
-        unsafe { std::env::set_var("WGPU_BACKEND", "dx12") };
+    let use_gl = std::env::var_os("WGPU_BACKEND").is_none() && {
+        let ok = gl_backend_available();
+        if !ok {
+            // SAFETY: 在啟動任何執行緒之前、建立視窗設定時設定環境變數
+            unsafe { std::env::set_var("WGPU_BACKEND", "dx12") };
+        }
+        ok
+    };
+    let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+    options.surface.desired_maximum_frame_latency = Some(1);
+    #[cfg(windows)]
+    if use_gl {
+        let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+        options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::CreateNew(setup);
     }
+    options
+}
 
+/// OpenGL 後端有沒有可用的顯示卡（沒有支援的 OpenGL，例如部分虛擬機，就不能用）。
+#[cfg(windows)]
+fn gl_backend_available() -> bool {
+    let mut descriptor = eframe::wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = eframe::wgpu::Backends::GL;
+    let instance = eframe::wgpu::Instance::new(descriptor);
+    pollster::block_on(instance.request_adapter(&eframe::wgpu::RequestAdapterOptions::default())).is_ok()
+}
+fn main() -> eframe::Result {
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(a) => a,
         Err(e) => {
@@ -11676,6 +11708,7 @@ fn main() -> eframe::Result {
             .with_titlebar_shown(!window_chrome::MAC)
             .with_title_shown(!window_chrome::MAC)
             .with_min_inner_size([window_chrome::MIN_WINDOW_WIDTH, 300.0]),
+        wgpu_options: wgpu_options(),
         ..Default::default()
     };
     eframe::run_native(

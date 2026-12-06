@@ -1,8 +1,8 @@
 [English](mermaid-preview.en.md) | **繁體中文**
 
-# Mermaid 圖表預覽
+# Mermaid 與 DOT 圖表預覽
 
-Markdown 預覽把 ` ```mermaid ` 程式碼區塊畫成圖表。其他程式碼區塊、其他檔案類型的預覽不受影響。
+Markdown 預覽把 ` ```mermaid ` 程式碼區塊畫成圖表（` ```dot ` 的 Graphviz 圖見[最後一節](#dotgraphviz圖)）。其他程式碼區塊、其他檔案類型的預覽不受影響。
 
 ## 使用
 
@@ -39,3 +39,22 @@ Mermaid 文字
 - 工作交給一條背景執行緒（`mermaid`），轉 SVG、解析、取樣都在那裡；畫面只收結果、建貼圖。縮放時同一張圖只畫最新的大小。
 - 字型改變時（設定的編輯區字型）會重新轉換。
 - 程式在 `ui/src/mermaid.rs`；相依套件 merman、resvg 會讓執行檔變大、編譯變久。
+
+## DOT（Graphviz）圖
+
+` ```dot `（也認 ` ```graphviz `、` ```gv `）程式碼區塊會畫成圖，不用另外安裝 Graphviz。操作、右鍵選單（複製 DOT 原始碼、文字、圖片、SVG）、背景繪製、深色／淺色主題都和 Mermaid 一樣。
+
+```dot
+digraph G {
+  rankdir=LR;
+  a [label="開始"];
+  b [shape=box, style=filled, fillcolor=lightblue, label="處理"];
+  a -> b [label="傳送"];
+  b -> c [style=dashed];
+}
+```
+
+- 用純 Rust 的 [layout-rs](https://github.com/nadavrot/layout) 排版，所以**支援的語法比 Graphviz 少**：常用的節點、邊、`rankdir`、`shape`、`style`、`label`、顏色都可以；`subgraph cluster`（群組框）等進階功能不會畫出來。語法錯誤時顯示原文與原因。
+- 圖的大小**跟著預覽字級**（字級 14 時是原始大小，Ctrl＋／－ 時圖一起縮放）；放不下預覽窗格時縮小。Mermaid 圖維持原始大小。
+- 深色主題：線與字改成淺色；你自己指定的淺色填色（例如 `lightblue`）會和背景色各取一半混合變暗，淺色字才看得清楚。
+- 程式在 `ui/src/mermaid.rs`（`dot_to_svg`）：DOT 轉成 SVG 之後，走和 Mermaid 同一條路（背景執行緒、resvg、貼圖）；圖的來源文字前面帶一個記號（`DOT_PREFIX`）來區分兩種圖。

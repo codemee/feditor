@@ -472,6 +472,7 @@ impl App {
                             editor_at_bottom: at_bottom,
                             preview_offset: last.offset,
                             preview_viewport_h: last.viewport_h,
+                            editor_view_rows: self.editor.view_rows,
                             preview_hovered,
                         });
                         last.set_offset = jump.or(plan.preview_offset);
@@ -499,6 +500,7 @@ impl App {
         action
     }
 }
+
 
 /// 預覽窗格內容用的字級：內文（與按鈕）用 `body`，其他依比例（標題、等寬字、小字）。
 /// 只改這個區域的樣式，編輯區和其他介面不受影響。

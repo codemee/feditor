@@ -17,6 +17,8 @@ pub struct SyncState {
     last_line: Option<f32>,
     last_offset: Option<f32>,
     settle: u8,
+    /// 上一幀兩邊可視區的大小（預覽的高度像素、編輯區看得到幾列）。
+    last_sizes: Option<(f32, usize)>,
 }
 
 /// 這一幀要做的事。
@@ -40,6 +42,8 @@ pub struct View<'a> {
     pub editor_at_bottom: bool,
     pub preview_offset: f32,
     pub preview_viewport_h: f32,
+    /// 編輯區一屏看得到幾列。
+    pub editor_view_rows: usize,
     /// 滑鼠目前在預覽窗格上。
     pub preview_hovered: bool,
 }
@@ -55,6 +59,13 @@ impl SyncState {
             self.reset();
             return Plan::default();
         }
+        // 視窗（或窗格）大小在變：兩邊都會被新的可視區夾住、位置跟著動，那不是使用者在捲動。
+        // 這時互相推只會越推越亂（來回捲動），所以只記下位置，等大小穩定再說
+        let sizes = (v.preview_viewport_h, v.editor_view_rows);
+        if self.last_sizes.is_some_and(|s| (s.0 - sizes.0).abs() > PIXEL_EPS || s.1 != sizes.1) {
+            self.settle = SETTLE_FRAMES;
+        }
+        self.last_sizes = Some(sizes);
         if self.settle > 0 {
             self.settle -= 1;
             self.last_line = Some(v.editor_line);
@@ -180,6 +191,7 @@ mod tests {
             editor_at_bottom: false,
             preview_offset: offset,
             preview_viewport_h: 200.0,
+            editor_view_rows: 20,
             preview_hovered: false,
         }
     }
@@ -206,6 +218,35 @@ mod tests {
         assert_eq!(s.step(&v), Plan::default());
     }
 
+    #[test]
+    fn resizing_the_window_is_not_scrolling_so_neither_side_pushes_the_other() {
+        let mut s = SyncState::default();
+        s.step(&view(2.0, 0.0));
+        for _ in 0..SETTLE_FRAMES {
+            s.step(&view(2.0, 50.0));
+        }
+        // 視窗變矮：兩邊被新的可視區夾住、位置跟著動，不能當成捲動而互推
+        let mut v = view(1.0, 30.0);
+        v.preview_viewport_h = 150.0;
+        v.editor_view_rows = 12;
+        assert_eq!(s.step(&v), Plan::default());
+        let mut v = view(0.5, 20.0);
+        v.preview_viewport_h = 150.0;
+        v.editor_view_rows = 12;
+        assert_eq!(s.step(&v), Plan::default(), "大小穩定前的幾幀都不推");
+        // 穩定之後又能正常同步
+        for _ in 0..SETTLE_FRAMES {
+            let mut v = view(0.5, 20.0);
+            v.preview_viewport_h = 150.0;
+            v.editor_view_rows = 12;
+            s.step(&v);
+        }
+        let mut v = view(0.5, 80.0);
+        v.preview_viewport_h = 150.0;
+        v.editor_view_rows = 12;
+        v.preview_hovered = true;
+        assert!(s.step(&v).editor_line.is_some());
+    }
     #[test]
     fn lines_and_pixels_convert_in_both_directions_inside_a_block() {
         // 第 2 行：第一個區塊（0–4 行）的一半 → 50 像素
@@ -309,6 +350,7 @@ mod tests {
             editor_at_bottom: false,
             preview_offset: 0.0,
             preview_viewport_h: 200.0,
+            editor_view_rows: 20,
             preview_hovered: false,
         };
         assert_eq!(s.step(&empty), Plan::default());

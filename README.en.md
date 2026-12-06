@@ -158,7 +158,9 @@ The **eye** button on the toolbar opens a preview pane to the right of the curre
 
 More about the Markdown preview: the **front matter** between `---` lines at the top is drawn as a tinted block with colored bold field names; a code block with a language (` ```rust `, ` ```py `…) is **syntax highlighted** with the editor's color scheme; quotes, tables and inline code each have their own background, and lines and headings have more room.
 
-A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diagram, pie chart, state diagram**, etc. (in your editor font, no network, following the dark / light theme). **Right-click** a diagram to copy the Mermaid source, the text inside it, the image, or the SVG. If it cannot be drawn, the source and the reason are shown. See [Mermaid preview](docs/mermaid-preview.en.md).
+A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diagram, pie chart, state diagram**, etc. (in your editor font, no network, following the dark / light theme). **Right-click** a diagram to copy the Mermaid source, the text inside it, the image, or the SVG. If it cannot be drawn, the source and the reason are shown. ` ```dot ` blocks (also ` ```graphviz ` and ` ```gv `) are drawn as **DOT (Graphviz) graphs** too, without installing Graphviz; the graph scales with the preview font size. See [Mermaid and DOT preview](docs/mermaid-preview.en.md).
+
+- **Math**: `$E = mc^2$` (inline, baseline aligned with the text beside it) and `$$…$$` (display, centered) in Markdown are drawn as typeset LaTeX formulas, also in headings, quotes and tables; the color and size follow the preview, and **right-click** a formula to copy its LaTeX source. A mistake shows the source and the reason. See [Math preview](docs/math-preview.en.md).
 
 Links in the preview: URLs, e-mail addresses and the like go to the default browser; a link to a **local file** (a relative path is relative to the document's folder) opens in a new editor tab, or switches to it if it is already open. While the preview pane has input focus (click it), you can browse the Markdown preview with the keyboard:
 
@@ -294,6 +296,8 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [Command line and single-instance communication](docs/cli-ipc.en.md): the protocol behind the `feditor terminal` subcommands, terminal ids, and alternative transports.
 - [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md): transparent title bar, aligning the traffic lights and full screen handling, written so it can be applied to other eframe apps.
 - [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md): folding the title bar into the toolbar, resizing from the window edges, and what it took to make the Snap Layouts flyout appear.
+- [Troubleshooting log: the window shakes while dragging its edge](docs/troubleshooting-resize-jitter.en.md): how we proved it was not our own layout, the per-backend experiments, and why OpenGL is used.
+- [Troubleshooting log: random color blocks on math formulas](docs/troubleshooting-math-color-blocks.en.md): diagnosing the GPU misreading fully transparent texture tiles, and the workaround.
 - [Development guide](docs/development.en.md): project layout, design decisions, building, testing, releasing.
 - [Changelog](CHANGELOG.en.md).
 - [Third-party notices](THIRD-PARTY-NOTICES.md).

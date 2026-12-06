@@ -1,8 +1,8 @@
 [繁體中文](mermaid-preview.md) | **English**
 
-# Mermaid preview
+# Mermaid and DOT preview
 
-The Markdown preview draws ` ```mermaid ` code blocks as diagrams. Other code blocks and other preview types are unchanged.
+The Markdown preview draws ` ```mermaid ` code blocks as diagrams (Graphviz graphs in ` ```dot ` blocks are in [the last section](#dot-graphviz-graphs)). Other code blocks and other preview types are unchanged.
 
 ## Usage
 
@@ -39,3 +39,22 @@ Mermaid text
 - Work goes to one background thread (`mermaid`) that converts, parses and samples; the UI only collects results and builds textures. While resizing, only the newest size of a diagram is drawn.
 - Changing the editor font re-converts the diagrams.
 - Code is in `ui/src/mermaid.rs`; the merman and resvg dependencies make the binary bigger and the build slower.
+
+## DOT (Graphviz) graphs
+
+A ` ```dot ` code block (also ` ```graphviz ` and ` ```gv `) is drawn as a graph; Graphviz does not have to be installed. The actions, the right-click menu (Copy DOT source, text, image, SVG), background drawing and the dark / light theme work like Mermaid.
+
+```dot
+digraph G {
+  rankdir=LR;
+  a [label="Start"];
+  b [shape=box, style=filled, fillcolor=lightblue, label="Work"];
+  a -> b [label="send"];
+  b -> c [style=dashed];
+}
+```
+
+- Layout is done by the pure-Rust [layout-rs](https://github.com/nadavrot/layout), so **less syntax is supported than in Graphviz**: nodes, edges, `rankdir`, `shape`, `style`, `label` and colors work; advanced features such as `subgraph cluster` (group boxes) are not drawn. A syntax error shows the source and the reason.
+- The graph size **follows the preview font size** (original size at 14; it scales with Ctrl +/−); it shrinks if it does not fit the preview pane. Mermaid diagrams keep their original size.
+- Dark theme: lines and text become light; fill colors you set yourself (such as `lightblue`) are mixed half and half with the background so light text stays readable.
+- Code is in `ui/src/mermaid.rs` (`dot_to_svg`): DOT becomes SVG and then follows the same path as Mermaid (background thread, resvg, texture); the source text carries a marker (`DOT_PREFIX`) to tell the two kinds apart.

@@ -147,7 +147,9 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 
 Markdown 預覽的細節：文件開頭 `---` 包起來的 **front matter** 畫成淡底區塊，欄位名稱用顏色加粗；程式碼區塊標了語言（` ```rust `、` ```py `…）就依編輯區的配色**語法上色**；引用、表格、行內程式碼各有不同底色，行距與標題前後都有留白。
 
-Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖、圓餅圖、狀態圖**等圖表（用你設定的編輯區字型，不連網路，跟著深色／淺色主題換色）。對圖按**右鍵**可以複製：Mermaid 原始碼、圖裡的文字、圖片或 SVG。畫不出來時顯示原文與原因。詳見 [Mermaid 圖表預覽](docs/mermaid-preview.md)。
+Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖、圓餅圖、狀態圖**等圖表（用你設定的編輯區字型，不連網路，跟著深色／淺色主題換色）。對圖按**右鍵**可以複製：Mermaid 原始碼、圖裡的文字、圖片或 SVG。畫不出來時顯示原文與原因。另外 ` ```dot `（也認 ` ```graphviz `、` ```gv `）的 **DOT（Graphviz）圖**也能畫，不用另外安裝 Graphviz，圖會跟著預覽字級縮放。詳見 [Mermaid 與 DOT 圖表預覽](docs/mermaid-preview.md)。
+
+- **數學式**：Markdown 裡的 `$E = mc^2$`（行內，基線和旁邊的字對齊）與 `$$…$$`（獨立一行，置中）會畫成排版好的 LaTeX 公式，標題、引用、表格裡也能用；顏色與字級跟著預覽，對公式按**右鍵**可複製 LaTeX 原始碼。寫錯時顯示原文與原因。詳見 [數學式預覽](docs/math-preview.md)。
 
 預覽裡的連結：網址、信箱等交給預設的瀏覽器；指向**本機檔案**的連結（相對路徑以文件所在資料夾為準）會在編輯器的新分頁開啟，已經開著的就切過去。預覽窗格有輸入焦點（點一下它）時，可以用鍵盤瀏覽 Markdown 預覽：
 
@@ -283,6 +285,8 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - [命令列與單一執行個體的通訊](docs/cli-ipc.md)：`feditor terminal` 各子命令的協定、終端機編號，以及傳輸層的替代方案。
 - [macOS：工具列兼任標題列](docs/macos-titlebar.md)：透明標題列、紅黃綠按鈕對齊與全螢幕處理，可照著套用到其他 eframe 應用程式。
 - [自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)：標題列併進工具列、視窗邊緣縮放，以及讓貼齊版面選單出現的做法。
+- [排錯紀錄：拖曳視窗邊緣時畫面抖動](docs/troubleshooting-resize-jitter.md)：怎麼確定不是自己的版面在動、各後端的實驗結果，以及改用 OpenGL 的原因。
+- [排錯紀錄：數學公式出現隨機色塊](docs/troubleshooting-math-color-blocks.md)：顯示卡讀錯全透明貼圖區塊的診斷過程與繞法。
 - [開發指南](docs/development.md)：專案結構、設計決策、建置、測試、發佈。
 - [更新紀錄](CHANGELOG.md)。
 - [第三方元件授權](THIRD-PARTY-NOTICES.md)。

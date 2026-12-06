@@ -2,6 +2,23 @@
 
 # Changelog
 
+## [0.17.0] - 2026-12-06
+
+### Added
+- **The Markdown preview draws LaTeX math**: `$…$` (inline, baseline aligned with the text beside it) and `$$…$$` (display, centered) become typeset formulas; they also work in headings, quotes and tables, the color and size follow the preview (readable in the dark and light themes), and a display formula that is too wide scrolls sideways. Right-click a formula to copy its LaTeX source; a mistake shows the source and the reason. Pure Rust (RaTeX), no network. See [Math preview](docs/math-preview.en.md).
+- **The Markdown preview draws DOT (Graphviz) graphs**: ` ```dot ` blocks (also ` ```graphviz ` and ` ```gv `) are drawn without installing Graphviz; the graph scales with the preview font size, changes colors with the dark theme, and the right-click menu copies the DOT source, text, image or SVG. Layout is done by the pure-Rust layout-rs, which supports less syntax than Graphviz (for example `subgraph cluster` is not drawn). See [Mermaid and DOT preview](docs/mermaid-preview.en.md).
+- **Markdown tables have short vertical lines between columns**: drawn per row and not connected between rows, with a little more room above and below the cell content.
+
+### Changed
+- **The editor's default font size is now 14** (was 13) and Ctrl+0 resets to 14; sizes you already set are unaffected. The terminal's default stays 13.
+
+### Fixed
+- **The whole window shook while dragging its edge to resize** (since 0.15.0): on Windows drawing now prefers OpenGL and falls back to DX12 only if OpenGL is unusable, with no vsync wait and at most one queued frame. To pick a backend, set the WGPU_BACKEND environment variable (dx12, ulkan, gl) before starting. How it was diagnosed: [Troubleshooting log: the window shakes while dragging its edge](docs/troubleshooting-resize-jitter.en.md).
+- Random color blocks on formulas on some graphics cards: fully transparent texture tiles were read as garbage colors; fully transparent pixels now get an invisible 1/255 opacity on every other pixel to avoid it. How it was diagnosed: [Troubleshooting log: random color blocks on math formulas](docs/troubleshooting-math-color-blocks.en.md).
+- Fence language aliases:  `powershell ,  `ps1  and similar now get syntax coloring in code blocks.
+- The editor scrolled back and forth and shook while the preview was scrolled: when the synchronized scrolling asked for a position beyond the editor's bottom, the scroll area drew empty space past the content for one frame and snapped back the next; the position is now clamped to the real bottom first. This was also the cause of the earlier back-and-forth scrolling of the editor after pressing End.
+- Resizing the window: the editor and the preview were each clamped by their new viewport and moved, and the synchronized scrolling took that for the user scrolling and pushed them against each other; frames where a viewport size changes no longer push.
+
 ## [0.16.0] - 2026-12-06
 
 ### Added

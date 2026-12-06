@@ -40,6 +40,8 @@ pub struct Span {
     pub code: bool,
     /// `<kbd>` 裡的文字（畫成按鍵的樣子）。
     pub kbd: bool,
+    /// 行內數學式（`$…$`）：`text` 是 LaTeX 原文。
+    pub math: bool,
     pub link: Option<String>,
     /// 行內的圖片（`![]()`、`<img>`、`<picture>`）；這個 span 的 `text` 是空的。
     pub image: Option<SpanImage>,
@@ -87,6 +89,8 @@ pub enum Block {
         rows: Vec<Vec<Vec<Span>>>,
     },
     Rule,
+    /// 獨立一行的數學式（`$$…$$`）：LaTeX 原文。
+    Math(String),
     /// 文件開頭 `---` 包起來的 front matter：（欄位名稱, 值）。
     FrontMatter(Vec<(String, String)>),
     /// 單獨成一段的圖片。
@@ -122,7 +126,8 @@ pub fn parse_markdown_lines(text: &str) -> (Vec<Block>, Vec<usize>) {
         Options::ENABLE_TABLES
             | Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+            | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+            | Options::ENABLE_MATH;
     let mut b = MdBuilder::default();
     b.containers.push(Vec::new());
     b.line_starts = std::iter::once(0)
@@ -247,6 +252,7 @@ impl MdBuilder {
             strike: self.strike > 0,
             code,
             kbd: self.kbd > 0,
+            math: false,
             link: self.link.clone(),
             image: None,
         }
@@ -283,6 +289,17 @@ impl MdBuilder {
             Event::HardBreak => {
                 let span = self.span("\n", false);
                 self.spans.push(span);
+            }
+            Event::InlineMath(s) => {
+                let mut span = self.span(&s, false);
+                span.math = true;
+                self.spans.push(span);
+            }
+            Event::DisplayMath(s) => {
+                // 獨立的數學式自成一個區塊（前後的文字各成一段）
+                self.flush_paragraph();
+                self.pending.get_or_insert(self.offset);
+                self.push_block(Block::Math(s.trim().to_owned()));
             }
             Event::Rule => {
                 self.flush_paragraph();
@@ -1070,6 +1087,20 @@ mod tests {
         spans.iter().map(|s| s.text.as_str()).collect()
     }
 
+    #[test]
+    fn math_becomes_inline_spans_and_display_blocks() {
+        let blocks = parse_markdown("勢能 $E = mc^2$ 與動能。\n\n$$\n\\int_0^1 x\\,dx\n$$\n\n結束\n");
+        let Block::Paragraph(spans) = &blocks[0] else { panic!("{blocks:?}") };
+        let math: Vec<&Span> = spans.iter().filter(|s| s.math).collect();
+        assert_eq!(math.len(), 1);
+        assert_eq!(math[0].text, "E = mc^2");
+        assert!(spans.iter().any(|s| !s.math && s.text.contains("勢能")));
+        assert_eq!(blocks[1], Block::Math(r"\int_0^1 x\,dx".to_owned()));
+        assert!(matches!(blocks[2], Block::Paragraph(_)));
+        // 程式碼裡的 $ 不是數學式
+        let code = parse_markdown("`$x$` 與\n\n```\n$$y$$\n```\n");
+        assert!(!code.iter().any(|b| matches!(b, Block::Math(_))));
+    }
     #[test]
     fn front_matter_becomes_fields_and_body_follows() {
         let blocks = parse_markdown("---\ntitle: 標題\ntags:\n  - a\n  - b\n---\n\n# 內文\n");

@@ -118,7 +118,7 @@ fn markdown(
                 // 清單與引用裡的段落靠緊一點
                 ui.add_space(if depth == 0 { 8.0 } else { 2.0 });
             }
-            Block::Code { lang, text } if lang == "mermaid" => match crate::mermaid::render(ui.ctx(), text, ui.available_width(), crate::mermaid::Look::from_visuals(ui.visuals())) {
+            Block::Code { lang, text } if is_diagram(lang) => match crate::mermaid::render(ui.ctx(), &diagram_source(lang, text), ui.available_width(), diagram_scale(ui, lang), crate::mermaid::Look::from_visuals(ui.visuals())) {
                 crate::mermaid::Drawn::Ready(diagram) => {
                     // 圖已經依這個寬度取樣成整數像素；貼在整數像素的位置，才不會被重新取樣而變糊
                     let (rect, response) = ui.allocate_exact_size(diagram.size, egui::Sense::click());
@@ -131,24 +131,24 @@ fn markdown(
                     );
                     // 圖裡的字選不到，右鍵提供複製：原始碼（Mermaid 文字）、圖片、SVG
                     response.context_menu(|ui| {
-                        if ui.button(t("複製 Mermaid 原始碼")).clicked() {
+                        if ui.button(if lang.eq_ignore_ascii_case("mermaid") { t("複製 Mermaid 原始碼") } else { t("複製 DOT 原始碼") }).clicked() {
                             ui.ctx().copy_text(text.clone());
                             ui.close();
                         }
                         if ui.button(t("複製文字")).clicked() {
-                            if let Some(plain) = crate::mermaid::plain_text(text) {
+                            if let Some(plain) = crate::mermaid::plain_text(&diagram_source(lang, text)) {
                                 ui.ctx().copy_text(plain);
                             }
                             ui.close();
                         }
                         if ui.button(t("複製圖片")).clicked() {
-                            if let Some(image) = crate::mermaid::clipboard_image(text) {
+                            if let Some(image) = crate::mermaid::clipboard_image(&diagram_source(lang, text)) {
                                 ui.ctx().copy_image(image);
                             }
                             ui.close();
                         }
                         if ui.button(t("複製 SVG")).clicked() {
-                            if let Some(svg) = crate::mermaid::svg_text(text) {
+                            if let Some(svg) = crate::mermaid::svg_text(&diagram_source(lang, text)) {
                                 ui.ctx().copy_text(svg);
                             }
                             ui.close();
@@ -182,7 +182,7 @@ fn markdown(
                     code_block(ui, "", text);
                     ui.colored_label(
                         ui.visuals().error_fg_color,
-                        tf!("Mermaid 圖畫不出來：{}", message),
+                        if lang.eq_ignore_ascii_case("mermaid") { tf!("Mermaid 圖畫不出來：{}", message) } else { tf!("DOT 圖畫不出來：{}", message) },
                     );
                     ui.add_space(6.0);
                 }
@@ -237,6 +237,7 @@ fn markdown(
                 ui.add_space(14.0);
             }
             Block::FrontMatter(fields) => front_matter(ui, fields),
+            Block::Math(tex) => display_math(ui, tex, i),
             Block::Rule => {
                 ui.add_space(4.0);
                 ui.separator();
@@ -247,6 +248,28 @@ fn markdown(
                 ui.add_space(6.0);
             }
         }
+    }
+}
+
+/// 這個程式碼區塊的語言標籤是不是要畫成圖：`mermaid`，或 DOT（`dot`、`graphviz`、`gv`）。
+fn is_diagram(lang: &str) -> bool {
+    matches!(lang.to_ascii_lowercase().as_str(), "mermaid" | "dot" | "graphviz" | "gv")
+}
+
+/// 交給繪圖器的來源文字：DOT 帶上記號，繪圖器才知道要用哪一種轉換。
+fn diagram_source(lang: &str, text: &str) -> String {
+    if lang.eq_ignore_ascii_case("mermaid") {
+        text.to_owned()
+    } else {
+        format!("{}{text}", crate::mermaid::DOT_PREFIX)
+    }
+}
+/// 圖的放大倍率。DOT 圖的字級是固定的 14，跟著預覽字級放大縮小（Ctrl ＋／－ 時圖跟著變）；Mermaid 維持原樣。
+fn diagram_scale(ui: &egui::Ui, lang: &str) -> f32 {
+    if lang.eq_ignore_ascii_case("mermaid") {
+        1.0
+    } else {
+        egui::TextStyle::Body.resolve(ui.style()).size / 14.0
     }
 }
 
@@ -262,10 +285,18 @@ fn inline(
         return;
     }
     // 行距：內文放寬一些，行內程式碼的灰底才不會上下黏在一起
-    let line_height = size.unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()).size) * LINE_SPACING;
+    let em = size.unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()).size);
+    let mut line_height = em * LINE_SPACING;
+    if spans.iter().any(|s| s.math) {
+        line_height += 2.0 * math_overhang(ui, spans, em, line_height);
+    }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for s in spans {
+            if s.math {
+                inline_math(ui, &s.text, size, line_height);
+                continue;
+            }
             let mut rich = RichText::new(&s.text).line_height(Some(line_height));
             if let Some(size) = size {
                 rich = rich.size(size);
@@ -280,12 +311,14 @@ fn inline(
                 rich = rich.strikethrough();
             }
             let mut chip_h = 0.0;
+            let mut marker_lh = 0.0;
             if s.code {
                 // 標題裡的行內程式碼跟著標題的大小，其他的比內文略小
                 // 灰底自己畫（圓角、只比字高一點），不用文字的底色（它會撐滿整個行高）
                 let mono = size.map_or_else(|| mono_font(ui, 0.9), egui::FontId::monospace);
                 chip_h = chip_height(&mono);
-                rich = rich.line_height(Some(chip_h)).font(mono);
+                marker_lh = line_height + 0.5;
+                rich = rich.line_height(Some(marker_lh)).font(mono);
                 if s.link.is_some() {
                     rich = rich.background_color(ui.visuals().code_bg_color);
                 }
@@ -330,7 +363,7 @@ fn inline(
                     let (pos, galley, response) = egui::Label::new(rich.color(color)).layout_in_ui(ui);
                     if ui.is_rect_visible(response.rect) {
                         // 一列一列畫（換行時前一列可能是空的，不能直接用整個標籤的範圍）
-                        paint_chips(ui.painter(), pos, &galley, chip_h, chip_h, fill);
+                        paint_chips(ui.painter(), pos, &galley, marker_lh, chip_h, fill);
                         ui.painter().galley(pos, galley, color);
                     }
                     ui.add_space(CHIP_PAD_X);
@@ -339,6 +372,122 @@ fn inline(
                     ui.label(rich);
                 }
             }
+        }
+    });
+}
+
+/// 數學式的圖畫在這個大小的字級上：獨立公式比內文略大。
+const DISPLAY_MATH_SCALE: f32 = 1.2;
+
+/// 獨立一行的數學式（`$$…$$`）：置中；太寬就左右捲動；有誤時顯示原文與原因。
+fn display_math(ui: &mut egui::Ui, tex: &str, index: usize) {
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let color = ui.visuals().text_color();
+    match crate::math::render(ui.ctx(), tex, true, body * DISPLAY_MATH_SCALE, color) {
+        Ok(image) => {
+            ui.add_space(4.0);
+            let draw = |ui: &mut egui::Ui| {
+                let (rect, response) = ui.allocate_exact_size(image.size, egui::Sense::click());
+                let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
+                paint_math(ui.painter(), &image, rect);
+                math_menu(&response, tex);
+            };
+            if image.size.x <= ui.available_width() {
+                ui.vertical_centered(draw);
+            } else {
+                egui::ScrollArea::horizontal()
+                    .id_salt(ui.id().with(("display_math", index)))
+                    .auto_shrink([false, true])
+                    .show(ui, draw);
+            }
+            ui.add_space(8.0);
+        }
+        Err(message) => {
+            code_block(ui, "", &format!("$$\n{tex}\n$$"));
+            ui.colored_label(ui.visuals().error_fg_color, tf!("數學式有誤：{}", message));
+            ui.add_space(6.0);
+        }
+    }
+}
+
+/// 這個字級的文字，在高 `line_height` 的一行裡，基線離行的上緣多遠（點）。
+fn text_ascent(ui: &egui::Ui, em: f32, line_height: f32) -> f32 {
+    let mut sample = egui::text::LayoutJob::default();
+    sample.append(
+        "x",
+        0.0,
+        egui::text::TextFormat {
+            font_id: egui::FontId::new(em, egui::TextStyle::Body.resolve(ui.style()).family),
+            line_height: Some(line_height),
+            ..Default::default()
+        },
+    );
+    let galley = ui.painter().layout_job(sample);
+    galley.rows.first().map_or(em, |row| {
+        row.pos.y + row.glyphs.first().map_or(em, |g| g.pos.y)
+    })
+}
+
+/// 一段文字裡的行內公式比一行高時，每一行要加多高（上下各加這麼多），才放得下。
+/// 一整段的每個項目（字和公式）都用同樣的行高，行內的字才不會因為某個項目比較高而錯開。
+fn math_overhang(ui: &egui::Ui, spans: &[Span], em: f32, line_height: f32) -> f32 {
+    let color = ui.visuals().text_color();
+    let ascent = text_ascent(ui, em, line_height);
+    let mut extra = 0.0_f32;
+    for s in spans.iter().filter(|s| s.math) {
+        if let Ok(image) = crate::math::render(ui.ctx(), &s.text, false, em, color) {
+            let above = image.baseline - ascent;
+            let below = (image.size.y - image.baseline) - (line_height - ascent);
+            extra = extra.max(above).max(below);
+        }
+    }
+    extra.max(0.0)
+}
+
+/// 行內公式往上提的量（字級的幾倍）。
+const MATH_LIFT: f32 = 0.1;
+
+/// 行內數學式（`$…$`）：圖放進一行文字裡，基線對齊旁邊的字。
+/// `size` 是這段文字的字級（標題有自己的），`line_height` 是這一段統一的行高。
+fn inline_math(ui: &mut egui::Ui, tex: &str, size: Option<f32>, line_height: f32) {
+    let em = size.unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()).size);
+    let color = ui.visuals().text_color();
+    let image = match crate::math::render(ui.ctx(), tex, false, em, color) {
+        Ok(image) => image,
+        Err(message) => {
+            // 畫不出來：照原文顯示（紅字），滑過去看原因
+            let shown = ui.label(RichText::new(format!("${tex}$")).color(ui.visuals().error_fg_color));
+            shown.on_hover_text(message.to_string());
+            return;
+        }
+    };
+    ui.add_space(2.0);
+    // 項目的高度就是行高：和旁邊的字一樣高，排版時才會上緣對齊，基線位置因此是已知的
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(image.size.x, line_height),
+        egui::Sense::click(),
+    );
+    // 實測比旁邊的字低一些（字型的上緣留白隨字級放大）：整體往上提
+    let baseline_y = rect.top() + text_ascent(ui, em, line_height) - MATH_LIFT * em;
+    let image_rect = egui::emath::GuiRounding::round_to_pixels(
+        egui::Rect::from_min_size(egui::pos2(rect.left(), baseline_y - image.baseline), image.size),
+        ui.pixels_per_point(),
+    );
+    paint_math(ui.painter(), &image, image_rect);
+    math_menu(&response, tex);
+    ui.add_space(2.0);
+}
+/// 把公式的圖畫在 rect。和一般圖片一樣用「帶貼圖的矩形」畫（不是直接丟網格）。
+fn paint_math(painter: &egui::Painter, image: &crate::math::MathImage, rect: egui::Rect) {
+    painter.add(egui::epaint::RectShape::filled(rect, egui::CornerRadius::ZERO, egui::Color32::WHITE).with_texture(image.texture.id(), image.uv));
+}
+
+/// 數學式的右鍵功能表：複製 LaTeX 原始碼。
+fn math_menu(response: &egui::Response, tex: &str) {
+    response.context_menu(|ui| {
+        if ui.button(t("複製 LaTeX 原始碼")).clicked() {
+            ui.ctx().copy_text(tex.to_owned());
+            ui.close();
         }
     });
 }
@@ -517,7 +666,11 @@ fn cell_job(ui: &egui::Ui, spans: &[Span], bold: bool, width: f32) -> egui::text
             format.color = link_color;
             format.underline = egui::Stroke::new(1.0, link_color);
         }
-        job.append(&s.text, 0.0, format);
+        if s.math {
+            job.append(&format!("${}$", s.text), 0.0, format);
+        } else {
+            job.append(&s.text, 0.0, format);
+        }
     }
     job
 }
@@ -547,7 +700,19 @@ fn md_table(
     // 每欄單行的寬度（取該欄所有儲存格最寬的）
     let font = egui::TextStyle::Body.resolve(ui.style());
     let natural_of = |ui: &egui::Ui, cell: &[Span]| -> f32 {
-        let text: String = cell.iter().map(|s| s.text.replace('\n', " ")).collect();
+        let text: String = cell
+            .iter()
+            .filter(|s| !s.math)
+            .map(|s| s.text.replace('\n', " "))
+            .collect();
+        // 數學式佔的寬度：畫出來的圖的寬度
+        let text_color = ui.visuals().text_color();
+        let formulas: f32 = cell
+            .iter()
+            .filter(|s| s.math)
+            .filter_map(|s| crate::math::render(ui.ctx(), &s.text, false, font.size, text_color).ok())
+            .map(|m| m.size.x + 4.0)
+            .sum();
         // 圖片佔的寬度：有寫 width 就用它，沒寫就讀圖片檔頭的真實寬度
         let images: f32 = cell
             .iter()
@@ -559,6 +724,7 @@ fn md_table(
             .size()
             .x
             + images
+            + formulas
     };
     let mut widths: Vec<f32> = (0..columns)
         .map(|c| {
@@ -610,10 +776,12 @@ fn md_table(
                 let origin = ui.cursor().min;
                 let background = ui.painter().add(egui::Shape::Noop);
                 let mut height = 18.0_f32;
+                // 儲存格內容上下留白：格線不會貼著字
+                const CELL_PAD_Y: f32 = 4.0;
                 for (c, cw) in cell_widths.iter().enumerate() {
                     let cell = cells.get(c).copied().unwrap_or(&[]);
-                    let top_left = egui::pos2(origin.x + cell_x[c], origin.y);
-                    if cell.iter().any(|s| s.image.is_some()) {
+                    let top_left = egui::pos2(origin.x + cell_x[c], origin.y + CELL_PAD_Y);
+                    if cell.iter().any(|s| s.image.is_some() || s.math) {
                         // 有圖片的儲存格：用行內的排法（圖與字接在一起、放不下就換行），寬度固定
                         let rect = egui::Rect::from_min_size(top_left, egui::vec2(*cw, 10_000.0));
                         let mut child = ui.new_child(
@@ -633,9 +801,19 @@ fn md_table(
                         ui.painter().galley(top_left, galley, egui::Color32::WHITE);
                     }
                 }
-                let (row_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(row_width, height), egui::Sense::hover());
-                if shaded {
+                let (row_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(row_width, height + 2.0 * CELL_PAD_Y),
+                    egui::Sense::hover(),
+                );
+                // 欄與欄之間的短直線：每一列各畫各的、上下不相連（橫向已經有斑馬紋區分）
+                let line = ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.7);
+                for x in cell_x.iter().skip(1) {
+                    let x = row_rect.left() + x - spacing / 2.0;
+                    ui.painter().line_segment(
+                        [egui::pos2(x, row_rect.top() + 3.0), egui::pos2(x, row_rect.bottom() - 3.0)],
+                        egui::Stroke::new(1.0, line),
+                    );
+                }                if shaded {
                     ui.painter().set(
                         background,
                         egui::Shape::rect_filled(
@@ -1065,6 +1243,24 @@ fn fence_language(lang: &str) -> Option<&'static crate::syntax::Language> {
         .into_iter()
         .find(|l| l.name.eq_ignore_ascii_case(word))
         .or_else(|| crate::syntax::language_for_name(word))
+        .or_else(|| {
+            // 圍欄常寫全名或別名（```powershell、```typescript、```csharp），換成對應的副檔名再找
+            let ext = match word.to_ascii_lowercase().as_str() {
+                "powershell" | "pwsh" | "shell" | "console" | "terminal" | "shellscript" => "sh",
+                "typescript" => "ts",
+                "javascript" | "node" => "js",
+                "python" | "python3" => "py",
+                "csharp" | "c#" => "cs",
+                "c++" => "cpp",
+                "golang" => "go",
+                "kotlin" => "kt",
+                "yaml" => "yml",
+                "xhtml" => "html",
+                "markdown" => "md",
+                _ => return None,
+            };
+            crate::syntax::language_for_name(&format!("x.{ext}"))
+        })
 }
 
 /// 把程式碼依語法上色，排成一份可以直接顯示的文字。

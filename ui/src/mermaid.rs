@@ -306,7 +306,7 @@ fn pump(state: &mut State, ctx: &egui::Context) {
 
 /// 取得一張 Mermaid 圖，大小配合 `max_width`（點；圖比這個寬就縮小，不放大）。
 /// 沒畫過的在背景畫，先回傳 `Busy`；畫好時會要求重畫。
-pub fn render(ctx: &egui::Context, code: &str, max_width: f32, look: Look) -> Drawn {
+pub fn render(ctx: &egui::Context, code: &str, max_width: f32, scale: f32, look: Look) -> Drawn {
     let ppp = ctx.pixels_per_point();
     STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -345,7 +345,7 @@ pub fn render(ctx: &egui::Context, code: &str, max_width: f32, look: Look) -> Dr
         };
 
         // 顯示大小換算成整數像素，再換回點：貼圖的像素和螢幕像素一一對應
-        let (w, h) = svg.size;
+        let (w, h) = (svg.size.0 * scale, svg.size.1 * scale);
         let fit = (max_width.max(1.0) / w).min(1.0);
         let mut px = (w * fit * ppp, h * fit * ppp);
         let too_big = (MAX_SIDE_PX / px.0).min(MAX_SIDE_PX / px.1).min(1.0);
@@ -446,11 +446,18 @@ fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// 放在原始碼前面的記號：表示這段是 DOT（Graphviz）而不是 Mermaid。圖的來源文字就是快取與複製用的鍵，
+/// 所以記號直接帶在文字裡，其餘流程（背景轉換、取樣、貼圖、複製）兩種圖完全共用。
+pub const DOT_PREFIX: &str = "\u{1}dot\n";
+
 /// Mermaid 文字轉 SVG。
 ///
 /// 前面加一行設定：標籤不用 HTML（`foreignObject`，resvg 不支援，流程圖的文字會整個消失）、
 /// 字型用編輯區的字型、連線上標籤的底色不透明（預設是半透明，線會從文字中間穿過去）。
 fn to_svg(engine: &Engine, code: &str, look: Look) -> Result<String, String> {
+    if let Some(dot) = code.strip_prefix(DOT_PREFIX) {
+        return dot_to_svg(engine, dot, look);
+    }
     let family = json_escape(&engine.family);
     let theme = if look.dark { "dark" } else { "default" };
     let bg = look.hex();
@@ -479,6 +486,57 @@ fn to_svg(engine: &Engine, code: &str, look: Look) -> Result<String, String> {
     Ok(make_edge_labels_opaque(&svg))
 }
 
+/// DOT（Graphviz）文字轉 SVG：用純 Rust 的 layout-rs 排版。它畫的顏色寫死是黑線白底，
+/// 這裡換成目前主題的前景色與預覽的底色，深色主題才看得見。
+fn dot_to_svg(engine: &Engine, code: &str, look: Look) -> Result<String, String> {
+    use layout::backends::svg::SVGWriter;
+    use layout::gv::{DotParser, GraphBuilder};
+    // 第三方排版程式：遇到沒想到的輸入而 panic，也只是這張圖畫不出來
+    let svg = std::panic::catch_unwind(|| -> Result<String, String> {
+        let graph = DotParser::new(code).process()?;
+        let mut builder = GraphBuilder::new();
+        builder.visit_graph(&graph);
+        let mut visual = builder.get();
+        let mut writer = SVGWriter::new();
+        visual.do_it(false, false, false, &mut writer);
+        Ok(writer.finalize())
+    })
+    .map_err(|_| "layout panicked".to_owned())??;
+    let (fg, node_fill) = if look.dark { ("#e0e0e0", look.hex()) } else { ("#000000", "#ffffff".to_owned()) };
+    // 深色主題：自己指定的淺色填色（例如 lightblue）配上淺色字會看不清楚，把填色往背景色混暗
+    let svg = if look.dark { darken_fills(&svg, look.bg) } else { svg };
+    Ok(svg
+        .replace("#000000ff", fg)
+        .replace("#ffffffff", &node_fill)
+        .replace("Times, serif", &format!("{}, sans-serif", engine.family))
+        .replace("</style>", &format!("text {{ fill: {fg}; }}\n</style>")))
+}
+/// 把 SVG 裡 `fill="#rrggbbaa"` 的顏色和背景色各取一半混合（白色與黑色不動，它們另外處理）。
+fn darken_fills(svg: &str, bg: [u8; 3]) -> String {
+    const KEY: &str = "fill=\"#";
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(at) = rest.find(KEY) {
+        let (head, tail) = rest.split_at(at + KEY.len());
+        out.push_str(head);
+        let hex: String = tail.chars().take(8).collect();
+        let parsed = (hex.len() == 8)
+            .then(|| (0..3).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)).collect::<Result<Vec<_>, _>>().ok())
+            .flatten();
+        match parsed {
+            Some(c) if c != [255, 255, 255] && c != [0, 0, 0] => {
+                for (i, v) in c.iter().enumerate() {
+                    out.push_str(&format!("{:02x}", ((u16::from(*v) + u16::from(bg[i])) / 2) as u8));
+                }
+                out.push_str(&hex[6..]);
+                rest = &tail[8..];
+            }
+            _ => rest = tail,
+        }
+    }
+    out.push_str(rest);
+    out
+}
 /// 連線上標籤的底色在樣式表裡寫死了 50% 不透明（流程圖是 `.edgeLabel rect`，狀態圖還有更具體的
 /// `.edgeLabel .label rect`），線會從文字中間透出來。把這些規則的不透明度改成 1。
 fn make_edge_labels_opaque(svg: &str) -> String {
@@ -603,6 +661,13 @@ mod tests {
     const FLOW: &str = "flowchart LR\n  A[開始] -->|傳送| B[結束]";
 
     #[test]
+    fn dark_theme_darkens_custom_fills_but_not_white_or_black() {
+        let svg = r##"<rect fill="#add8e6ff"/><rect fill="#ffffffff"/><rect fill="#000000ff"/><path fill="transparent"/>"##;
+        let out = darken_fills(svg, [0x10, 0x10, 0x10]);
+        assert!(out.contains("fill=\"#5e747bff\""), "{out}");
+        assert!(out.contains("fill=\"#ffffffff\"") && out.contains("fill=\"#000000ff\"") && out.contains("fill=\"transparent\""));
+    }
+    #[test]
     fn rendering_happens_in_the_background_and_ends_ready() {
         if engine().is_none() {
             return;
@@ -611,10 +676,10 @@ mod tests {
         let ctx = egui::Context::default();
         let look = Look::default();
         // 第一次呼叫不會等：先是「還在畫」
-        assert!(matches!(render(&ctx, FLOW, 600.0, look), Drawn::Busy(None)));
+        assert!(matches!(render(&ctx, FLOW, 600.0, 1.0, look), Drawn::Busy(None)));
         let started = std::time::Instant::now();
         let diagram = loop {
-            match render(&ctx, FLOW, 600.0, look) {
+            match render(&ctx, FLOW, 600.0, 1.0, look) {
                 Drawn::Ready(d) => break d,
                 Drawn::Failed(m) => panic!("畫失敗：{m}"),
                 Drawn::Busy(_) => {}
@@ -625,12 +690,12 @@ mod tests {
         assert!(diagram.size.x >= 1.0 && diagram.size.y >= 1.0);
         // 換外觀：新圖還沒好之前，先拿舊的頂著
         let dark = Look { dark: true, bg: [0, 0, 0] };
-        assert!(matches!(render(&ctx, FLOW, 600.0, dark), Drawn::Busy(Some(_))));
+        assert!(matches!(render(&ctx, FLOW, 600.0, 1.0, dark), Drawn::Busy(Some(_))));
         // 語法錯誤：背景轉換失敗，回報錯誤
         let bad = "這不是 mermaid";
         let started = std::time::Instant::now();
         loop {
-            match render(&ctx, bad, 600.0, look) {
+            match render(&ctx, bad, 600.0, 1.0, look) {
                 Drawn::Failed(_) => break,
                 Drawn::Ready(_) => panic!("不該畫得出來"),
                 Drawn::Busy(_) => {}

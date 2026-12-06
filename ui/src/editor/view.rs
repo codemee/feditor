@@ -591,7 +591,9 @@ impl EditorView<'_> {
                 let line = (target.floor().max(0.0) as usize).min(rows.lines.saturating_sub(1));
                 let (first, end) = (rows.first_row(line) as f32, rows.end_row(line) as f32);
                 let row = first + (target - line as f32).clamp(0.0, 1.0) * (end - first);
-                scroll.vertical_scroll_offset(row * row_h)
+                // 超過最底的位置要先夾住：交給捲動區自己夾，這一幀會先畫到超出內容的空白，下一幀才彈回來（抖動）
+                let furthest = (content_h - ui.available_height()).max(0.0);
+                scroll.vertical_scroll_offset((row * row_h).min(furthest))
             }
             None => scroll,
         };
