@@ -479,6 +479,26 @@ fn widget_id(uid: u64) -> egui::Id {
     egui::Id::unique(("terminal_widget", uid))
 }
 
+/// `--from` 的前綴：`[from 寄件人 #編號 to 收件者 #編號] `，放在 `items` 最前面。`from` 是 `None` 就原樣不動。
+/// 帶上收件者：對方（尤其是從背景常駐程序執行指令、環境變數 `FEDITOR_TERMINAL` 不可靠的 Codex）從
+/// 「to」就知道自己真正是哪個終端機，回覆時用 `--as` 指定。固定用英文 from／to，不隨介面語言變：收的一方常是程式。
+pub(crate) fn with_from_prefix(
+    items: &[crate::cli::SendItem],
+    from: Option<&(String, u64)>,
+    to_name: &str,
+    to_uid: u64,
+) -> Vec<crate::cli::SendItem> {
+    let mut items = items.to_vec();
+    if let Some((name, uid)) = from {
+        let prefix = format!("[from {name} #{uid} to {to_name} #{to_uid}] ");
+        match items.first_mut() {
+            Some(crate::cli::SendItem::Text(text)) => text.insert_str(0, &prefix),
+            _ => items.insert(0, crate::cli::SendItem::Text(prefix)),
+        }
+    }
+    items
+}
+
 /// `feditor terminal list` 的回覆：每行一個終端機，`#編號⇥名稱⇥資料夾`，依編號排序（資料夾不知道就空著）。
 pub(crate) fn format_terminal_list(
     mut entries: Vec<(u64, String, Option<std::path::PathBuf>)>,
@@ -635,6 +655,19 @@ impl App {
         paste: bool,
         delay: Option<std::time::Duration>,
     ) -> Result<(), String> {
+        self.send_to_terminal_from(name, items, None, paste, delay)
+    }
+
+    /// 同 [`Self::send_to_terminal_delayed`]，`from` 是（寄件人名稱, 編號）：有的話在內容最前面加上
+    /// `[from 寄件人 #編號 to 收件者 #編號] `（見 [`with_from_prefix`]）。
+    pub(crate) fn send_to_terminal_from(
+        &mut self,
+        name: Option<&str>,
+        items: &[crate::cli::SendItem],
+        from: Option<&(String, u64)>,
+        paste: bool,
+        delay: Option<std::time::Duration>,
+    ) -> Result<(), String> {
         let active_is_terminal = self.doc.terminal.is_some();
         let mut terminals = self.all_terminals_mut();
         let names: Vec<String> = terminals.iter().map(|t| t.name()).collect();
@@ -672,7 +705,9 @@ impl App {
             None if active_is_terminal => 0,
             None => return Err(format!("沒有指定終端機（用 -t 名稱）。{}", list())),
         };
-        terminals[index].send_input_delayed(items, paste, delay)
+        let target = &mut terminals[index];
+        let items = with_from_prefix(items, from, &target.name(), target.uid());
+        target.send_input_delayed(&items, paste, delay)
     }
 
     /// 識別編號為 `uid` 的終端機在哪個窗格的第幾個分頁（已經關掉了就是 `None`）。
@@ -897,7 +932,7 @@ impl App {
                     format!("找不到編號 #{id} 的終端機（可能已經關掉，或是在另一個 FEditor 視窗）")
                 });
         }
-        let mut items = request.items.clone();
+        let items = request.items.clone();
         let from = match request.from_uid {
             Some(uid) => Some(
                 self.all_terminals_mut()
@@ -911,15 +946,8 @@ impl App {
             ),
             None => None,
         };
-        if let Some(from) = from {
-            // 附上編號：對方回覆時用 `feditor terminal send -t #編號` 就能指到送出者，不必靠名稱
-            // 固定用英文 from，不隨介面語言變：收的一方常是程式，格式要穩定
-            let prefix = format!("[from {from} #{}] ", request.from_uid.unwrap_or(0));
-            match items.first_mut() {
-                Some(crate::cli::SendItem::Text(text)) => text.insert_str(0, &prefix),
-                _ => items.insert(0, crate::cli::SendItem::Text(prefix)),
-            }
-        }
+        // 前綴要等知道收件者是誰才組得出來（`[from A #3 to B #5] `），所以交給各個送出的分支
+        let from = from.map(|name| (name, request.from_uid.unwrap_or(0)));
         // 沒指定 --delay 就是 None：依貼上的文字長度自動決定（見 terminal::paste_delay）
         let delay = request.delay_ms.map(std::time::Duration::from_millis);
         let Some(new) = &request.new_terminal else {
@@ -928,9 +956,12 @@ impl App {
                 let mut terminals = self.all_terminals_mut();
                 let names: Vec<String> = terminals.iter().map(|t| t.name()).collect();
                 return match terminals.iter_mut().find(|t| t.uid() == id) {
-                    Some(terminal) => terminal
-                        .send_input_delayed(&items, request.paste, delay)
-                        .map(|()| String::new()),
+                    Some(terminal) => {
+                        let items = with_from_prefix(&items, from.as_ref(), &terminal.name(), id);
+                        terminal
+                            .send_input_delayed(&items, request.paste, delay)
+                            .map(|()| String::new())
+                    }
                     None if names.is_empty() => {
                         Err(format!("找不到編號 #{id} 的終端機。目前沒有終端機"))
                     }
@@ -941,7 +972,13 @@ impl App {
                 };
             }
             return self
-                .send_to_terminal_delayed(request.terminal.as_deref(), &items, request.paste, delay)
+                .send_to_terminal_from(
+                    request.terminal.as_deref(),
+                    &items,
+                    from.as_ref(),
+                    request.paste,
+                    delay,
+                )
                 .map(|()| String::new());
         };
         // 已經有同名的終端機：之後 `-t 名稱` 會分不清，不開
@@ -977,6 +1014,7 @@ impl App {
         }
         let name = terminal.name();
         if !items.is_empty() {
+            let items = with_from_prefix(&items, from.as_ref(), &name, uid);
             terminal.send_input_delayed(&items, request.paste, delay)?;
         }
         Ok(name)
@@ -2320,6 +2358,27 @@ mod tests {
     use super::*;
     use crate::settings::DEFAULT_TERMINAL_MIN_CONTRAST as MIN_CONTRAST;
     use alacritty_terminal::vte::ansi::Rgb;
+
+    #[test]
+    fn the_from_prefix_names_both_sender_and_receiver() {
+        use crate::cli::SendItem::{Key, Text};
+        let from = ("Dev".to_owned(), 3);
+        // 第一項是文字：前綴接在它前面
+        assert_eq!(
+            with_from_prefix(&[Text("hi".into()), Key("Enter".into())], Some(&from), "Review", 5),
+            vec![Text("[from Dev #3 to Review #5] hi".into()), Key("Enter".into())]
+        );
+        // 第一項不是文字（例如 -e 排在前面）：前綴自成一項放最前面
+        assert_eq!(
+            with_from_prefix(&[Key("Enter".into())], Some(&from), "Review", 5),
+            vec![Text("[from Dev #3 to Review #5] ".into()), Key("Enter".into())]
+        );
+        // 沒有 --from：原樣
+        assert_eq!(
+            with_from_prefix(&[Text("hi".into())], None, "Review", 5),
+            vec![Text("hi".into())]
+        );
+    }
 
     #[test]
     fn ime_stays_at_the_last_shown_cursor_while_the_app_redraws_with_the_cursor_hidden() {

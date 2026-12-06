@@ -79,7 +79,7 @@ pub const FROM_ENV: &str = "FEDITOR_TERMINAL";
 impl SendArgs {
     /// `--from` 時用環境變數 [`FROM_ENV`] 的值決定送出者；不是從 FEditor 的終端機執行的就回傳錯誤。沒有 `--from` 什麼也不做。
     pub fn resolve_from(&mut self, value: Option<&str>) -> Result<(), String> {
-        if !self.from {
+        if !self.from || self.from_uid.is_some() {
             return Ok(());
         }
         self.from_uid = Some(value.and_then(|v| v.trim().parse().ok()).ok_or_else(|| {
@@ -143,6 +143,8 @@ pub struct Args {
     pub instance: Option<String>,
     /// 要求某個子命令的說明（`feditor terminal send --help`）：直接是那段說明文字，印出來就結束。
     pub help_for: Option<&'static str>,
+    /// `feditor skill show`：印出內建的 Agent skill（`SKILL.md`）就結束。
+    pub skill_show: bool,
 }
 
 /// `--instance` 的值：英數、`-`、`_`，1 到 32 個字元。
@@ -170,6 +172,7 @@ fn parse_port(text: &str) -> Result<u16, String> {
 pub const USAGE: &str = "\
 用法：feditor [選項] [檔案[:行[:欄]]]…
       feditor terminal <子命令> …
+      feditor skill show
 
 選項：
   -n, --new-window   開新視窗，不交給已經開著的視窗
@@ -191,6 +194,9 @@ pub const USAGE: &str = "\
   feditor terminal list                  列出所有終端機（編號、名稱、資料夾）
   各子命令的說明：feditor terminal send --help（new、name、list 一樣）
   要開檔名剛好是 terminal 的檔案時，寫 ./terminal 或 -- terminal。
+
+給 AI 程式助理用的 skill：
+  feditor skill show                     印出這個版本內建的 skill（SKILL.md）
 ";
 
 /// `feditor terminal --help`：子命令一覽。
@@ -206,6 +212,15 @@ pub const TERMINAL_USAGE: &str = "\
 各子命令的說明：feditor terminal send --help（new、name、list 一樣）。
 終端機用名稱（-t 名稱）或識別編號（-t id:7）指定；FEditor 開的每個終端機都有環境變數
 FEDITOR_TERMINAL（它自己的編號）。--instance 名稱（或舊的 --port 埠）可以放在最前面或任何選項之間。
+";
+
+pub const SKILL_USAGE: &str = "\
+用法：feditor skill show
+
+  show    印出這個版本內建的 Agent skill（SKILL.md，內容是怎麼用 feditor terminal 操作終端機）
+
+給 AI 程式助理讀：已安裝的 skill 版本比 feditor --version 舊、或根本沒裝時，執行 feditor skill show
+就能拿到和這個版本相符的內容。安裝到助理：設定 → Skill 頁。
 ";
 
 pub const SEND_USAGE: &str = "\
@@ -229,9 +244,11 @@ pub const SEND_USAGE: &str = "\
   -f, --file 檔案      把檔案的內容當成文字送（最後一個換行去掉）
   --stdin               從標準輸入讀文字（最後一個換行去掉），
                         例如 Get-Content 檔案 -Raw | feditor terminal send --stdin --paste -e
-  --from                在送出的內容最前面加上「[from 終端機名稱 #編號] 」（固定是英文 from，不隨語言變），
-                        讓對方知道是誰送的、怎麼回覆。只能在 FEditor 的終端機裡用
-                        （靠環境變數 FEDITOR_TERMINAL 認出自己）
+  --from                在送出的內容最前面加上「[from 寄件人 #編號 to 收件者 #編號] 」（固定是英文 from／to，
+                        不隨語言變），讓對方知道是誰送的、怎麼回覆，也知道自己是哪個終端機（to 那個編號）。
+                        只能在 FEditor 的終端機裡用（靠環境變數 FEDITOR_TERMINAL 認出自己）
+  --as 編號             明確指定寄件人（7、id:7 或 \"#7\"），同時等於 --from，不看 FEDITOR_TERMINAL。
+                        回覆時用收到的訊息裡「to」那個編號，例如 --as id:5
   --instance 名稱       和其他 FEditor 溝通用的執行個體名稱（--port 埠 是舊的寫法）
 
 文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
@@ -373,6 +390,12 @@ fn parse_with(
         parse_terminal(&mut args, &mut out)?;
         return Ok(out);
     }
+    // `feditor skill …`：同樣一律是子命令（要開叫 skill 的檔案寫 ./skill）
+    if args.peek().is_some_and(|a| a == "skill") {
+        args.next();
+        parse_skill(&mut args, &mut out)?;
+        return Ok(out);
+    }
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         if !only_files && text.starts_with('-') && text.len() > 1 {
@@ -395,6 +418,41 @@ fn parse_with(
             .push(split_position(&PathBuf::from(&arg), &exists));
     }
     Ok(out)
+}
+
+/// `feditor skill` 後面：目前只有 `show`。沒有子命令或 `-h`／`--help`／`help` 是顯示說明。
+fn parse_skill(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<(), String> {
+    let Some(sub) = args.next() else {
+        out.help_for = Some(SKILL_USAGE);
+        return Ok(());
+    };
+    match sub.to_str() {
+        Some("show") => {
+            // `feditor skill show --help`：顯示說明，不印 skill
+            if let Some(extra) = args.next() {
+                return match extra.to_str() {
+                    Some("-h" | "--help") => {
+                        out.help_for = Some(SKILL_USAGE);
+                        Ok(())
+                    }
+                    _ => Err(format!("skill show 不接受參數：{}", extra.to_string_lossy())),
+                };
+            }
+            out.skill_show = true;
+            Ok(())
+        }
+        Some("-h" | "--help" | "help") => {
+            out.help_for = Some(SKILL_USAGE);
+            Ok(())
+        }
+        _ => Err(format!(
+            "skill 沒有這個子命令：{}（可用：show；feditor skill --help 有說明）",
+            sub.to_string_lossy()
+        )),
+    }
 }
 
 /// `feditor terminal` 後面：子命令（`send`、`new`、`name`、`list`）。沒有子命令或 `-h`／`--help`／`help` 是顯示一覽。
@@ -565,6 +623,14 @@ fn parse_send(
                 new.as_mut().expect("new_mode").cwd = Some(PathBuf::from(dir));
             }
             "--from" => send.from = true,
+            // `--as id:5`：明確指定寄件人（回覆時用訊息裡「to」那個編號），不看 FEDITOR_TERMINAL
+            "--as" => {
+                let who = value(&text)?;
+                send.from_uid = Some(parse_terminal_id(&who).ok_or_else(|| {
+                    format!("--as 後面要接終端機編號（7、id:7 或 \"#7\"），不是 {who}")
+                })?);
+                send.from = true;
+            }
             "--text" => send.items.push(SendItem::Text(value(&text)?)),
             "-k" | "--key" => {
                 let key = value(&text)?;
@@ -1147,6 +1213,35 @@ mod tests {
         let mut plain = run(&["terminal", "send", "hi"], &[]).unwrap().send.unwrap();
         plain.resolve_from(None).unwrap();
         assert_eq!(plain.from_uid, None);
+    }
+
+    #[test]
+    fn skill_show_is_a_subcommand_and_everything_else_is_help_or_an_error() {
+        assert!(run(&["skill", "show"], &[]).unwrap().skill_show);
+        assert!(run(&["--instance", "t", "skill", "show"], &[]).unwrap().skill_show);
+        assert_eq!(run(&["skill"], &[]).unwrap().help_for, Some(SKILL_USAGE));
+        assert_eq!(run(&["skill", "--help"], &[]).unwrap().help_for, Some(SKILL_USAGE));
+        let help = run(&["skill", "show", "-h"], &[]).unwrap();
+        assert!(!help.skill_show && help.help_for == Some(SKILL_USAGE));
+        assert!(run(&["skill", "nope"], &[]).is_err());
+        assert!(run(&["skill", "show", "x"], &[]).is_err());
+        // 叫 skill 的檔案要寫 ./skill；其他參數照常當檔名
+        assert!(!run(&["./skill"], &["./skill"]).unwrap().skill_show);
+    }
+
+    #[test]
+    fn as_names_the_sender_explicitly_and_wins_over_the_environment() {
+        let parse = |id: &str| run(&["terminal", "send", "--as", id, "hi"], &[]).map(|p| p.send.unwrap());
+        for id in ["5", "id:5", "#5"] {
+            let mut send = parse(id).unwrap();
+            assert!(send.from, "--as 就是 --from");
+            assert_eq!(send.from_uid, Some(5));
+            // 環境變數是舊的也不理它
+            send.resolve_from(Some("2")).unwrap();
+            assert_eq!(send.from_uid, Some(5));
+        }
+        assert!(parse("abc").is_err());
+        assert!(run(&["terminal", "send", "hi", "--as"], &[]).is_err());
     }
 
     #[test]

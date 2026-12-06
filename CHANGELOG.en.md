@@ -2,6 +2,12 @@
 
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **The `--from` prefix now names the receiver: `[from SENDER #3 to RECEIVER #5] `**, so an agent that receives a message learns which terminal it really is in (Codex runs commands through a background daemon, so `FEDITOR_TERMINAL` can be stale). New `--as ID` names the sender explicitly (implies `--from`, ignores the environment variable); use the `to` id when replying. Skill and docs updated.
+- **`feditor skill show` and a Skill version field**: `show` prints the skill bundled with this version, so an agent with none or an old one can read the current content itself; `SKILL.md` now has `metadata.version` in its header and states the version in the text, so an agent can compare it with `feditor --version` (a test fails if the version is not bumped at release).
+
 ## [0.14.2] - 2026-12-06
 
 ### Changed

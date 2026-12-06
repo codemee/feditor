@@ -101,7 +101,7 @@ macOS 的 Finder 是用 Apple Event 送路徑，程式直接呼叫 `parse_target
                  resolve_inputs：--stdin／--file 換成文字
 3. single_instance::send   組成協定文字，連到埠，等回覆
 4. 連線執行緒    讀成 SendRequest，丟進通道，喚醒畫面，等回覆（最多 8 秒）
-5. handle_send   a. from_uid 找到名稱 → 在內容最前面插入 "[from 開發 #3] "
+5. handle_send   a. from_uid 找到名稱 → 在內容最前面插入 "[from 開發 #3 to 審查 #5] "（收件者找到之後才組得出來）
                  b. 依 -t（名稱，或 #編號）找到目的地（或先開新終端機）
                  c. send_input：shell 還沒開起來就先收在 pending_input
 6. 回覆          OK（或 OK⇥名稱、ERR⇥原因）→ 用戶端印出名稱或錯誤、設結束碼
@@ -133,7 +133,7 @@ FEditor 開每個終端機時設定兩個環境變數（`terminal.rs` 的 `spawn
 | `FEDITOR_TERMINAL` | 這個終端機的 uid | `--from` 認出送出者 |
 | `FEDITOR_PORT` | 這個 FEditor 用的埠 | 裡面下的 `feditor` 指令找到同一個 FEditor |
 
-**前綴格式固定是 `[from 名稱 #編號] `**，不隨介面語言變：收的一方常常是程式（Claude Code），格式穩定才好解析，也方便它用編號回覆。
+**前綴格式固定是 `[from 寄件人 #編號 to 收件者 #編號] `**，不隨介面語言變：收的一方常常是程式（Claude Code），格式穩定才好解析，也方便它用編號回覆。**帶上 `to`** 是因為 Codex 這類 Agent 的指令由背景常駐程序執行，環境變數 `FEDITOR_TERMINAL` 可能是舊值（例如別的終端機）；收件者那個編號是 FEditor 在送進去時才決定的，一定是對方真正所在的終端機。回覆時用 `--as id:5`（`to` 那個編號）明確指定寄件人，不再依賴環境變數。
 
 ## 6. 埠的決定與測試
 

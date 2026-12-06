@@ -11581,6 +11581,11 @@ fn main() -> eframe::Result {
         cli_print(false, &format!("feditor {}\n", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
+    // `feditor skill show`：印出內建的 Agent skill，給助理讀（和這個版本相符）
+    if args.skill_show {
+        cli_print(false, agent_skill::SKILL_MD);
+        return Ok(());
+    }
     // `feditor terminal …`：把要求（送文字按鍵、開新終端機、查名稱、列清單）交給執行中的 FEditor 就結束，不開視窗
     if let Some(mut send) = args.send {
         let what = if send.lookup {

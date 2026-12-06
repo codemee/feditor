@@ -154,6 +154,33 @@ pub fn remove(skills_dir: &Path) -> Result<bool, String> {
 mod tests {
     use super::*;
 
+    /// SKILL.md 檔頭 `metadata:` 底下的 `version: "x.y.z"`。
+    fn skill_version() -> String {
+        SKILL_MD
+            .lines()
+            .take(10)
+            .find_map(|l| l.trim().strip_prefix("version:"))
+            .map(|v| v.trim().trim_matches('"').to_owned())
+            .expect("SKILL.md 檔頭要有 metadata.version")
+    }
+
+    fn parts(v: &str) -> Vec<u32> {
+        v.split('.').map(|n| n.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn the_skill_version_is_declared_and_never_older_than_the_program() {
+        let v = skill_version();
+        // 發布時程式版本號會變，skill 的版本跟著改（沒改這個測試就失敗），助理才看得出自己讀到的是舊的
+        assert!(
+            parts(&v) >= parts(env!("CARGO_PKG_VERSION")),
+            "SKILL.md 的 metadata.version（{v}）比程式（{}）舊，發布前要一起更新",
+            env!("CARGO_PKG_VERSION")
+        );
+        // 內文也寫了同一個版本號（助理讀內文時看得到）
+        assert!(SKILL_MD.contains(&format!("This skill is version {v}")), "內文的版本號要和檔頭一致");
+    }
+
     #[test]
     fn the_bundled_skill_has_the_right_name_and_mentions_every_subcommand() {
         assert!(is_ours(SKILL_MD));

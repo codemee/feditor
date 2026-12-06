@@ -36,7 +36,8 @@ You can also open files from the command line (`feditor path/to/file`; when the 
 | Option | Description |
 |---|---|
 | `-t NAME`, `--terminal NAME` | The terminal's name: the first part of its tab label, the default "Terminal 2" or the name you gave it (case-insensitive; a default name can also be written as just the number `2`). **Writing `id:7` means an id** (`#7` works too, but `#` starts a comment in PowerShell and bash, so it has to be written `-t "#7"`; `id:7` needs no quotes): ids are unique and do not change when a terminal is renamed; get one from the `--from` prefix, `terminal list` or the `FEDITOR_TERMINAL` environment variable. Without it, the current terminal is used, or the only one if there is just one |
-| `--from` | Prefix the content with `[from NAME #ID] ` so the receiver knows who sent it and how to reply. Only works inside a FEditor terminal (it recognises itself through the `FEDITOR_TERMINAL` environment variable). Always the English word `from`, whatever the interface language |
+| `--from` | Prefix the content with `[from SENDER #ID to RECEIVER #ID] ` so the receiver knows who sent it, how to reply, and which terminal it is itself (the `to` id). Only works inside a FEditor terminal (it recognises itself through the `FEDITOR_TERMINAL` environment variable). Always the English words `from` and `to`, whatever the interface language |
+| `--as ID` | Name the sender explicitly (`7`, `id:7` or `"#7"`); implies `--from` and ignores `FEDITOR_TERMINAL`. When replying, use the `to` id of the message you received, for example `--as id:5` |
 | plain text, `--text TEXT` | Typed in as is; no Enter is appended (use `--text` when the text starts with `-`) |
 | `-k KEY`, `--key KEY` | Send a key: `Enter`, `Esc`, `Tab`, `Space`, `Backspace`, `Delete`, `Up` / `Down` / `Left` / `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1`-`F12`, letters and digits, optionally with `Ctrl+`, `Shift+`, `Alt+` (for example `Ctrl+C`) |
 | `-e`, `--enter` | Send Enter, the same as `-k Enter` |
@@ -74,7 +75,7 @@ feditor terminal new Server -d ~/code/app --text "cargo run" -e   # open it and 
 
 ```text
 A: feditor terminal send --from -t Review "look at src/main.rs" --paste -e
-                    ↓  B receives: [from Dev #3] look at src/main.rs
+                    ↓  B receives: [from Dev #3 to Review #5] look at src/main.rs
 B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by id, no need to know the name
 ```
 
@@ -82,7 +83,8 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 |---|---|
 | `feditor terminal name ID` | Look up a terminal's **current name** from its id (up to date even after a rename), for example to find out who `#3` is. For yourself: `feditor terminal name $FEDITOR_TERMINAL` (`$env:FEDITOR_TERMINAL` in PowerShell). Fails if no terminal has that id |
 | `feditor terminal list` | List all terminals, one per line: `#id`, name, current folder (tab-separated) |
-| `feditor --port PORT` | The port used to talk to other FEditors (1024–65535). Use it to run two FEditors side by side without interference (for example a test build and the release); works in every mode, put it first. The `FEDITOR_PORT` environment variable does the same. Terminals opened by FEditor carry it, so `feditor` commands run inside them find the same FEditor automatically |
+| `feditor --instance NAME` | The instance name (letters, digits, `-`, `_`; default `default`). Use a different name per FEditor to run two side by side without interference (for example a test build and the release); works in every mode, put it first. The `FEDITOR_INSTANCE` environment variable does the same. Terminals opened by FEditor carry it, so `feditor` commands run inside them find the same FEditor automatically. The legacy `--port N` still works and equals `--instance port-N` |
+| `feditor skill show` | Print the skill (`SKILL.md`) bundled with this version. When an agent finds its installed skill older than `feditor --version`, or has none, this gives it the content that matches the installed FEditor |
 
 **Teaching AI coding agents these commands**: the "Skill" page of the settings panel installs the `feditor-terminal` skill into an AI coding agent, so that you can simply tell it "run codex in terminal 1" and it knows how to use `feditor terminal`.
 
@@ -94,7 +96,7 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 
 After installing, restart the agent (or start a new conversation) so it loads the skill.
 
-> Limits: `FEDITOR_TERMINAL` only exists in terminals **opened after** this change (restart an existing shell); environment variables may not survive ssh or WSL; with several FEditor windows (`-n`), only the one holding the port receives commands. For the protocol and transport details see [Command line and single-instance communication](docs/cli-ipc.en.md).
+> Limits: `FEDITOR_TERMINAL` only exists in terminals **opened after** this change (restart an existing shell); environment variables may not survive ssh or WSL; with several FEditor windows (`-n`), only the first one (the one holding the socket) receives commands. For the protocol and transport details see [Command line and single-instance communication](docs/cli-ipc.en.md).
 
 ## Basics
 

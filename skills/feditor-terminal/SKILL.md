@@ -1,6 +1,8 @@
 ---
 name: feditor-terminal
-description: Control the terminals inside a running FEditor window with the `feditor terminal` CLI — list terminals, open a new one, type text or keys into another terminal (for example another coding agent), and reply to a terminal that messaged you. Use when the user asks you to run something in, send something to, or talk to another FEditor terminal, or when your input starts with "[from NAME #ID]".
+description: Control the terminals inside a running FEditor window with the `feditor terminal` CLI — list terminals, open a new one, type text or keys into another terminal (for example another coding agent), and reply to a terminal that messaged you. Use when the user asks you to run something in, send something to, or talk to another FEditor terminal, or when your input starts with "[from NAME #ID to NAME #ID]".
+metadata:
+  version: "0.14.3"
 ---
 
 # FEditor terminal control
@@ -11,6 +13,9 @@ FEditor is a text editor with built-in terminals. The `feditor terminal` command
 Check it is available: `feditor --version`. If the command is missing, tell the user to turn on
 *Settings → Interface → Terminal command → Add feditor command*.
 
+This skill is version 0.14.3 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
+here does not work as described, run `feditor skill show` to read the skill that matches the installed FEditor.
+
 ## Commands
 
 | Command | What it does |
@@ -19,6 +24,7 @@ Check it is available: `feditor --version`. If the command is missing, tell the 
 | `feditor terminal new [NAME] [options]` | Open a new terminal; prints its name |
 | `feditor terminal send [options] [TEXT]…` | Type text / keys into a terminal |
 | `feditor terminal name ID` | Look up the current name of terminal `ID` |
+| `feditor skill show` | Print the skill that matches the installed FEditor (this document) |
 
 Per-command help: `feditor terminal send --help` (also `new`, `name`, `list`).
 
@@ -46,7 +52,8 @@ Every terminal FEditor starts has `FEDITOR_TERMINAL` set to its own id
 | `--delay MS` | Fixed wait between a `--paste` text and the following key. **Normally omit it**: by default the wait scales with the text length (200 ms + 1.5 ms per character) |
 | `-f`, `--file FILE` | Send a file's content as text |
 | `--stdin` | Read the text from standard input |
-| `--from` | Prefix the text with `[from NAME #ID] ` so the receiver knows who wrote and how to reply (only works inside a FEditor terminal) |
+| `--from` | Prefix the text with `[from SENDER #ID to RECEIVER #ID] ` so the receiver knows who wrote, how to reply and which terminal it is itself (only works inside a FEditor terminal) |
+| `--as ID` | Name the sender explicitly (`id:5`); implies `--from` and ignores `$FEDITOR_TERMINAL`. **Use it when replying**, with the `to` id of the message you received |
 | `--instance NAME` | Talk to a FEditor started with a different instance name (only for testing; default `default`; `--port N` is the legacy form) |
 
 Text and keys are sent in command-line order, so **`-e` goes AFTER the text**: with `-e` first, Enter is sent
@@ -82,10 +89,10 @@ feditor terminal send -t id:7 --paste -f task.md -e
 
 ## Replying to a message
 
-A message that starts with `[from NAME #7]` was sent by terminal `#7`. Reply with:
+A message that starts with `[from NAME #7 to NAME2 #5]` was sent by terminal `#7` to you, and **you are terminal `#5`** (remember it and keep using it). Reply with `--as` set to your own id, so it does not depend on `$FEDITOR_TERMINAL`:
 
 ```bash
-feditor terminal send --from -t id:7 --paste "Done, see the diff in src/main.rs." -e
+feditor terminal send --as id:5 -t id:7 --paste "Done, see the diff in src/main.rs." -e
 ```
 
 Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal list` to see all terminals.
@@ -100,7 +107,9 @@ Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal
   longer), so you do not need `--delay`; use it only to force a fixed wait.
 - `$FEDITOR_TERMINAL` can be stale inside agents that run commands through a background daemon (Codex does:
   commands inherit the environment of the terminal that first started the daemon), so `--from` may name the wrong
-  sender. If it differs from the terminal you were started in, check `feditor terminal list` (match the folder/name).
+  sender. Once a message has told you who you are (`to ... #5`), always reply with `--as id:5`. Before you have
+  heard from anyone, `--from` is only as reliable as `$FEDITOR_TERMINAL`: if it differs from the terminal you were
+  started in, check `feditor terminal list` (match the folder/name) and use `--as` with the id you worked out.
 - Run `feditor terminal list` first if you are unsure which terminals exist; never guess an id.
 - This only reaches terminals of the FEditor instance on the same machine and instance name; errors such as
   "terminal not found" list the terminals that do exist.

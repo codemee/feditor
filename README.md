@@ -25,7 +25,8 @@
 | 選項 | 說明 |
 |---|---|
 | `-t 名稱`、`--terminal 名稱` | 終端機的名稱：分頁標籤最前面那段，預設的「終端機 2」或自己取的名字（不分大小寫；預設名稱也可以只寫編號 `2`）。**寫成 `id:7` 是識別編號**（`#7` 也可以，但 `#` 在 PowerShell、bash 裡是註解，要寫成 `-t "#7"`；`id:7` 不用加引號）：編號不會重複、改名也不變，從 `--from` 的前綴、`terminal list` 或環境變數 `FEDITOR_TERMINAL` 取得。沒指定時用目前的終端機；只有一個終端機時就是它 |
-| `--from` | 在送出的內容最前面加上 `[from 名稱 #編號] `，讓收的一方知道是誰送的、怎麼回覆。只能在 FEditor 的終端機裡用（靠環境變數 `FEDITOR_TERMINAL` 認出自己）。固定是英文 `from`，不隨介面語言變 |
+| `--from` | 在送出的內容最前面加上 `[from 寄件人 #編號 to 收件者 #編號] `，讓收的一方知道是誰送的、怎麼回覆，也知道自己是哪個終端機（`to` 那個編號）。只能在 FEditor 的終端機裡用（靠環境變數 `FEDITOR_TERMINAL` 認出自己）。固定是英文 `from`、`to`，不隨介面語言變 |
+| `--as 編號` | 明確指定寄件人（`7`、`id:7` 或 `"#7"`），同時等於 `--from`，不看 `FEDITOR_TERMINAL`。回覆時用收到的訊息裡 `to` 那個編號，例如 `--as id:5` |
 | 直接寫文字、`--text 文字` | 當成打字送進去，不會自動補 Enter（文字以 `-` 開頭時用 `--text`） |
 | `-k 按鍵`、`--key 按鍵` | 送一個按鍵：`Enter`、`Esc`、`Tab`、`Space`、`Backspace`、`Delete`、`Up`／`Down`／`Left`／`Right`、`Home`、`End`、`PageUp`、`PageDown`、`F1`～`F12`、字母數字，可加 `Ctrl+`、`Shift+`、`Alt+`（例如 `Ctrl+C`） |
 | `-e`、`--enter` | 送 Enter，等於 `-k Enter` |
@@ -63,7 +64,7 @@ feditor terminal new 伺服器 -d ~/code/app --text "cargo run" -e   # 開好就
 
 ```text
 A：feditor terminal send --from -t 審查 "請看 src/main.rs" --paste -e
-                    ↓  B 收到：[from 開發 #3] 請看 src/main.rs
+                    ↓  B 收到：[from 開發 #3 to 審查 #5] 請看 src/main.rs
 B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用編號回覆，不必知道對方叫什麼
 ```
 
@@ -71,7 +72,8 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 |---|---|
 | `feditor terminal name 編號` | 用編號反查終端機**現在的名稱**（改過名也是最新的），例如想知道 `#3` 是誰。查自己：`feditor terminal name $FEDITOR_TERMINAL`（PowerShell 是 `$env:FEDITOR_TERMINAL`）。找不到那個編號會失敗 |
 | `feditor terminal list` | 列出所有終端機，每行一個：`#編號`、名稱、目前資料夾（用 Tab 分隔） |
-| `feditor --port 埠` | 和別的 FEditor 溝通用的埠（1024–65535）。要同時開兩個互不干擾的 FEditor（例如測試版和正式版）時使用；所有模式都適用，放在最前面。也可以用環境變數 `FEDITOR_PORT`。FEditor 開的終端機會帶著它，所以在裡面下的 `feditor` 指令會自動找到同一個 FEditor |
+| `feditor --instance 名稱` | 執行個體名稱（英數、`-`、`_`，預設 `default`）。要同時開兩個互不干擾的 FEditor（例如測試版和正式版）時各用一個名稱；所有模式都適用，放在最前面。也可以用環境變數 `FEDITOR_INSTANCE`。FEditor 開的終端機會帶著它，所以在裡面下的 `feditor` 指令會自動找到同一個 FEditor。舊的 `--port 埠` 仍可用，等於 `--instance port-埠` |
+| `feditor skill show` | 印出這個版本內建的 skill（`SKILL.md`）。助理發現已安裝的 skill 比 `feditor --version` 舊、或根本沒裝時，執行它就能讀到和這個版本相符的內容 |
 
 **讓 AI 程式助理學會這些指令**：設定面板的「Skill」頁可以把 `feditor-terminal` skill 安裝到 AI 程式助理，之後只要對它說「在終端機 1 執行 codex」，它就知道怎麼用 `feditor terminal`。
 
@@ -83,7 +85,7 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 
 安裝後，助理要重新啟動（或開新的對話）才會載入。
 
-> 限制：`FEDITOR_TERMINAL` 只有**這次新開**的終端機才有，已經開著的 shell 要重開；用 ssh 或 WSL 進去的環境變數不一定帶得過去；同時開了好幾個 FEditor 視窗（`-n`）時，只有佔住埠的那一個收得到指令。協定與傳輸方式的細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
+> 限制：`FEDITOR_TERMINAL` 只有**這次新開**的終端機才有，已經開著的 shell 要重開；用 ssh 或 WSL 進去的環境變數不一定帶得過去；同時開了好幾個 FEditor 視窗（`-n`）時，只有第一個（佔住 socket 的）收得到指令。協定與傳輸方式的細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
 
 ## 基本操作
 
