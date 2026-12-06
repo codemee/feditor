@@ -36,19 +36,23 @@
 Codex 的畫面（TUI）只是前端，真正執行 session 與指令的是 app-server。TUI 啟動時有兩種接法：
 
 ```
- 內嵌（Embedded）                       共用 daemon（LocalDaemon，預設）
+【內嵌 Embedded】每個視窗自己帶一個 app-server
 
- ┌─ 終端機 #3 ─────────┐               ┌─ 終端機 #3 ─┐   ┌─ 終端機 #5 ─┐
- │ codex TUI           │               │ codex TUI   │   │ codex TUI   │
- │  └ app-server（同行程）│               └──────┬──────┘   └──────┬──────┘
- │     └ 指令           │                      │ Unix socket      │
- └─────────────────────┘                      └────────┬─────────┘
- 指令繼承 TUI 自己的環境                        ┌────────▼─────────────────┐
- → FEDITOR_TERMINAL 正確                       │ 背景 daemon（獨立行程）    │
-                                              │  └ 所有視窗的指令在這裡執行 │
-                                              └──────────────────────────┘
-                                              指令繼承 daemon 啟動時的環境
-                                              → 可能是別的終端機的
+  終端機 #3
+  └─ codex TUI + app-server（同一個行程）
+     └─ 指令：繼承 #3 自己的環境 → FEDITOR_TERMINAL 正確
+
+  終端機 #5
+  └─ codex TUI + app-server（同一個行程）
+     └─ 指令：繼承 #5 自己的環境 → FEDITOR_TERMINAL 正確
+
+【共用 daemon（LocalDaemon，預設）】所有視窗連到同一個背景行程
+
+  終端機 #3 ── codex TUI ──┐
+                           ├── Unix socket ──> 背景 daemon（獨立行程）
+  終端機 #5 ── codex TUI ──┘                    └─ 所有視窗的指令都在這裡執行
+                                                   繼承 daemon 啟動時的環境
+                                                   → 可能是別的終端機的
 ```
 
 - **預設是共用 daemon**：功能 `daemon_auto_start` 預設開啟，TUI 啟動時會去連（沒有就啟動）。
@@ -102,14 +106,17 @@ Codex 的畫面（TUI）只是前端，真正執行 session 與指令的是 app-
 TUI 開新的 thread（對話）時，會把命令列 `-c` 設定裡的 `shell_environment_policy` 一起交給 daemon（`ThreadStartParams.config`；resume 與 fork 也一樣）。daemon 把它當成這個 thread 的命令列覆寫，併進設定。
 
 ```
- codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5'
-   │
-   ▼  TUI 開 thread：thread/start { config: { shell_environment_policy: { set: {…} } } }
- daemon：只對這個 thread 把 FEDITOR_TERMINAL=5 套進 create_env 的第 4 步
-   │
-   ▼
- 這個 thread 的 !指令、shell 工具  →  $env:FEDITOR_TERMINAL = 5   ✔
- 其他 thread（別的終端機）          →  各自的值，互不影響
+1. codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5'
+   ↓
+2. TUI 開 thread：
+   thread/start { config: { shell_environment_policy: { set: {…} } } }
+   ↓
+3. daemon 只對這個 thread 把 FEDITOR_TERMINAL=5 套進 create_env 的第 4 步
+   ↓
+4. 這個 thread 的 !指令、shell 工具
+   → $env:FEDITOR_TERMINAL = 5
+5. 其他 thread（別的終端機）
+   → 各自的值，互不影響
 ```
 
 寫法的重點：

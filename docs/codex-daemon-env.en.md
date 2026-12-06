@@ -36,22 +36,24 @@ When you run Codex in a FEditor terminal, the commands Codex runs (including `!`
 The Codex screen (TUI) is only a front end; the app-server is what runs the session and the commands. The TUI can attach in two ways:
 
 ```
- Embedded                               Shared daemon (LocalDaemon, the default)
+[Embedded] every window carries its own app-server
 
- ┌─ terminal #3 ───────┐               ┌─ terminal #3 ┐   ┌─ terminal #5 ┐
- │ codex TUI           │               │ codex TUI    │   │ codex TUI    │
- │  └ app-server       │               └──────┬───────┘   └──────┬───────┘
- │    (same process)   │                      │ Unix socket      │
- │     └ commands      │                      └────────┬─────────┘
- └─────────────────────┘                      ┌────────▼─────────────────┐
- commands inherit the TUI's own env           │ background daemon        │
- → FEDITOR_TERMINAL is right                  │ (separate process)       │
-                                              │  └ every window's        │
-                                              │    commands run here     │
-                                              └──────────────────────────┘
-                                              commands inherit the env the
-                                              daemon had when it started
-                                              → possibly another terminal's
+  terminal #3
+  └─ codex TUI + app-server (same process)
+     └─ commands: inherit #3's own env -> FEDITOR_TERMINAL is right
+
+  terminal #5
+  └─ codex TUI + app-server (same process)
+     └─ commands: inherit #5's own env -> FEDITOR_TERMINAL is right
+
+[Shared daemon (LocalDaemon, the default)] all windows connect to one background process
+
+  terminal #3 -- codex TUI --+
+                             +-- Unix socket --> background daemon (separate process)
+  terminal #5 -- codex TUI --+                    └─ every window's commands run here
+                                                     they inherit the env the daemon
+                                                     had when it started
+                                                     -> possibly another terminal's
 ```
 
 - **The default is the shared daemon**: the `daemon_auto_start` feature is on by default; the TUI connects to it (starting it if needed).
@@ -105,14 +107,17 @@ So by default nothing is filtered: `FEDITOR_*` is passed through untouched, and 
 When the TUI opens a new thread (conversation) it also sends the `shell_environment_policy` from the command-line `-c` settings to the daemon (`ThreadStartParams.config`; resume and fork do the same). The daemon treats it as a command-line override for that thread and merges it into the configuration.
 
 ```
- codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5'
-   │
-   ▼  TUI opens a thread: thread/start { config: { shell_environment_policy: { set: {…} } } }
- daemon: applies FEDITOR_TERMINAL=5 in step 4 of create_env for this thread only
-   │
-   ▼
- this thread's !commands and shell tool  →  $env:FEDITOR_TERMINAL = 5   ✔
- other threads (other terminals)         →  their own values, unaffected
+1. codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5'
+   ↓
+2. TUI opens a thread:
+   thread/start { config: { shell_environment_policy: { set: {…} } } }
+   ↓
+3. daemon applies FEDITOR_TERMINAL=5 in step 4 of create_env for this thread only
+   ↓
+4. this thread's !commands and shell tool
+   → $env:FEDITOR_TERMINAL = 5
+5. other threads (other terminals)
+   → their own values, unaffected
 ```
 
 Things to get right:
