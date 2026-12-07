@@ -154,11 +154,11 @@ The **eye** button on the toolbar opens a preview pane to the right of the curre
 | Markdown (`.md`) | Headings, bold / italic, links, lists, quotes, code blocks, tables, local images; of the HTML only `<kbd>`, `<picture>` / `<img>` (picking the image for the light or dark theme) and `<br>` are understood |
 | CSV, TSV | A table with draggable column widths |
 | JSON, TOML, YAML | A collapsible tree; on a syntax error, the line and column of the error |
-| SVG | The drawing itself, updated as you edit |
+| SVG | The drawing itself, updated as you edit; scales with the preview font size (Ctrl +/−, Ctrl+wheel), scroll when zoomed in |
 
 More about the Markdown preview: the **front matter** between `---` lines at the top is drawn as a tinted block with colored bold field names; a code block with a language (` ```rust `, ` ```py `…) is **syntax highlighted** with the editor's color scheme; quotes, tables and inline code each have their own background, and lines and headings have more room.
 
-A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diagram, pie chart, state diagram**, etc. (in your editor font, no network, following the dark / light theme). **Right-click** a diagram to copy the Mermaid source, the text inside it, the image, or the SVG. If it cannot be drawn, the source and the reason are shown. ` ```dot ` blocks (also ` ```graphviz ` and ` ```gv `) are drawn as **DOT (Graphviz) graphs** too, without installing Graphviz; the graph scales with the preview font size. See [Mermaid and DOT preview](docs/mermaid-preview.en.md).
+A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diagram, pie chart, state diagram**, etc. (in your editor font, no network, following the dark / light theme). **Right-click** a diagram to copy the Mermaid source, the text inside it, the image, or the SVG. If it cannot be drawn, the source and the reason are shown. ` ```dot ` blocks (also ` ```graphviz ` and ` ```gv `) are drawn as **DOT (Graphviz) graphs** too, without installing Graphviz; Mermaid and DOT diagrams all scale with the preview font size. See [Mermaid and DOT preview](docs/mermaid-preview.en.md).
 
 - **Math**: `$E = mc^2$` (inline, baseline aligned with the text beside it) and `$$…$$` (display, centered) in Markdown are drawn as typeset LaTeX formulas, also in headings, quotes and tables; the color and size follow the preview, and **right-click** a formula to copy its LaTeX source. A mistake shows the source and the reason. See [Math preview](docs/math-preview.en.md).
 

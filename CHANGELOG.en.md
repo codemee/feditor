@@ -2,6 +2,10 @@
 
 # Changelog
 
+## [0.18.0] - 2026-12-07
+
+### Added
+- **SVG and Mermaid diagrams in the preview can be zoomed too**: after clicking the preview pane, Ctrl +/−, Ctrl+wheel and Ctrl+0 scale the SVG preview and the Mermaid diagrams in Markdown with the preview font size (factor = font size ÷ 14, about 0.57–3.4×). A zoomed-in SVG scrolls inside the pane; a Mermaid diagram grows up to the pane width (DOT graphs already behaved that way). See [Mermaid and DOT preview](docs/mermaid-preview.en.md).
 ## [0.17.0] - 2026-12-06
 
 ### Added

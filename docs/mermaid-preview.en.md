@@ -55,6 +55,6 @@ digraph G {
 ```
 
 - Layout is done by the pure-Rust [layout-rs](https://github.com/nadavrot/layout), so **less syntax is supported than in Graphviz**: nodes, edges, `rankdir`, `shape`, `style`, `label` and colors work; advanced features such as `subgraph cluster` (group boxes) are not drawn. A syntax error shows the source and the reason.
-- The graph size **follows the preview font size** (original size at 14; it scales with Ctrl +/−); it shrinks if it does not fit the preview pane. Mermaid diagrams keep their original size.
+- The graph size **follows the preview font size** (original size at 14; it scales with Ctrl +/−; the range is about 0.57–3.4×); it shrinks if it does not fit the preview pane. Mermaid diagrams do the same, and likewise never grow wider than the pane.
 - Dark theme: lines and text become light; fill colors you set yourself (such as `lightblue`) are mixed half and half with the background so light text stays readable.
 - Code is in `ui/src/mermaid.rs` (`dot_to_svg`): DOT becomes SVG and then follows the same path as Mermaid (background thread, resvg, texture); the source text carries a marker (`DOT_PREFIX`) to tell the two kinds apart.
