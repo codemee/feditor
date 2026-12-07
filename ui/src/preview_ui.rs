@@ -264,13 +264,9 @@ fn diagram_source(lang: &str, text: &str) -> String {
         format!("{}{text}", crate::mermaid::DOT_PREFIX)
     }
 }
-/// 圖的放大倍率。DOT 圖的字級是固定的 14，跟著預覽字級放大縮小（Ctrl ＋／－ 時圖跟著變）；Mermaid 維持原樣。
-fn diagram_scale(ui: &egui::Ui, lang: &str) -> f32 {
-    if lang.eq_ignore_ascii_case("mermaid") {
-        1.0
-    } else {
-        egui::TextStyle::Body.resolve(ui.style()).size / 14.0
-    }
+/// 圖的放大倍率。圖的字級是固定的 14，跟著預覽字級放大縮小（Ctrl ＋／－ 時圖跟著變）；Mermaid 與 DOT 相同。
+fn diagram_scale(ui: &egui::Ui, _lang: &str) -> f32 {
+    egui::TextStyle::Body.resolve(ui.style()).size / 14.0
 }
 
 /// 一個段落的行內內容：每個樣式一段，接在一起自動換行。
@@ -1330,11 +1326,21 @@ fn svg_image(ui: &mut egui::Ui, svg: &str, salt: u32) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let avail = ui.available_size();
-            ui.add(
-                egui::Image::new(uri)
-                    .max_size(avail)
-                    .maintain_aspect_ratio(true),
-            );
+            // 預設字級時縮到放得下窗格；Ctrl＋／－ 時依字級比例放大縮小，放大後超出的部分用捲軸看
+            let ratio = egui::TextStyle::Body.resolve(ui.style()).size / crate::settings::DEFAULT_PREVIEW_FONT_SIZE;
+            let fitted = egui::Image::new(uri.clone())
+                .max_size(avail)
+                .maintain_aspect_ratio(true)
+                .load_and_calc_size(ui, avail);
+            match fitted {
+                Some(size) => {
+                    ui.add(egui::Image::new(uri).fit_to_exact_size(size * ratio));
+                }
+                None => {
+                    // 還在載入：先用原本的方式放著
+                    ui.add(egui::Image::new(uri).max_size(avail).maintain_aspect_ratio(true));
+                }
+            }
         });
 }
 
