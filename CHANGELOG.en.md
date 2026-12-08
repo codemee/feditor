@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [0.19.0] - 2026-12-08
+
+### Added
+- **Copy and Save buttons for diagrams and formulas**: move the mouse over a Mermaid / DOT diagram or a LaTeX formula in the preview and two buttons appear at its top-right corner: **Copy** (source, text, image, SVG) and **Save** (an SVG or PNG file, through a save dialog), so you no longer have to guess that right-click works (right-click still opens the same lists). The buttons sit in an opaque rounded frame just outside the top-right corner, or right above it when the diagram is as wide as the pane. See [Mermaid and DOT preview](docs/mermaid-preview.en.md) and [Math preview](docs/math-preview.en.md).
+- **Formulas can be copied as an image or SVG**: before, only the LaTeX source could be copied. The export is black (white background for the image, transparent for the SVG) and does not follow the light or dark preview, which is the most portable when pasting into a document.
 ## [0.18.0] - 2026-12-07
 
 ### Added
