@@ -60,11 +60,11 @@ impl From<ThemeChoice> for egui::ThemePreference {
 /// 字級（點）的範圍與預設值。
 pub const MIN_FONT_SIZE: f32 = 8.0;
 pub const MAX_FONT_SIZE: f32 = 48.0;
-pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+pub const DEFAULT_FONT_SIZE: f32 = 16.0;
 /// 預覽窗格內文的預設字級（預覽的字級和編輯區分開調整）。
-pub const DEFAULT_PREVIEW_FONT_SIZE: f32 = 14.0;
+pub const DEFAULT_PREVIEW_FONT_SIZE: f32 = 16.0;
 /// 終端機的字級（點）。
-pub const DEFAULT_TERMINAL_FONT_SIZE: f32 = 14.0;
+pub const DEFAULT_TERMINAL_FONT_SIZE: f32 = 16.0;
 /// 終端機文字和底色的最低對比度（WCAG 比值）；低於它的文字會被調整到看得清楚。
 pub const DEFAULT_TERMINAL_MIN_CONTRAST: f32 = 3.0;
 /// 對比度的範圍：1 是不調整（關閉），7 是 WCAG AAA 的一般文字標準。

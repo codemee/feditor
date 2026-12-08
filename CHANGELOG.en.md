@@ -2,6 +2,14 @@
 
 # Changelog
 
+## [0.20.0] - 2026-12-08
+
+### Added
+- **Zoom the terminal font with the keyboard**: Cmd/Ctrl +/−/0 now work while a terminal has focus (the terminal used to swallow them before they reached the zoom handler).
+
+### Changed
+- **The default font size is now 16** for the editor, the preview and the terminal (the editor and preview were 14, the terminal 13); Ctrl+0 resets to 16. Sizes you already set are unaffected. Diagrams in the preview still scale as font size ÷ 14, so they start about 1.14× larger, in step with the text.
+
 ## [0.19.0] - 2026-12-08
 
 ### Added
