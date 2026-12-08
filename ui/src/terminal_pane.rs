@@ -1160,6 +1160,13 @@ impl App {
                     {
                         false
                     }
+                    // 字級縮放（Cmd／Ctrl 加 ＋、＝、－、0）留給全域處理，調的是終端機自己的字級
+                    egui::Event::Key {
+                        key:
+                            egui::Key::Plus | egui::Key::Equals | egui::Key::Minus | egui::Key::Num0,
+                        modifiers,
+                        ..
+                    } if modifiers.command && !modifiers.alt => false,
                     egui::Event::Key { .. }
                     | egui::Event::Text(_)
                     | egui::Event::Copy
