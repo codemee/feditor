@@ -2,7 +2,7 @@
 name: feditor-terminal
 description: Control the terminals inside a running FEditor window with the `feditor terminal` CLI — list terminals, open a new one, type text or keys into another terminal (for example another coding agent), and reply to a terminal that messaged you. Use when the user asks you to run something in, send something to, or talk to another FEditor terminal, or when your input starts with "[from NAME #ID to NAME #ID]".
 metadata:
-  version: "0.20.0"
+  version: "0.21.0"
 ---
 
 # FEditor terminal control
@@ -13,8 +13,8 @@ FEditor is a text editor with built-in terminals. The `feditor terminal` command
 Check it is available: `feditor --version`. If the command is missing, tell the user to turn on
 *Settings → Interface → Terminal command → Add feditor command*.
 
-This skill is version 0.20.0 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
-here does not work as described, run `feditor skill show` to read the skill that matches the installed FEditor.
+This skill is version 0.21.0 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
+here does not work as described, run `feditor skill show feditor-terminal` to read the skill that matches the installed FEditor.
 
 ## Commands
 
@@ -24,7 +24,7 @@ here does not work as described, run `feditor skill show` to read the skill that
 | `feditor terminal new [NAME] [options]` | Open a new terminal; prints its name |
 | `feditor terminal send [options] [TEXT]…` | Type text / keys into a terminal |
 | `feditor terminal name ID` | Look up the current name of terminal `ID` |
-| `feditor skill show` | Print the skill that matches the installed FEditor (this document) |
+| `feditor skill show feditor-terminal` | Print the skill that matches the installed FEditor (this document). `feditor skill list` lists every bundled skill |
 
 Per-command help: `feditor terminal send --help` (also `new`, `name`, `list`).
 

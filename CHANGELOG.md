@@ -2,6 +2,18 @@
 
 # 更新紀錄
 
+## [0.21.0] - 2026-12-08
+
+### 新增
+- **`feditor install`：安裝巨集、預覽外掛、語法檔、配色檔**：`feditor install macro|preview|syntax|theme 檔案 [--name 名稱]` 把檔案放進設定資料夾裡固定的位置。FEditor 視窗會跳出**確認對話框**（顯示種類、位置、檔頭與內容；已有同名檔案時註明「覆蓋」），按「安裝」才會寫入，預設按鈕是「取消」，指令會等到你按了才結束（最多 2 分鐘，逾時就作廢）。名稱只能用文字、數字、空白、`-`、`_`、`.`，不能帶路徑；內容先用 FEditor 自己的解析器檢查，壞掉的不安裝；大小上限 256 KB。詳見 [README](README.md)、[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
+- **新的 Agent skill `feditor-extend`**：教 AI 程式助理客製 FEditor（寫巨集、預覽外掛、自訂語法與配色，並用 `feditor install` 裝進來），附參考文件與範例。設定面板的「Skill」頁現在每個內建 skill 一組（`feditor-terminal`、`feditor-extend`）；內容編在程式裡，離線也能裝，移除時只刪 FEditor 寫的檔案。
+
+### 變更
+- **`feditor skill` 指令**：新增 `feditor skill list`；`feditor skill show` 改成 `feditor skill show 名稱 [檔案]`（可以只寫 `terminal`、`extend`，檔案例如 `references/macros.md`），**沒給名稱時只列出清單**，不再直接印終端機的 skill。已安裝的 `feditor-terminal` skill 請在 Skill 頁按「更新」。
+
+### 修正
+- 通訊協定：單行超過 32 KB 被截斷的請求，現在整個丟掉，不會把截斷的內容當成有效請求。
+
 ## [0.20.0] - 2026-12-08
 
 ### 新增

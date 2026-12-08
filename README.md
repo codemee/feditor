@@ -73,17 +73,38 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 | `feditor terminal name 編號` | 用編號反查終端機**現在的名稱**（改過名也是最新的），例如想知道 `#3` 是誰。查自己：`feditor terminal name $FEDITOR_TERMINAL`（PowerShell 是 `$env:FEDITOR_TERMINAL`）。找不到那個編號會失敗 |
 | `feditor terminal list` | 列出所有終端機，每行一個：`#編號`、名稱、目前資料夾（用 Tab 分隔） |
 | `feditor --instance 名稱` | 執行個體名稱（英數、`-`、`_`，預設 `default`）。要同時開兩個互不干擾的 FEditor（例如測試版和正式版）時各用一個名稱；所有模式都適用，放在最前面。也可以用環境變數 `FEDITOR_INSTANCE`。FEditor 開的終端機會帶著它，所以在裡面下的 `feditor` 指令會自動找到同一個 FEditor。舊的 `--port 埠` 仍可用，等於 `--instance port-埠` |
-| `feditor skill show` | 印出這個版本內建的 skill（`SKILL.md`）。助理發現已安裝的 skill 比 `feditor --version` 舊、或根本沒裝時，執行它就能讀到和這個版本相符的內容 |
+| `feditor skill list` | 列出這個版本內建的 skill（名稱與一句話說明）。`feditor skill show` 不給名稱時等於它 |
+| `feditor skill show 名稱 [檔案]` | 印出那個 skill 的 `SKILL.md`，或它附的檔案（例如 `feditor skill show feditor-extend references/macros.md`）；名稱可以省略 `feditor-`（`terminal`、`extend`）。助理發現已安裝的 skill 比 `feditor --version` 舊、或根本沒裝時，執行它就能讀到和這個版本相符的內容 |
+| `feditor install 種類 檔案` | 把巨集、預覽外掛、語法檔、配色檔裝進設定資料夾（見下面「安裝巨集、外掛、語法檔、配色檔」） |
 
-**讓 AI 程式助理學會這些指令**：設定面板的「Skill」頁可以把 `feditor-terminal` skill 安裝到 AI 程式助理，之後只要對它說「在終端機 1 執行 codex」，它就知道怎麼用 `feditor terminal`。
+**讓 AI 程式助理學會用 FEditor**：設定面板的「Skill」頁把隨 FEditor 發布的 skill 安裝到 AI 程式助理（內容編在程式裡，不用連網）。每個 skill 一組：
+
+| Skill | 讓助理學會 |
+|---|---|
+| `feditor-terminal` | 用 `feditor terminal` 操作終端機：對它說「在終端機 1 執行 codex」就知道怎麼做 |
+| `feditor-extend` | 客製 FEditor：寫巨集、預覽外掛、自訂語法與配色，並用 `feditor install` 裝進來。附參考文件與範例 |
 
 | 項目 | 說明 |
 |---|---|
 | Claude Code、Codex | 各一列，顯示「已安裝」「尚未安裝」「沒有偵測到」等狀態；按「安裝」「更新」「移除」。位置分別是 `~/.claude/skills`、`~/.codex/skills`（也看環境變數 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`） |
-| 指定資料夾 | 「安裝到資料夾…」「從資料夾移除…」：例如專案裡的 `.claude/skills`，skill 會放在那個資料夾底下的 `feditor-terminal` 資料夾 |
-| 安全 | 只會動 `feditor-terminal/SKILL.md` 這一份；同名但不是 FEditor 的檔案不會覆蓋，也不會刪除 |
+| 指定資料夾 | 「安裝到資料夾…」「從資料夾移除…」：例如專案裡的 `.claude/skills`，skill 會放在那個資料夾底下以它的名稱命名的資料夾（`feditor-terminal`、`feditor-extend`） |
+| 安全 | 只會動 skill 自己的那幾個檔案；`SKILL.md` 同名但不是 FEditor 的不會覆蓋，也不會刪除；移除只刪 FEditor 寫的檔案，你自己加進去的留著 |
 
 安裝後，助理要重新啟動（或開新的對話）才會載入。
+
+### 安裝巨集、外掛、語法檔、配色檔
+
+`feditor install 種類 檔案 [--name 名稱]` 把檔案放進設定資料夾裡固定的位置（AI 程式助理用 `feditor-extend` skill 時就是用它）。FEditor 要先開著；視窗會跳出**確認對話框**，顯示種類、位置與內容，你按「安裝」才會寫入（預設按鈕是「取消」），指令會等你按了才結束。
+
+| 種類 | 檔案 | 放到 | 之後 |
+|---|---|---|---|
+| `macro` | `.js` | `macros/` | 立刻出現在巨集面板 |
+| `preview` | `.js` | `previews/` | 打開設定面板時載入 |
+| `syntax` | `.conf` | `syntax/` | 重新啟動 FEditor 後生效 |
+| `theme` | `.conf` | `themes/` | 打開設定面板，在配色清單裡選它 |
+
+- **安全**：名稱只能用文字、數字、空白、`-`、`_`、`.`，不能帶路徑；內容先用 FEditor 的解析器檢查，壞掉的不安裝；已有同名檔案時對話框會註明「覆蓋」；大小上限 256 KB。
+- 這些檔案怎麼寫：[巨集操作手冊](docs/macros.md)、[預覽外掛](docs/preview-plugins.md)、[自訂與設定檔](docs/customization.md)。通訊細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
 
 > 限制：`FEDITOR_TERMINAL` 只有**這次新開**的終端機才有，已經開著的 shell 要重開；用 ssh 或 WSL 進去的環境變數不一定帶得過去；同時開了好幾個 FEditor 視窗（`-n`）時，只有第一個（佔住 socket 的）收得到指令。協定與傳輸方式的細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
 >

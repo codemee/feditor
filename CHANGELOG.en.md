@@ -2,6 +2,18 @@
 
 # Changelog
 
+## [0.21.0] - 2026-12-08
+
+### Added
+- **`feditor install`: install macros, preview plugins, syntax files and color schemes**: `feditor install macro|preview|syntax|theme FILE [--name NAME]` puts a file at a fixed place in the config folder. The FEditor window shows a **confirmation dialog** (kind, destination, header and content; it says "overwrite" when a file with the same name exists) and nothing is written until you press "Install"; the default button is "Cancel", and the command waits for your answer (up to 2 minutes, then the request is void). The name may only contain letters, digits, spaces, `-`, `_` and `.`, with no path; the content is checked with FEditor's own parsers and a broken file is not installed; the size limit is 256 KB. See the [README](README.en.md) and [Command line and single-instance communication](docs/cli-ipc.en.md).
+- **A new agent skill, `feditor-extend`**: teaches AI coding agents to customize FEditor (write macros, preview plugins, syntax files and color schemes and install them with `feditor install`), with reference docs and examples. The "Skill" page of the settings panel now has one group per bundled skill (`feditor-terminal`, `feditor-extend`); the content is built into the program so it installs offline, and removing deletes only the files FEditor wrote.
+
+### Changed
+- **The `feditor skill` command**: `feditor skill list` is new; `feditor skill show` became `feditor skill show NAME [FILE]` (`terminal` and `extend` work as short names; a file such as `references/macros.md`), and **without a name it only lists the skills** instead of printing the terminal skill. Press "Update" on the Skill page to refresh an installed `feditor-terminal` skill.
+
+### Fixed
+- Protocol: a request with a line longer than 32 KB that got truncated is now dropped entirely instead of being treated as valid with its content cut short.
+
 ## [0.20.0] - 2026-12-08
 
 ### Added

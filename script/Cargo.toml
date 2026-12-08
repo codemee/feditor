@@ -4,4 +4,4 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-feditor-core = { version = "0.20.0", path = "../core" }
+feditor-core = { version = "0.21.0", path = "../core" }

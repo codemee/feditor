@@ -121,7 +121,23 @@ pub struct Request {
     /// 對方在等：這些檔案都關閉之後，對 `done` 送一個訊號（或直接丟掉它，表示不用等了）。
     pub done: Option<mpsc::Sender<()>>,
     pub send: Option<SendRequest>,
+    /// `feditor install …` 的請求（要使用者在視窗裡確認）。
+    pub install: Option<InstallRequest>,
 }
+
+/// `feditor install 種類 檔案`：要安裝的內容。處理完（使用者按了安裝或取消、或檢查沒過）把結果丟進 `reply`。
+pub struct InstallRequest {
+    pub kind: crate::ext_install::Kind,
+    /// 檔名的主檔名（命令列的 `--name`，沒給就是來源檔案的主檔名）。
+    pub name: String,
+    pub content: String,
+    pub reply: mpsc::Sender<Result<String, String>>,
+    /// 對方等不下去了（逾時）：之後使用者才按「安裝」也不能再寫，因為指令已經回報「沒有安裝」。
+    pub expired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// 等使用者在視窗裡確認安裝的最長時間（秒）。
+pub const INSTALL_WAIT_SECS: u64 = 120;
 
 /// `feditor terminal …` 的請求：處理完（或失敗）把結果丟進 `reply`，對方才會結束並顯示錯誤。
 pub struct SendRequest {
@@ -261,6 +277,53 @@ pub fn send_at(name: &str, args: &SendArgs) -> Result<String, String> {
             "FEditor 沒有回應（可能是不支援 terminal 子命令的舊版，或別的使用者的 FEditor）"
                 .to_owned(),
         )
+    }
+}
+
+/// `feditor install 種類 檔案`：把內容交給執行中的 FEditor，由它在視窗裡請使用者確認後安裝。
+/// 回傳安裝結果的說明；沒有 FEditor 在執行、檢查沒過、或使用者不同意都回傳錯誤訊息。
+pub fn install(kind: crate::ext_install::Kind, name: &str, content: &str) -> Result<String, String> {
+    install_at(&instance(), kind, name, content)
+}
+
+pub fn install_at(
+    instance_name: &str,
+    kind: crate::ext_install::Kind,
+    name: &str,
+    content: &str,
+) -> Result<String, String> {
+    let mut stream = Stream::connect(endpoint(instance_name).0)
+        .map_err(|_| "FEditor 沒有在執行，沒辦法安裝（先開啟 FEditor，再執行一次）".to_owned())?;
+    // 要等使用者在視窗裡按確認，比其他請求久得多（比對方等的時間再多一點，讓對方的訊息先到）
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(INSTALL_WAIT_SECS + 10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let mut message = format!(
+        "{MAGIC_SEND} {}\ninstall\t{}\t{}\n",
+        user_name(),
+        kind.word(),
+        escape(name)
+    );
+    let chars: Vec<char> = content.chars().collect();
+    for chunk in chars.chunks(TEXT_CHUNK) {
+        message.push_str(&format!("body\t{}\n", escape(&chunk.iter().collect::<String>())));
+    }
+    message.push('\n');
+    stream
+        .write_all(message.as_bytes())
+        .map_err(|e| format!("送出失敗：{e}"))?;
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .map_err(|_| "FEditor 沒有回應".to_owned())?;
+    let reply = reply.trim_end_matches(['\r', '\n']);
+    if reply == "OK" {
+        Ok(String::new())
+    } else if let Some(info) = reply.strip_prefix("OK\t") {
+        Ok(unescape(info))
+    } else if let Some(message) = reply.strip_prefix("ERR\t") {
+        Err(unescape(message))
+    } else {
+        Err("FEditor 沒有回應（可能是不支援 install 的舊版，或別的使用者的 FEditor）".to_owned())
     }
 }
 
@@ -412,12 +475,52 @@ pub fn serve(
                     return;
                 };
                 let (targets, wait, mut stream) = (parsed.targets, parsed.wait, parsed.stream);
+                if let Some(args) = parsed.install {
+                    // install：要使用者在視窗裡確認，等很久；對方在等的時候不會有別的輸出
+                    let (reply_tx, reply_rx) = mpsc::channel();
+                    let expired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let request = Request {
+                        targets: Vec::new(),
+                        done: None,
+                        send: None,
+                        install: Some(InstallRequest {
+                            kind: args.kind,
+                            name: args.name,
+                            content: args.content,
+                            reply: reply_tx,
+                            expired: expired.clone(),
+                        }),
+                    };
+                    if tx.send(request).is_err() {
+                        return;
+                    }
+                    notify();
+                    let answer = match reply_rx.recv_timeout(Duration::from_secs(INSTALL_WAIT_SECS)) {
+                        Ok(Ok(info)) if info.is_empty() => "OK\n".to_owned(),
+                        Ok(Ok(info)) => format!("OK\t{}\n", escape(&info)),
+                        Ok(Err(message)) => format!("ERR\t{}\n", escape(&message)),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            format!("ERR\t{}\n", escape("FEditor 已經關閉，沒有安裝"))
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            // 告訴畫面這個要求作廢了：對話框關掉，之後也不能再寫檔
+                            expired.store(true, std::sync::atomic::Ordering::SeqCst);
+                            format!(
+                                "ERR\t{}\n",
+                                escape("等不到使用者確認（FEditor 視窗裡的安裝對話框沒有人按），沒有安裝")
+                            )
+                        }
+                    };
+                    let _ = stream.write_all(answer.as_bytes());
+                    return;
+                }
                 if let Some(args) = parsed.send {
                     // send：等畫面那邊處理完，把結果（OK 或錯誤）回給對方
                     let (reply_tx, reply_rx) = mpsc::channel();
                     let request = Request {
                         targets: Vec::new(),
                         done: None,
+                        install: None,
                         send: Some(SendRequest {
                             terminal: args.terminal,
                             terminal_id: args.terminal_id,
@@ -458,6 +561,7 @@ pub fn serve(
                         targets,
                         done,
                         send: None,
+                        install: None,
                     })
                     .is_err()
                 {
@@ -474,9 +578,17 @@ pub fn serve(
     rx
 }
 
+struct InstallArgs {
+    kind: crate::ext_install::Kind,
+    name: String,
+    content: String,
+}
+
 struct Parsed {
     targets: Vec<Target>,
     wait: bool,
+    /// `install` 請求的內容。
+    install: Option<InstallArgs>,
     /// `send` 請求的內容。
     send: Option<SendArgs>,
     stream: Stream,
@@ -501,6 +613,7 @@ fn read_request(stream: Stream) -> Option<Parsed> {
     let mut targets = Vec::new();
     let mut wait = false;
     let mut send: Option<SendArgs> = None;
+    let mut install: Option<InstallArgs> = None;
     for _ in 0..2000 {
         let mut line = String::new();
         if std::io::Read::take(&mut reader, 32768)
@@ -510,11 +623,23 @@ fn read_request(stream: Stream) -> Option<Parsed> {
         {
             return None; // 沒收到結束的空行就斷線
         }
+        // 沒有換行結尾：一行長過上限被截斷了（或對方半途斷線），不是我們的用戶端，整個請求丟掉
+        if !line.ends_with('\n') {
+            return None;
+        }
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
+            // 內容有大小上限：多出來的（不是我們的用戶端）直接丟掉這個請求
+            if install
+                .as_ref()
+                .is_some_and(|i| i.content.len() > crate::ext_install::MAX_BYTES)
+            {
+                return None;
+            }
             return Some(Parsed {
                 targets,
                 wait,
+                install,
                 send,
                 stream,
             });
@@ -527,6 +652,20 @@ fn read_request(stream: Stream) -> Option<Parsed> {
                 terminal: (!name.is_empty()).then_some(name),
                 ..Default::default()
             });
+        } else if let Some(rest) = line.strip_prefix("install\t") {
+            let (kind, name) = rest.split_once('\t')?;
+            install = Some(InstallArgs {
+                kind: crate::ext_install::Kind::parse(kind)?,
+                name: unescape(name),
+                content: String::new(),
+            });
+        } else if let Some(rest) = line.strip_prefix("body\t") {
+            let install = install.as_mut()?;
+            install.content.push_str(&unescape(rest));
+            // 邊收邊擋：超過上限就不再收下去
+            if install.content.len() > crate::ext_install::MAX_BYTES {
+                return None;
+            }
         } else if let Some(rest) = line.strip_prefix("text\t") {
             send.as_mut()?.items.push(SendItem::Text(unescape(rest)));
         } else if let Some(rest) = line.strip_prefix("key\t") {
@@ -1000,6 +1139,69 @@ mod tests {
         );
     }
 
+    #[test]
+    fn install_carries_kind_name_and_long_content_and_returns_the_users_answer() {
+        use crate::ext_install::Kind;
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
+            panic!()
+        };
+        let rx = serve(listener, || {});
+        // 比一行的上限（4000 字元）長，含換行、Tab、反斜線、中文
+        let content: String = (0..2500).map(|n| format!("行{n}\t\\x\r\n")).collect();
+        assert!(content.chars().count() > TEXT_CHUNK * 2);
+        let sent = content.clone();
+        let client = std::thread::spawn(move || install_at(name, Kind::Macro, "加 括號", &sent));
+        let req = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(req.send.is_none() && req.targets.is_empty());
+        let install = req.install.unwrap();
+        assert_eq!((install.kind, install.name.as_str()), (Kind::Macro, "加 括號"));
+        assert_eq!(install.content, content, "內容一個字都不能少");
+        install.reply.send(Ok("已安裝：x".into())).unwrap();
+        assert_eq!(client.join().unwrap(), Ok("已安裝：x".to_owned()));
+
+        // 使用者不同意：錯誤原因原樣回到指令
+        let client = std::thread::spawn(move || install_at(name, Kind::Theme, "t", "name = T\n"));
+        let install = rx.recv_timeout(Duration::from_secs(3)).unwrap().install.unwrap();
+        install.reply.send(Err("使用者沒有同意安裝".into())).unwrap();
+        assert_eq!(client.join().unwrap(), Err("使用者沒有同意安裝".to_owned()));
+
+        // 對方（視窗）關了：回覆的那一端沒了，指令馬上得到說明，不用等到逾時
+        let client = std::thread::spawn(move || install_at(name, Kind::Syntax, "s", "name = S\n"));
+        drop(rx.recv_timeout(Duration::from_secs(3)).unwrap());
+        assert!(client.join().unwrap().unwrap_err().contains("已經關閉"));
+    }
+
+    #[test]
+    fn install_requests_with_a_bad_kind_or_oversized_content_are_dropped() {
+        use std::io::Read;
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
+            panic!()
+        };
+        let rx = serve(listener, || {});
+        let raw = |lines: &str| {
+            let mut stream = Stream::connect(endpoint(name).0).unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            stream
+                .write_all(format!("{MAGIC_SEND} {}\n{lines}\n", user_name()).as_bytes())
+                .unwrap();
+            let mut answer = String::new();
+            let _ = stream.read_to_string(&mut answer);
+            answer
+        };
+        // 不認得的種類、沒有 install 就先送 body：整個請求丟掉，沒有任何回覆也不會送進畫面
+        assert_eq!(raw("install\tbogus\tx\nbody\ta\n"), "");
+        assert_eq!(raw("body\ta\n"), "");
+        // 超過大小上限（分成一行 4000 字元的很多行）
+        let chunk = "x".repeat(TEXT_CHUNK);
+        let lines = format!("install\tmacro\tx\n{}", format!("body\t{chunk}\n").repeat(70));
+        assert_eq!(raw(&lines), "");
+        // 單行長過協定的上限：被截斷的請求不能當成有效的送進畫面
+        let huge = "x".repeat(40_000);
+        assert_eq!(raw(&format!("install\tmacro\tx\nbody\t{huge}\n")), "");
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "不該有請求進到畫面");
+    }
     #[test]
     fn instance_names_are_checked_and_the_old_port_maps_to_one() {
         assert!(valid_instance("dev") && valid_instance("a-b_9"));

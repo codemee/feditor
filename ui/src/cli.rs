@@ -143,8 +143,29 @@ pub struct Args {
     pub instance: Option<String>,
     /// 要求某個子命令的說明（`feditor terminal send --help`）：直接是那段說明文字，印出來就結束。
     pub help_for: Option<&'static str>,
-    /// `feditor skill show`：印出內建的 Agent skill（`SKILL.md`）就結束。
-    pub skill_show: bool,
+    /// `feditor skill …`：列出或印出內建的 Agent skill 就結束。
+    pub skill: Option<SkillCmd>,
+    /// `feditor install 種類 檔案`：把檔案裝進設定資料夾（執行中的 FEditor 會請使用者確認）。
+    pub install: Option<InstallCmd>,
+}
+
+/// `feditor install 種類 檔案 [--name 名稱]`。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallCmd {
+    pub kind: crate::ext_install::Kind,
+    /// 要安裝的來源檔案。
+    pub file: PathBuf,
+    /// 安裝後的檔名（主檔名）；沒給就用來源檔案的主檔名。
+    pub name: Option<String>,
+}
+
+/// `feditor skill` 要做的事。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SkillCmd {
+    /// 列出內建的 skill（`skill show` 沒給名稱、或 `skill list`）。
+    List,
+    /// 印出某個 skill 的 `SKILL.md`，或它附的某個檔案（`references/macros.md` 之類）。
+    Show { name: String, file: Option<String> },
 }
 
 /// `--instance` 的值：英數、`-`、`_`，1 到 32 個字元。
@@ -172,7 +193,8 @@ fn parse_port(text: &str) -> Result<u16, String> {
 pub const USAGE: &str = "\
 用法：feditor [選項] [檔案[:行[:欄]]]…
       feditor terminal <子命令> …
-      feditor skill show
+      feditor install <種類> <檔案> [--name 名稱]
+      feditor skill list|show [名稱 [檔案]]
 
 選項：
   -n, --new-window   開新視窗，不交給已經開著的視窗
@@ -195,8 +217,12 @@ pub const USAGE: &str = "\
   各子命令的說明：feditor terminal send --help（new、name、list 一樣）
   要開檔名剛好是 terminal 的檔案時，寫 ./terminal 或 -- terminal。
 
+安裝巨集、預覽外掛、語法檔、配色檔（要在 FEditor 視窗裡確認）：
+  feditor install macro|preview|syntax|theme 檔案 [--name 名稱]   詳見 feditor install --help
+
 給 AI 程式助理用的 skill：
-  feditor skill show                     印出這個版本內建的 skill（SKILL.md）
+  feditor skill list                     列出這個版本內建的 skill
+  feditor skill show 名稱 [檔案]         印出那個 skill 的 SKILL.md（或它附的檔案）
 ";
 
 /// `feditor terminal --help`：子命令一覽。
@@ -214,13 +240,43 @@ pub const TERMINAL_USAGE: &str = "\
 FEDITOR_TERMINAL（它自己的編號）。--instance 名稱（或舊的 --port 埠）可以放在最前面或任何選項之間。
 ";
 
+pub const INSTALL_USAGE: &str = "\
+用法：feditor install <種類> <檔案> [--name 名稱]
+
+把檔案裝進 FEditor 的設定資料夾。執行中的 FEditor 視窗會跳出確認對話框（顯示檔名、種類、內容），
+使用者按「安裝」才會寫入；這個指令會等到使用者按了才結束。需要 FEditor 已經開著。
+
+種類：
+  macro     巨集（.js）           → 巨集資料夾，裝好立刻出現在巨集面板
+  preview   預覽外掛（.js）       → previews 資料夾，打開設定面板時載入
+  syntax    語法檔（.conf）       → syntax 資料夾，重新啟動 FEditor 後生效
+  theme     配色檔（.conf）       → themes 資料夾，打開設定面板，在配色清單裡選它
+
+選項：
+  --name 名稱    安裝後的檔名（不含副檔名）；沒給就用來源檔案的檔名。名稱只能用文字、數字、空白、-、_、.
+  --instance 名稱  和哪個 FEditor 溝通（見 feditor --help）
+
+安全：只會寫到上面那個固定資料夾裡的一個檔案，名稱不能帶路徑；內容會先用 FEditor 的解析器檢查，
+壞掉的不安裝；已經有同名檔案時對話框會註明「覆蓋」。檔案大小上限 256 KB。
+
+例如：
+  feditor install macro wrap.js
+  feditor install theme midnight.conf --name 午夜
+";
+
 pub const SKILL_USAGE: &str = "\
-用法：feditor skill show
+用法：feditor skill list
+      feditor skill show [名稱 [檔案]]
 
-  show    印出這個版本內建的 Agent skill（SKILL.md，內容是怎麼用 feditor terminal 操作終端機）
+  list                 列出這個版本內建的 Agent skill（名稱與一句話說明）
+  show                 沒給名稱時等於 list
+  show 名稱            印出那個 skill 的 SKILL.md
+  show 名稱 檔案       印出 skill 附的檔案，例如 feditor skill show feditor-extend references/macros.md
 
-給 AI 程式助理讀：已安裝的 skill 版本比 feditor --version 舊、或根本沒裝時，執行 feditor skill show
-就能拿到和這個版本相符的內容。安裝到助理：設定 → Skill 頁。
+名稱可以省略 feditor- 前綴（terminal、extend）。
+
+給 AI 程式助理讀：已安裝的 skill 版本比 feditor --version 舊、或根本沒裝時，執行
+feditor skill show 名稱 就能拿到和這個版本相符的內容。安裝到助理：設定 → Skill 頁。
 ";
 
 pub const SEND_USAGE: &str = "\
@@ -390,6 +446,12 @@ fn parse_with(
         parse_terminal(&mut args, &mut out)?;
         return Ok(out);
     }
+    // `feditor install …`：同樣一律是子命令（要開叫 install 的檔案寫 ./install）
+    if args.peek().is_some_and(|a| a == "install") {
+        args.next();
+        parse_install(&mut args, &mut out)?;
+        return Ok(out);
+    }
     // `feditor skill …`：同樣一律是子命令（要開叫 skill 的檔案寫 ./skill）
     if args.peek().is_some_and(|a| a == "skill") {
         args.next();
@@ -420,7 +482,62 @@ fn parse_with(
     Ok(out)
 }
 
-/// `feditor skill` 後面：目前只有 `show`。沒有子命令或 `-h`／`--help`／`help` 是顯示說明。
+/// `feditor install` 後面：`種類 檔案 [--name 名稱]`。沒有參數或 `-h`／`--help` 是顯示說明。
+fn parse_install(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<(), String> {
+    let mut positional: Vec<std::ffi::OsString> = Vec::new();
+    let mut name: Option<String> = None;
+    let mut literal = false;
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy().into_owned();
+        if literal || !text.starts_with('-') || text == "-" {
+            positional.push(arg);
+            continue;
+        }
+        if take_port(&text, args, out)? {
+            continue;
+        }
+        match text.as_str() {
+            "--" => literal = true,
+            "-h" | "--help" => {
+                out.help_for = Some(INSTALL_USAGE);
+                return Ok(());
+            }
+            "--name" => {
+                let value = args.next().ok_or("install 的 --name 後面要接值")?;
+                name = Some(value.to_string_lossy().into_owned());
+            }
+            t if t.starts_with("--name=") => name = Some(t["--name=".len()..].to_owned()),
+            t => return Err(format!("install 不認得的選項：{t}")),
+        }
+    }
+    if positional.is_empty() {
+        out.help_for = Some(INSTALL_USAGE);
+        return Ok(());
+    }
+    let [kind, file] = positional.as_slice() else {
+        return Err(if positional.len() == 1 {
+            "install 要接兩個參數：種類與檔案（feditor install macro 檔案.js）".to_owned()
+        } else {
+            format!("install 只接兩個參數（種類與檔案），多了：{}", positional[2].to_string_lossy())
+        });
+    };
+    let kind_text = kind.to_string_lossy();
+    let kind = crate::ext_install::Kind::parse(&kind_text).ok_or_else(|| {
+        format!("install 不認得的種類：{kind_text}（可用：macro、preview、syntax、theme）")
+    })?;
+    out.install = Some(InstallCmd {
+        kind,
+        file: PathBuf::from(file),
+        name,
+    });
+    Ok(())
+}
+
+/// `feditor skill` 後面：`list`、`show [名稱 [檔案]]`。沒有子命令或 `-h`／`--help`／`help` 是顯示說明；
+/// `show` 沒給名稱就是列出清單。
 fn parse_skill(
     args: &mut impl Iterator<Item = std::ffi::OsString>,
     out: &mut Args,
@@ -429,19 +546,31 @@ fn parse_skill(
         out.help_for = Some(SKILL_USAGE);
         return Ok(());
     };
+    let rest: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+    if rest.iter().any(|a| a == "-h" || a == "--help") {
+        out.help_for = Some(SKILL_USAGE);
+        return Ok(());
+    }
     match sub.to_str() {
-        Some("show") => {
-            // `feditor skill show --help`：顯示說明，不印 skill
-            if let Some(extra) = args.next() {
-                return match extra.to_str() {
-                    Some("-h" | "--help") => {
-                        out.help_for = Some(SKILL_USAGE);
-                        Ok(())
-                    }
-                    _ => Err(format!("skill show 不接受參數：{}", extra.to_string_lossy())),
-                };
+        Some("list") => {
+            if let Some(extra) = rest.first() {
+                return Err(format!("skill list 不接受參數：{extra}"));
             }
-            out.skill_show = true;
+            out.skill = Some(SkillCmd::List);
+            Ok(())
+        }
+        Some("show") => {
+            let mut it = rest.into_iter();
+            out.skill = Some(match it.next() {
+                None => SkillCmd::List,
+                Some(name) => SkillCmd::Show {
+                    name,
+                    file: it.next(),
+                },
+            });
+            if let Some(extra) = it.next() {
+                return Err(format!("skill show 最多接 skill 名稱與檔案兩個參數：{extra}"));
+            }
             Ok(())
         }
         Some("-h" | "--help" | "help") => {
@@ -449,7 +578,7 @@ fn parse_skill(
             Ok(())
         }
         _ => Err(format!(
-            "skill 沒有這個子命令：{}（可用：show；feditor skill --help 有說明）",
+            "skill 沒有這個子命令：{}（可用：list、show；feditor skill --help 有說明）",
             sub.to_string_lossy()
         )),
     }
@@ -1216,19 +1345,91 @@ mod tests {
     }
 
     #[test]
-    fn skill_show_is_a_subcommand_and_everything_else_is_help_or_an_error() {
-        assert!(run(&["skill", "show"], &[]).unwrap().skill_show);
-        assert!(run(&["--instance", "t", "skill", "show"], &[]).unwrap().skill_show);
+    fn skill_is_a_subcommand_with_list_and_show_and_everything_else_is_help_or_an_error() {
+        let skill = |args: &[&str]| run(args, &[]).map(|a| a.skill);
+        // 沒給名稱：列出清單
+        assert_eq!(skill(&["skill", "show"]), Ok(Some(SkillCmd::List)));
+        assert_eq!(skill(&["skill", "list"]), Ok(Some(SkillCmd::List)));
+        assert_eq!(
+            skill(&["--instance", "t", "skill", "show"]),
+            Ok(Some(SkillCmd::List))
+        );
+        // 給名稱：印那個 skill，可以再指定附的檔案
+        assert_eq!(
+            skill(&["skill", "show", "extend"]),
+            Ok(Some(SkillCmd::Show { name: "extend".into(), file: None }))
+        );
+        assert_eq!(
+            skill(&["skill", "show", "feditor-extend", "references/macros.md"]),
+            Ok(Some(SkillCmd::Show {
+                name: "feditor-extend".into(),
+                file: Some("references/macros.md".into())
+            }))
+        );
+        // 說明
         assert_eq!(run(&["skill"], &[]).unwrap().help_for, Some(SKILL_USAGE));
         assert_eq!(run(&["skill", "--help"], &[]).unwrap().help_for, Some(SKILL_USAGE));
         let help = run(&["skill", "show", "-h"], &[]).unwrap();
-        assert!(!help.skill_show && help.help_for == Some(SKILL_USAGE));
+        assert!(help.skill.is_none() && help.help_for == Some(SKILL_USAGE));
+        let help = run(&["skill", "show", "extend", "--help"], &[]).unwrap();
+        assert!(help.skill.is_none() && help.help_for == Some(SKILL_USAGE));
+        // 錯誤：不認得的子命令、多餘的參數
         assert!(run(&["skill", "nope"], &[]).is_err());
-        assert!(run(&["skill", "show", "x"], &[]).is_err());
+        assert!(run(&["skill", "list", "x"], &[]).is_err());
+        assert!(run(&["skill", "show", "a", "b", "c"], &[]).is_err());
         // 叫 skill 的檔案要寫 ./skill；其他參數照常當檔名
-        assert!(!run(&["./skill"], &["./skill"]).unwrap().skill_show);
+        assert!(run(&["./skill"], &["./skill"]).unwrap().skill.is_none());
     }
 
+    #[test]
+    fn install_takes_a_kind_a_file_and_an_optional_name() {
+        use crate::ext_install::Kind;
+        let install = |args: &[&str]| run(args, &[]).map(|a| a.install);
+        assert_eq!(
+            install(&["install", "macro", "wrap.js"]),
+            Ok(Some(InstallCmd { kind: Kind::Macro, file: "wrap.js".into(), name: None }))
+        );
+        // 種類不分大小寫；--name 可以放前面、後面，也可以寫 =
+        for args in [
+            &["install", "THEME", "a.conf", "--name", "午夜"][..],
+            &["install", "--name", "午夜", "theme", "a.conf"],
+            &["install", "theme", "a.conf", "--name=午夜"],
+            &["--instance", "t", "install", "theme", "a.conf", "--name", "午夜"],
+        ] {
+            assert_eq!(
+                install(args),
+                Ok(Some(InstallCmd { kind: Kind::Theme, file: "a.conf".into(), name: Some("午夜".into()) })),
+                "{args:?}"
+            );
+        }
+        for (word, kind) in [("preview", Kind::Preview), ("syntax", Kind::Syntax)] {
+            assert_eq!(install(&["install", word, "x"]).unwrap().unwrap().kind, kind);
+        }
+        // `--` 之後是檔名（檔名可以以 - 開頭）
+        assert_eq!(
+            install(&["install", "macro", "--", "-x.js"]).unwrap().unwrap().file,
+            PathBuf::from("-x.js")
+        );
+        // 沒有參數、-h：說明
+        assert_eq!(run(&["install"], &[]).unwrap().help_for, Some(INSTALL_USAGE));
+        for h in [&["install", "-h"][..], &["install", "macro", "--help"]] {
+            let a = run(h, &[]).unwrap();
+            assert!(a.install.is_none() && a.help_for == Some(INSTALL_USAGE), "{h:?}");
+        }
+        // 錯誤：缺檔案、不認得的種類、多的參數、不認得的選項、--name 缺值
+        for bad in [
+            &["install", "macro"][..],
+            &["install", "macros", "a.js"],
+            &["install", "macro", "a.js", "b.js"],
+            &["install", "macro", "a.js", "--bogus"],
+            &["install", "macro", "a.js", "--name"],
+        ] {
+            let e = run(bad, &[]).unwrap_err();
+            assert!(e.starts_with("install"), "{bad:?}: {e}");
+        }
+        // 叫 install 的檔案要寫 ./install
+        assert!(run(&["./install"], &["./install"]).unwrap().install.is_none());
+    }
     #[test]
     fn as_names_the_sender_explicitly_and_wins_over_the_environment() {
         let parse = |id: &str| run(&["terminal", "send", "--as", id, "hi"], &[]).map(|p| p.send.unwrap());

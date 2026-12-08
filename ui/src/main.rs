@@ -10,6 +10,7 @@ mod cli_command;
 mod conpty;
 mod document;
 mod editor;
+mod ext_install;
 mod file_assoc;
 mod find;
 mod folder_search;
@@ -344,6 +345,22 @@ enum Then {
     SaveSchemeAs,
     /// 在搜尋結果的所有檔案裡全部取代。
     ReplaceInFolder,
+    /// `feditor install` 要求安裝一個檔案：使用者按了「安裝」才寫入，結果回覆給等著的指令。
+    InstallExtension(Box<InstallJob>),
+}
+
+/// 等使用者確認的一次 `feditor install`。
+struct InstallJob {
+    plan: ext_install::Plan,
+    reply: std::sync::mpsc::Sender<Result<String, String>>,
+    /// 等的指令逾時放棄了：對話框要關掉，之後也不能再寫檔。
+    expired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl InstallJob {
+    fn is_expired(&self) -> bool {
+        self.expired.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 struct Pending {
@@ -882,7 +899,8 @@ enum Action {
     /// 在 `~/.local/bin` 加入或移除 `feditor` 指令。
     SetCliCommand(bool),
     /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
-    SkillInstall(Option<usize>, bool),
+    /// （skill 的索引，Agent 的索引或 `None`＝讓使用者挑資料夾，安裝或移除）。
+    SkillInstall(usize, Option<usize>, bool),
     /// 雙按檔案時，讓選到的類別預設用 FEditor 開啟（總開關）。
     SetFileAssoc(bool),
     /// 勾選或取消某一類檔案（`file_assoc::GROUPS` 的名稱）。
@@ -1123,6 +1141,8 @@ struct App {
     incoming: Option<std::sync::mpsc::Receiver<single_instance::Request>>,
     /// 命令列 `檔案:行:欄` 指定的位置：檔案開好之後跳過去。
     startup_goto: Vec<cli::Target>,
+    /// `feditor install` 的請求：一次只問一個，前一個的對話框關了才輪到下一個。
+    pending_installs: std::collections::VecDeque<single_instance::InstallRequest>,
     /// 轉交來的、要等檔案關閉才回覆的請求（還沒開檔的）。
     pending_waits: Vec<(Vec<PathBuf>, std::sync::mpsc::Sender<()>)>,
     /// 開好了、在等檔案都關閉的請求：全部關了就回覆對方（`feditor --wait`）。
@@ -1228,6 +1248,7 @@ impl App {
             startup_paths: Vec::new(),
             incoming: None,
             startup_goto: Vec::new(),
+            pending_installs: std::collections::VecDeque::new(),
             pending_waits: Vec::new(),
             waiters: Vec::new(),
             shell_menu_backend: apply_shell_menu,
@@ -2102,6 +2123,7 @@ impl App {
         }
         match then {
             Then::Notice => {}
+            Then::InstallExtension(job) => self.finish_install(*job, answer),
             Then::ReplaceInFolder => {
                 if answer == Yes {
                     self.replace_in_folder();
@@ -3487,7 +3509,7 @@ impl App {
                     }
                 }
             }
-            Action::SkillInstall(agent, install) => self.skill_install(agent, install),
+            Action::SkillInstall(skill, agent, install) => self.skill_install(skill, agent, install),
             Action::SetShellMenu(on) => {
                 if on != self.settings.shell_menu {
                     match (self.shell_menu_backend)(on, &shell_menu_labels()) {
@@ -4290,6 +4312,85 @@ impl App {
 
     // ── 巨集庫與錄製 ────────────────────────────────────────
 
+    /// `feditor install`：檢查內容，沒問題就跳出確認對話框（預設按鈕是「取消」，免得使用者剛好在按 Enter 時誤裝）。
+    /// 檢查沒過、或內容和已安裝的一樣，直接回覆對方，不打擾使用者。
+    fn begin_install(&mut self, request: single_instance::InstallRequest) {
+        let single_instance::InstallRequest {
+            kind,
+            name,
+            content,
+            reply,
+            expired,
+        } = request;
+        let Some(dir) = kind.dir() else {
+            let _ = reply.send(Err(t("找不到使用者的設定資料夾，沒有安裝").to_owned()));
+            return;
+        };
+        let plan = match ext_install::plan(kind, &name, &content, &dir) {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.push(LogKind::Error, tf!("沒有安裝{}：{}", kind.label(), e));
+                let _ = reply.send(Err(tf!("{}檢查沒過，沒有安裝：{}", kind.label(), e)));
+                return;
+            }
+        };
+        if plan.existing == ext_install::Existing::Same {
+            let _ = reply.send(Ok(tf!("已經安裝了（內容相同）：{}", plan.path.display())));
+            return;
+        }
+        let overwrite = plan.existing == ext_install::Existing::Different;
+        let mut message = String::new();
+        message.push_str(&if overwrite {
+            tf!("要安裝的位置已經有同名的檔案，安裝會覆蓋它：\n{}", plan.path.display())
+        } else {
+            tf!("會新增這個檔案：\n{}", plan.path.display())
+        });
+        let summary = ext_install::summary_lines(kind, &plan.content);
+        if !summary.is_empty() {
+            message.push_str("\n\n");
+            message.push_str(&summary.join("\n"));
+        }
+        message.push_str("\n\n");
+        message.push_str(&ext_install::preview_text(&plan.content, 12, 90));
+        message.push_str("\n\n");
+        message.push_str(t("這是外部程式（例如 AI 程式助理）要求安裝的，請看過內容再按「安裝」。"));
+        let spec = modal::Spec::new(tf!("要安裝這個{}嗎？", kind.label()), message)
+            .button(t("取消"), modal::Answer::Cancel)
+            .button(if overwrite { t("覆蓋並安裝") } else { t("安裝") }, modal::Answer::Yes);
+        self.modal = Some(Pending::new(
+            spec,
+            Then::InstallExtension(Box::new(InstallJob { plan, reply, expired })),
+        ));
+    }
+
+    /// 使用者回答了安裝對話框：同意就寫檔並更新畫面，結果回覆給等著的 `feditor install`。
+    fn finish_install(&mut self, job: InstallJob, answer: modal::Answer) {
+        let kind = job.plan.kind;
+        if job.is_expired() {
+            self.push(LogKind::Info, t("安裝要求已逾時，沒有安裝").to_owned());
+            return;
+        }
+        if answer != modal::Answer::Yes {
+            self.push(LogKind::Info, tf!("已取消安裝{}", kind.label()));
+            let _ = job.reply.send(Err(t("使用者沒有同意安裝").to_owned()));
+            return;
+        }
+        match ext_install::write(&job.plan) {
+            Ok(path) => {
+                if kind == ext_install::Kind::Macro {
+                    self.refresh_macros();
+                }
+                let done = tf!("已安裝{}：{}（{}）", kind.label(), path.display(), kind.after_install());
+                self.push(LogKind::Info, done.clone());
+                let _ = job.reply.send(Ok(done));
+            }
+            Err(e) => {
+                self.push(LogKind::Error, tf!("無法安裝{}：{}", kind.label(), e));
+                let _ = job.reply.send(Err(tf!("無法安裝{}：{}", kind.label(), e)));
+            }
+        }
+    }
+
     /// 重新掃描巨集資料夾。
     fn refresh_macros(&mut self) {
         self.macros = macro_lib::macros_dir()
@@ -4830,9 +4931,12 @@ impl App {
         self.find.reveal = true;
     }
 
-    /// 安裝或移除 Agent skill。`agent` 是 [`agent_skill::AGENTS`] 的索引；`None` 讓使用者挑一個資料夾
-    /// （skill 會放在那個資料夾底下的 `feditor-terminal/`）。
-    fn skill_install(&mut self, agent: Option<usize>, install: bool) {
+    /// 安裝或移除第 `skill` 個內建的 Agent skill（[`agent_skill::SKILLS`] 的索引）。`agent` 是
+    /// [`agent_skill::AGENTS`] 的索引；`None` 讓使用者挑一個資料夾（skill 會放在那個資料夾底下以它的名稱命名的資料夾）。
+    fn skill_install(&mut self, skill: usize, agent: Option<usize>, install: bool) {
+        let Some(skill) = agent_skill::SKILLS.get(skill) else {
+            return;
+        };
         let (target, skills_dir) = match agent {
             Some(i) => {
                 let Some(a) = agent_skill::AGENTS.get(i) else {
@@ -4856,14 +4960,14 @@ impl App {
                 (dir.display().to_string(), dir)
             }
         };
-        let file = agent_skill::skill_file(&skills_dir);
+        let file = agent_skill::skill_file(skill, &skills_dir);
         if install {
-            match agent_skill::install(&skills_dir) {
+            match agent_skill::install(skill, &skills_dir) {
                 Ok(file) => self.show_notice(
                     t("已安裝 skill"),
                     tf!(
                         "已把 {} skill 安裝到：\n{}\n\n{} 要重新啟動（或開新的對話）才會載入新的 skill。",
-                        agent_skill::SKILL_NAME,
+                        skill.name,
                         file.display(),
                         target
                     ),
@@ -4871,97 +4975,96 @@ impl App {
                 Err(e) => self.push(LogKind::Error, tf!("無法安裝 skill：{}", e)),
             }
         } else {
-            match agent_skill::remove(&skills_dir) {
+            match agent_skill::remove(skill, &skills_dir) {
                 Ok(true) => self.show_notice(
                     t("已移除 skill"),
                     tf!("已移除：{}", file.display()),
                 ),
                 Ok(false) => self.show_notice(
                     t("已移除 skill"),
-                    tf!("{} 沒有安裝 FEditor 的 skill", target),
+                    tf!("{} 沒有安裝 FEditor 的 {} skill", target, skill.name),
                 ),
                 Err(e) => self.push(LogKind::Error, tf!("無法移除 skill：{}", e)),
             }
         }
     }
 
-    /// 「Skill」頁：把操作終端機的 Agent skill 裝到各個 AI 程式助理，或指定的資料夾。
+    /// 「Skill」頁：把隨 FEditor 發布的 Agent skill 裝到各個 AI 程式助理，或指定的資料夾；每個 skill 一組。
     fn skill_page(&self, ui: &mut egui::Ui) -> Option<Action> {
         use agent_skill::State;
         let mut action = None;
-        group_title(ui, t("Skill"));
-        ui.label(
-            egui::RichText::new(t(
-                "讓 AI 程式助理學會用 feditor terminal 指令操作 FEditor 的終端機（開新終端機、送文字與按鍵、互相傳訊息）",
-            ))
-            .color(ui.visuals().weak_text_color()),
-        );
-        ui.add_space(4.0);
-        settings_grid(ui, "settings_skill", |ui| {
-            for (i, agent) in agent_skill::AGENTS.iter().enumerate() {
-                form_row(ui, agent.name, |ui| {
-                    let dir = agent.skills_dir();
-                    let state = dir
-                        .as_deref()
-                        .map(agent_skill::state)
-                        .unwrap_or(State::Missing);
-                    let detected = agent.detected();
-                    let status = match state {
-                        State::Current => t("已安裝"),
-                        State::Outdated => t("已安裝（內容不同，可以更新）"),
-                        State::Foreign => t("有同名的其他檔案"),
-                        State::Missing if detected => t("尚未安裝"),
-                        State::Missing => t("沒有偵測到"),
-                    };
-                    let path = dir
-                        .map(|d| agent_skill::skill_file(&d).display().to_string())
-                        .unwrap_or_default();
-                    ui.spacing_mut().item_spacing.x = BUTTON_GAP;
-                    let can_install = detected && state != State::Foreign;
-                    let label = if state == State::Outdated {
-                        t("更新")
-                    } else {
-                        t("安裝")
-                    };
-                    if ui
-                        .add_enabled(can_install && state != State::Current, egui::Button::new(label))
-                        .on_hover_text(&path)
-                        .clicked()
-                    {
-                        action = Some(Action::SkillInstall(Some(i), true));
-                    }
-                    let can_remove = matches!(state, State::Current | State::Outdated);
-                    if ui
-                        .add_enabled(can_remove, egui::Button::new(t("移除")))
-                        .on_hover_text(&path)
-                        .clicked()
-                    {
-                        action = Some(Action::SkillInstall(Some(i), false));
-                    }
-                    ui.label(egui::RichText::new(status).color(ui.visuals().weak_text_color()));
-                });
+        for (si, skill) in agent_skill::SKILLS.iter().enumerate() {
+            if si > 0 {
+                ui.add_space(8.0);
             }
-            form_row(ui, t("指定資料夾"), |ui| {
-                ui.spacing_mut().item_spacing.x = BUTTON_GAP;
-                if ui
-                    .button(t("安裝到資料夾…"))
-                    .on_hover_text(t("例如專案裡的 .claude/skills；skill 會放在那個資料夾底下的 feditor-terminal 資料夾"))
-                    .clicked()
-                {
-                    action = Some(Action::SkillInstall(None, true));
+            group_title(ui, skill.name);
+            ui.label(egui::RichText::new(skill.summary()).color(ui.visuals().weak_text_color()));
+            ui.add_space(4.0);
+            settings_grid(ui, &format!("settings_skill_{si}"), |ui| {
+                for (i, agent) in agent_skill::AGENTS.iter().enumerate() {
+                    form_row(ui, agent.name, |ui| {
+                        let dir = agent.skills_dir();
+                        let state = dir
+                            .as_deref()
+                            .map(|d| agent_skill::state(skill, d))
+                            .unwrap_or(State::Missing);
+                        let detected = agent.detected();
+                        let status = match state {
+                            State::Current => t("已安裝"),
+                            State::Outdated => t("已安裝（內容不同，可以更新）"),
+                            State::Foreign => t("有同名的其他檔案"),
+                            State::Missing if detected => t("尚未安裝"),
+                            State::Missing => t("沒有偵測到"),
+                        };
+                        let path = dir
+                            .map(|d| agent_skill::skill_file(skill, &d).display().to_string())
+                            .unwrap_or_default();
+                        ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+                        let can_install = detected && state != State::Foreign;
+                        let label = if state == State::Outdated {
+                            t("更新")
+                        } else {
+                            t("安裝")
+                        };
+                        if ui
+                            .add_enabled(can_install && state != State::Current, egui::Button::new(label))
+                            .on_hover_text(&path)
+                            .clicked()
+                        {
+                            action = Some(Action::SkillInstall(si, Some(i), true));
+                        }
+                        let can_remove = matches!(state, State::Current | State::Outdated);
+                        if ui
+                            .add_enabled(can_remove, egui::Button::new(t("移除")))
+                            .on_hover_text(&path)
+                            .clicked()
+                        {
+                            action = Some(Action::SkillInstall(si, Some(i), false));
+                        }
+                        ui.label(egui::RichText::new(status).color(ui.visuals().weak_text_color()));
+                    });
                 }
-                if ui
-                    .button(t("從資料夾移除…"))
-                    .on_hover_text(t("選當初安裝時指定的那個資料夾"))
-                    .clicked()
-                {
-                    action = Some(Action::SkillInstall(None, false));
-                }
+                form_row(ui, t("指定資料夾"), |ui| {
+                    ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+                    if ui
+                        .button(t("安裝到資料夾…"))
+                        .on_hover_text(t("例如專案裡的 .claude/skills；skill 會放在那個資料夾底下以它的名稱命名的資料夾"))
+                        .clicked()
+                    {
+                        action = Some(Action::SkillInstall(si, None, true));
+                    }
+                    if ui
+                        .button(t("從資料夾移除…"))
+                        .on_hover_text(t("選當初安裝時指定的那個資料夾"))
+                        .clicked()
+                    {
+                        action = Some(Action::SkillInstall(si, None, false));
+                    }
+                });
             });
-        });
+        }
         action
     }
-
     fn pick_search_folder(&mut self) {
         let mut dialog = rfd::FileDialog::new().set_title(t("選擇要搜尋的資料夾"));
         let current = std::path::PathBuf::from(self.folder.dir.trim());
@@ -7003,6 +7106,13 @@ impl eframe::App for App {
                     sends.push(send);
                     continue;
                 }
+                if let Some(install) = req.install.take() {
+                    self.pending_installs.push_back(install);
+                    // 要使用者確認，所以把視窗叫到前面（`terminal` 系列才是不動視窗的）
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    continue;
+                }
                 let paths: Vec<PathBuf> = req.targets.iter().map(|t| t.path.clone()).collect();
                 self.startup_goto
                     .extend(req.targets.into_iter().filter(|t| t.line.is_some()));
@@ -7021,6 +7131,24 @@ impl eframe::App for App {
         for send in sends {
             let result = self.handle_send(&send);
             let _ = send.reply.send(result);
+        }
+        // `feditor install`：等的指令已經逾時放棄了，就把還開著的安裝對話框關掉
+        if self
+            .modal
+            .as_ref()
+            .is_some_and(|m| matches!(&m.then, Then::InstallExtension(job) if job.is_expired()))
+        {
+            self.modal = None;
+            self.push(LogKind::Info, t("安裝要求已逾時，沒有安裝").to_owned());
+        }
+        // 沒有別的對話框時才問使用者（一次一個）；逾時的要求直接略過
+        while self.modal.is_none()
+            && let Some(request) = self.pending_installs.pop_front()
+        {
+            if request.expired.load(std::sync::atomic::Ordering::SeqCst) {
+                continue;
+            }
+            self.begin_install(request);
         }
         // 有對話框在等回答時先不開（資料夾的選檔交談窗不能疊上去），等對話框關了再處理
         if !self.startup_paths.is_empty() && self.modal.is_none() {
@@ -11599,6 +11727,10 @@ fn main() -> eframe::Result {
             // terminal 子命令的錯誤：不用把整份說明都印出來，指到 terminal 的說明就好
             let hint = if e.starts_with("terminal") {
                 "用 feditor terminal --help 查看用法（某個子命令的說明：feditor terminal send --help）\n"
+            } else if e.starts_with("skill") {
+                cli::SKILL_USAGE
+            } else if e.starts_with("install") {
+                cli::INSTALL_USAGE
             } else {
                 cli::USAGE
             };
@@ -11625,9 +11757,48 @@ fn main() -> eframe::Result {
         cli_print(false, &format!("feditor {}\n", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
-    // `feditor skill show`：印出內建的 Agent skill，給助理讀（和這個版本相符）
-    if args.skill_show {
-        cli_print(false, agent_skill::SKILL_MD);
+    // `feditor skill list|show`：列出或印出內建的 Agent skill，給助理讀（和這個版本相符）
+    if let Some(cmd) = &args.skill {
+        match agent_skill::cli_text(cmd) {
+            Ok(text) => cli_print(false, &text),
+            Err(e) => {
+                cli_print(true, &format!("feditor: {e}\n"));
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `feditor install 種類 檔案`：讀檔、交給執行中的 FEditor，等使用者在視窗裡確認，結果印出來就結束
+    if let Some(cmd) = &args.install {
+        let result = (|| -> Result<String, String> {
+            let meta = std::fs::metadata(&cmd.file)
+                .map_err(|e| format!("{}: {e}", cmd.file.display()))?;
+            if !meta.is_file() {
+                return Err(format!("{} 不是檔案", cmd.file.display()));
+            }
+            if meta.len() > ext_install::MAX_BYTES as u64 {
+                return Err(format!(
+                    "{} 太大了（上限 {} KB）",
+                    cmd.file.display(),
+                    ext_install::MAX_BYTES / 1024
+                ));
+            }
+            let content = std::fs::read_to_string(&cmd.file)
+                .map_err(|_| format!("{} 不是 UTF-8 文字檔", cmd.file.display()))?;
+            let name = cmd
+                .name
+                .clone()
+                .or_else(|| cmd.file.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+            single_instance::install(cmd.kind, &name, &content)
+        })();
+        match result {
+            Ok(info) => cli_print(false, &format!("{info}\n")),
+            Err(e) => {
+                cli_print(true, &format!("feditor: {e}\n"));
+                std::process::exit(1);
+            }
+        }
         return Ok(());
     }
     // `feditor terminal …`：把要求（送文字按鍵、開新終端機、查名稱、列清單）交給執行中的 FEditor 就結束，不開視窗

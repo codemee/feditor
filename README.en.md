@@ -84,17 +84,38 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 | `feditor terminal name ID` | Look up a terminal's **current name** from its id (up to date even after a rename), for example to find out who `#3` is. For yourself: `feditor terminal name $FEDITOR_TERMINAL` (`$env:FEDITOR_TERMINAL` in PowerShell). Fails if no terminal has that id |
 | `feditor terminal list` | List all terminals, one per line: `#id`, name, current folder (tab-separated) |
 | `feditor --instance NAME` | The instance name (letters, digits, `-`, `_`; default `default`). Use a different name per FEditor to run two side by side without interference (for example a test build and the release); works in every mode, put it first. The `FEDITOR_INSTANCE` environment variable does the same. Terminals opened by FEditor carry it, so `feditor` commands run inside them find the same FEditor automatically. The legacy `--port N` still works and equals `--instance port-N` |
-| `feditor skill show` | Print the skill (`SKILL.md`) bundled with this version. When an agent finds its installed skill older than `feditor --version`, or has none, this gives it the content that matches the installed FEditor |
+| `feditor skill list` | List the skills bundled with this version (name and a one-line summary). `feditor skill show` without a name does the same |
+| `feditor skill show NAME [FILE]` | Print that skill's `SKILL.md`, or one of the files it ships (for example `feditor skill show feditor-extend references/macros.md`); the `feditor-` prefix may be left out (`terminal`, `extend`). When an agent finds its installed skill older than `feditor --version`, or has none, this gives it the content that matches the installed FEditor |
+| `feditor install KIND FILE` | Put a macro, preview plugin, syntax file or color scheme into the config folder (see "Installing macros, plugins, syntax files and color schemes" below) |
 
-**Teaching AI coding agents these commands**: the "Skill" page of the settings panel installs the `feditor-terminal` skill into an AI coding agent, so that you can simply tell it "run codex in terminal 1" and it knows how to use `feditor terminal`.
+**Teaching AI coding agents to use FEditor**: the "Skill" page of the settings panel installs the skills that ship with FEditor into an AI coding agent (the content is built into the program; no network needed). One group per skill:
+
+| Skill | Teaches the agent to |
+|---|---|
+| `feditor-terminal` | Drive terminals with `feditor terminal`: tell it "run codex in terminal 1" and it knows how |
+| `feditor-extend` | Customize FEditor: write macros, preview plugins, syntax files and color schemes and install them with `feditor install`. Ships reference docs and examples |
 
 | Item | Description |
 |---|---|
 | Claude Code, Codex | One row each, showing a status such as "Installed", "Not installed" or "Not detected"; use "Install", "Update" and "Remove". The locations are `~/.claude/skills` and `~/.codex/skills` (the `CLAUDE_CONFIG_DIR` and `CODEX_HOME` environment variables are honoured) |
-| Custom folder | "Install to folder…" and "Remove from folder…": for example `.claude/skills` in a project; the skill goes into a `feditor-terminal` folder inside it |
-| Safety | Only `feditor-terminal/SKILL.md` is touched; a file with the same name that is not FEditor's is neither overwritten nor deleted |
+| Custom folder | "Install to folder…" and "Remove from folder…": for example `.claude/skills` in a project; the skill goes into a folder named after it (`feditor-terminal`, `feditor-extend`) inside that folder |
+| Safety | Only the skill's own files are touched; a `SKILL.md` with the same name that is not FEditor's is neither overwritten nor deleted; removing deletes only the files FEditor wrote and keeps anything you added |
 
 After installing, restart the agent (or start a new conversation) so it loads the skill.
+
+### Installing macros, plugins, syntax files and color schemes
+
+`feditor install KIND FILE [--name NAME]` puts a file at a fixed place in the config folder (it is what an AI coding agent uses with the `feditor-extend` skill). FEditor must be running; its window shows a **confirmation dialog** with the kind, the destination and the content, and nothing is written until you press "Install" (the default button is "Cancel"). The command waits for your answer.
+
+| Kind | File | Goes to | Afterwards |
+|---|---|---|---|
+| `macro` | `.js` | `macros/` | Shows up in the macro panel right away |
+| `preview` | `.js` | `previews/` | Loaded when the settings panel opens |
+| `syntax` | `.conf` | `syntax/` | Takes effect after restarting FEditor |
+| `theme` | `.conf` | `themes/` | Open the settings panel and pick it in the scheme list |
+
+- **Safety**: the name may only contain letters, digits, spaces, `-`, `_` and `.`, with no path; the content is checked with FEditor's own parsers and a broken file is not installed; when a file with the same name exists the dialog says it will be overwritten; the size limit is 256 KB.
+- How to write these files: [Macro manual](docs/macros.en.md), [Preview plugins](docs/preview-plugins.en.md), [Customization and the settings file](docs/customization.en.md). For the protocol see [Command line and single-instance communication](docs/cli-ipc.en.md).
 
 > Limits: `FEDITOR_TERMINAL` only exists in terminals **opened after** this change (restart an existing shell); environment variables may not survive ssh or WSL; with several FEditor windows (`-n`), only the first one (the one holding the socket) receives commands. For the protocol and transport details see [Command line and single-instance communication](docs/cli-ipc.en.md).
 >
