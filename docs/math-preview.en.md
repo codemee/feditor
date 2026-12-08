@@ -12,7 +12,11 @@ The Markdown preview draws LaTeX math between `$…$` (inline) and `$$…$$` (di
 | `$$` newline `\int_0^\infty e^{-x^2}\,dx` newline `$$` | Display formula, centered; fractions and sum limits use the large layout |
 | `## A heading with $x^2$` | Formulas work in headings and follow the heading size |
 | `$…$` in table cells and quotes | Works there too |
-| Right-click a formula → Copy LaTeX source | Copies the formula's LaTeX text |
+| Move the mouse over a formula | **Copy** and **Save** buttons appear at its top-right corner (same placement rule as diagrams: just outside the corner when there is room, right above it otherwise; an inline formula is small, so the buttons are lifted a little) |
+| Copy → Copy LaTeX source | Copies the formula's LaTeX text |
+| Copy → Copy image, Copy SVG | Copies an image (black on white, 2× sampling) or an SVG (black, transparent background); they do not follow the light or dark preview, which is the most portable when pasting into a document |
+| Save → Save as SVG / PNG | Opens a save dialog and writes a file with the same content as the copy items |
+| Right-click a formula | The same lists in one menu (copy and save together) |
 | Syntax error | An inline formula shows its source in red (hover for the reason); a display formula shows its source with the reason below in red |
 
 - The color follows the preview text color, so formulas are readable in the **dark and light themes**; the size follows the preview font size (formulas scale with Ctrl +/−).

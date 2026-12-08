@@ -9,10 +9,13 @@ The Markdown preview draws ` ```mermaid ` code blocks as diagrams (Graphviz grap
 | Action | Result |
 |---|---|
 | Write a ` ```mermaid ` block in Markdown | The preview shows the diagram, updated as you type |
-| Right-click the diagram → Copy Mermaid source | Copies the Mermaid text of the block |
-| Right-click → Copy text | Copies only the text labels in the diagram, one per line |
-| Right-click → Copy image | Copies a bitmap (2× sampling) for pasting elsewhere |
-| Right-click → Copy SVG | Copies the SVG source |
+| Move the mouse over the diagram | Two buttons appear at the diagram's top-right corner: **Copy** (two stacked sheets) and **Save** (an arrow into a tray); click one to open its list. They sit just outside the top-right corner when there is room, and right above it when the diagram is as wide as the pane |
+| Copy → Copy Mermaid source | Copies the Mermaid text of the block |
+| Copy → Copy text | Copies only the text labels in the diagram, one per line |
+| Copy → Copy image | Copies a bitmap (2× sampling) for pasting elsewhere |
+| Copy → Copy SVG | Copies the SVG source |
+| Save → Save as SVG / PNG | Opens a save dialog and writes a file (PNG is 2× sampled; it matches the light or dark look on screen) |
+| Right-click the diagram | The same lists in one menu (copy and save together), so you do not have to find the buttons |
 | Syntax error | Shows the source, with the reason in red below |
 
 - Verified: flowchart, sequence, pie and state diagrams.
@@ -42,7 +45,7 @@ Mermaid text
 
 ## DOT (Graphviz) graphs
 
-A ` ```dot ` code block (also ` ```graphviz ` and ` ```gv `) is drawn as a graph; Graphviz does not have to be installed. The actions, the right-click menu (Copy DOT source, text, image, SVG), background drawing and the dark / light theme work like Mermaid.
+A ` ```dot ` code block (also ` ```graphviz ` and ` ```gv `) is drawn as a graph; Graphviz does not have to be installed. The actions, the copy and save buttons (copy DOT source, text, image, SVG; save as SVG, PNG), the right-click menu, background drawing and the dark / light theme work like Mermaid.
 
 ```dot
 digraph G {

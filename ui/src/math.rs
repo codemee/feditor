@@ -239,9 +239,50 @@ fn to_svg(tex: &str, display: bool, em: f32, color: egui::Color32) -> Result<(St
     Ok((svg, ((pad + list.height * em) / total) as f32))
 }
 
+/// 匯出（複製、另存）用的公式大小：一個 em 的點數。比預覽大，貼到別處再放大也清楚。
+const EXPORT_EM: f32 = 32.0;
+/// 匯出點陣圖的放大倍數。
+const EXPORT_SCALE: f32 = 2.0;
+
+/// 匯出用的 SVG：黑字、透明底（不跟著預覽的深淺色，貼進別的文件最通用）。
+pub fn export_svg(tex: &str, display: bool) -> Result<String, String> {
+    std::panic::catch_unwind(|| to_svg(tex, display, EXPORT_EM, egui::Color32::BLACK))
+        .map_err(|_| "layout panicked".to_owned())?
+        .map(|(svg, _)| svg)
+}
+
+/// 匯出用的點陣圖：黑字、白底，放大 [`EXPORT_SCALE`] 倍。
+pub fn export_image(tex: &str, display: bool) -> Result<egui::ColorImage, String> {
+    let svg = export_svg(tex, display)?;
+    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).map_err(|e| e.to_string())?;
+    let (w, h) = (tree.size().width(), tree.size().height());
+    if !(w >= 1.0 && h >= 1.0) {
+        return Err(t("圖的大小不正確").to_owned());
+    }
+    let scale = EXPORT_SCALE.min(MAX_SIDE_PX / w).min(MAX_SIDE_PX / h);
+    let (pw, ph) = (((w * scale).ceil() as u32).max(1), ((h * scale).ceil() as u32).max(1));
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph).ok_or_else(|| t("圖太大").to_owned())?;
+    pixmap.fill(resvg::tiny_skia::Color::WHITE);
+    let transform = resvg::tiny_skia::Transform::from_scale(pw as f32 / w, ph as f32 / h);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Ok(egui::ColorImage::from_rgba_premultiplied([pw as usize, ph as usize], pixmap.data()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_is_black_on_white_and_bigger_than_the_preview() {
+        let svg = export_svg(r"\frac{a}{b}", true).unwrap();
+        assert!(svg.contains("<svg"));
+        let image = export_image(r"\frac{a}{b}", true).unwrap();
+        // 四個角是白底，中間有黑色的墨水
+        assert_eq!(image.pixels[0], egui::Color32::WHITE);
+        assert!(image.pixels.iter().any(|p| p.r() < 64 && p.g() < 64 && p.b() < 64), "要有黑字");
+        assert!(image.size[0] > 40 && image.size[1] > 40);
+        assert!(export_image(r"\frac{a", false).is_err());
+    }
 
     /// 畫出來的墨水範圍（上緣, 下緣）與整張圖的高度，單位是像素。
     fn ink(tex: &str, em: f32) -> (f32, f32, f32, f32) {

@@ -129,31 +129,7 @@ fn markdown(
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                         egui::Color32::WHITE,
                     );
-                    // 圖裡的字選不到，右鍵提供複製：原始碼（Mermaid 文字）、圖片、SVG
-                    response.context_menu(|ui| {
-                        if ui.button(if lang.eq_ignore_ascii_case("mermaid") { t("複製 Mermaid 原始碼") } else { t("複製 DOT 原始碼") }).clicked() {
-                            ui.ctx().copy_text(text.clone());
-                            ui.close();
-                        }
-                        if ui.button(t("複製文字")).clicked() {
-                            if let Some(plain) = crate::mermaid::plain_text(&diagram_source(lang, text)) {
-                                ui.ctx().copy_text(plain);
-                            }
-                            ui.close();
-                        }
-                        if ui.button(t("複製圖片")).clicked() {
-                            if let Some(image) = crate::mermaid::clipboard_image(&diagram_source(lang, text)) {
-                                ui.ctx().copy_image(image);
-                            }
-                            ui.close();
-                        }
-                        if ui.button(t("複製 SVG")).clicked() {
-                            if let Some(svg) = crate::mermaid::svg_text(&diagram_source(lang, text)) {
-                                ui.ctx().copy_text(svg);
-                            }
-                            ui.close();
-                        }
-                    });
+                    diagram_menu(ui, rect, &response, lang, text);
                     ui.add_space(6.0);
                 }
                 crate::mermaid::Drawn::Busy(stale) => {
@@ -386,7 +362,7 @@ fn display_math(ui: &mut egui::Ui, tex: &str, index: usize) {
                 let (rect, response) = ui.allocate_exact_size(image.size, egui::Sense::click());
                 let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
                 paint_math(ui.painter(), &image, rect);
-                math_menu(&response, tex);
+                math_menu(ui, rect, &response, tex, true);
             };
             if image.size.x <= ui.available_width() {
                 ui.vertical_centered(draw);
@@ -470,7 +446,7 @@ fn inline_math(ui: &mut egui::Ui, tex: &str, size: Option<f32>, line_height: f32
         ui.pixels_per_point(),
     );
     paint_math(ui.painter(), &image, image_rect);
-    math_menu(&response, tex);
+    math_menu(ui, image_rect, &response, tex, false);
     ui.add_space(2.0);
 }
 /// 把公式的圖畫在 rect。和一般圖片一樣用「帶貼圖的矩形」畫（不是直接丟網格）。
@@ -478,14 +454,228 @@ fn paint_math(painter: &egui::Painter, image: &crate::math::MathImage, rect: egu
     painter.add(egui::epaint::RectShape::filled(rect, egui::CornerRadius::ZERO, egui::Color32::WHITE).with_texture(image.texture.id(), image.uv));
 }
 
-/// 數學式的右鍵功能表：複製 LaTeX 原始碼。
-fn math_menu(response: &egui::Response, tex: &str) {
+/// 圖（Mermaid／DOT）的複製功能：滑鼠移到圖上時右上角出現複製按鈕，按一下展開清單，
+/// 讓人看得出可以複製（右鍵仍然開得了同一份清單）。清單開著的時候按鈕一直留著。
+fn diagram_menu(ui: &mut egui::Ui, rect: egui::Rect, response: &egui::Response, lang: &str, text: &str) {
+    let copy_items = |ui: &mut egui::Ui| {
+        if ui.button(if lang.eq_ignore_ascii_case("mermaid") { t("複製 Mermaid 原始碼") } else { t("複製 DOT 原始碼") }).clicked() {
+            ui.ctx().copy_text(text.to_owned());
+            ui.close();
+        }
+        if ui.button(t("複製文字")).clicked() {
+            if let Some(plain) = crate::mermaid::plain_text(&diagram_source(lang, text)) {
+                ui.ctx().copy_text(plain);
+            }
+            ui.close();
+        }
+        if ui.button(t("複製圖片")).clicked() {
+            if let Some(image) = crate::mermaid::clipboard_image(&diagram_source(lang, text)) {
+                ui.ctx().copy_image(image);
+            }
+            ui.close();
+        }
+        if ui.button(t("複製 SVG")).clicked() {
+            if let Some(svg) = crate::mermaid::svg_text(&diagram_source(lang, text)) {
+                ui.ctx().copy_text(svg);
+            }
+            ui.close();
+        }
+    };
+    let save_items = |ui: &mut egui::Ui| {
+        if ui.button(t("另存為 SVG…")).clicked() {
+            ui.close();
+            if let Some(svg) = crate::mermaid::svg_text(&diagram_source(lang, text)) {
+                save_as(t("另存為 SVG"), "diagram.svg", t("SVG 圖檔"), "svg", svg.as_bytes());
+            }
+        }
+        if ui.button(t("另存為 PNG…")).clicked() {
+            ui.close();
+            if let Some(png) = crate::mermaid::clipboard_image(&diagram_source(lang, text)).and_then(|i| png_bytes(&i)) {
+                save_as(t("另存為 PNG"), "diagram.png", t("PNG 圖檔"), "png", &png);
+            }
+        }
+    };
+    // 右鍵：同一份清單，複製和另存放在一起
     response.context_menu(|ui| {
+        copy_items(ui);
+        ui.separator();
+        save_items(ui);
+    });
+    // 圖的右上角並排兩個按鈕：左邊複製、右邊另存
+    let (copy, save) = corner_buttons(ui, rect);
+    hover_buttons(
+        ui,
+        rect,
+        response.id,
+        [
+            HoverButton { key: "copy", rect: copy, icon: crate::icons::Icon::Copy, tip: t("複製這張圖（原始碼、文字、圖片、SVG）") },
+            HoverButton { key: "save", rect: save, icon: crate::icons::Icon::Download, tip: t("另存這張圖（SVG、PNG 檔）") },
+        ],
+        [&copy_items, &save_items],
+    );
+}
+
+/// 圖上的按鈕邊長與兩顆按鈕的間距。
+const BUTTON_SIZE: f32 = 22.0;
+const BUTTON_GAP: f32 = 4.0;
+
+/// 按鈕外面那個半透明圓角框，比按鈕多出來的一圈。
+const BUTTON_FRAME_PAD: f32 = 3.0;
+
+/// 兩顆按鈕（左邊複製、右邊另存）的位置，圖、獨立公式、行內公式都用同一個規則：
+/// - 右邊放得下：貼在 `rect`（圖或公式）的右上角外側，稍微往上提，跳出那一行；
+/// - 右邊放不下（圖和窗格一樣寬，或被捲動切掉一截）：放在右上角的正上方，靠右對齊，整個框在圖外面。
+fn corner_buttons(ui: &egui::Ui, rect: egui::Rect) -> (egui::Rect, egui::Rect) {
+    let width = 2.0 * BUTTON_SIZE + BUTTON_GAP;
+    let outside_x = rect.right() + 2.0 + BUTTON_FRAME_PAD;
+    let limit = ui.clip_rect().right() - 4.0 - BUTTON_FRAME_PAD;
+    let (x, y) = if outside_x + width <= limit {
+        (outside_x, rect.top() - BUTTON_SIZE - BUTTON_FRAME_PAD + 4.0)
+    } else {
+        (rect.right().min(limit) - width, rect.top() - BUTTON_SIZE - BUTTON_FRAME_PAD - 1.0)
+    };
+    let copy = egui::Rect::from_min_size(egui::pos2(x, y), egui::Vec2::splat(BUTTON_SIZE));
+    (copy, copy.translate(egui::vec2(BUTTON_SIZE + BUTTON_GAP, 0.0)))
+}
+
+/// 滑鼠移到圖上才出現的一顆按鈕。
+struct HoverButton<'a> {
+    /// 記「清單開著」用的名字，同一張圖上的按鈕不能重複。
+    key: &'static str,
+    rect: egui::Rect,
+    icon: crate::icons::Icon,
+    tip: &'a str,
+}
+
+/// 把像素圖編成 PNG 檔的內容。
+fn png_bytes(image: &egui::ColorImage) -> Option<Vec<u8>> {
+    let [w, h] = image.size;
+    let raw: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+    let buffer = image::RgbaImage::from_raw(w as u32, h as u32, raw)?;
+    let mut out = Vec::new();
+    buffer.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(out)
+}
+
+/// 跳出「另存新檔」交談窗，把內容寫進選的檔案。取消就什麼也不做；寫不進去時說明原因。
+fn save_as(title: &str, default_name: &str, kind: &str, ext: &str, bytes: &[u8]) {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(title)
+        .set_file_name(default_name)
+        .add_filter(kind, &[ext])
+        .save_file()
+    else {
+        return;
+    };
+    if let Err(e) = std::fs::write(&path, bytes) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title(title)
+            .set_description(tf!("無法儲存檔案：{}", e))
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+    }
+}
+
+/// 滑鼠移到 `rect`（內容的範圍）上時，畫出 `buttons`；每顆按一下展開自己的清單（`items` 依序對應）。
+/// 按鈕的範圍也算在「滑鼠在上面」裡，所以按鈕在內容外面時，滑鼠移過去的路上它們不會消失；
+/// 任何一份清單開著的時候，按鈕一直留著。
+fn hover_buttons<const N: usize>(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    id: egui::Id,
+    buttons: [HoverButton; N],
+    items: [&dyn Fn(&mut egui::Ui); N],
+) {
+    // 清單開著與否記在上一幀：按鈕要先畫出來才有 Response，所以只能看上一幀
+    let open_key = |b: &HoverButton| id.with(("menu_open", b.key));
+    let was_open = buttons
+        .iter()
+        .any(|b| ui.ctx().data(|d| d.get_temp::<bool>(open_key(b))).unwrap_or(false));
+    let zone = rect.union(zone_of(&buttons));
+    if !(was_open || ui.rect_contains_pointer(zone)) {
+        return;
+    }
+    // 不透明的圓角框把按鈕包起來，底下的圖不會透出來和按鈕混在一起
+    let frame = zone_of(&buttons).expand(BUTTON_FRAME_PAD);
+    let visuals = ui.visuals();
+    ui.painter().rect(
+        frame,
+        egui::CornerRadius::same(6),
+        visuals.window_fill(),
+        visuals.widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    for (b, items) in buttons.iter().zip(items) {
+        // 用 new_child 而不是 scope_builder：後者結束時會把按鈕占的空間算進版面，下面的內容會跟著往上跑
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(b.rect));
+        let button = crate::icons::small_button(&mut child, b.icon, b.tip, true);
+        let open = egui::Popup::menu(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| items(ui))
+            .is_some();
+        ui.ctx().data_mut(|d| d.insert_temp(open_key(b), open));
+    }
+}
+
+/// 這幾顆按鈕合起來的範圍。
+fn zone_of(buttons: &[HoverButton]) -> egui::Rect {
+    buttons.iter().fold(egui::Rect::NOTHING, |zone, b| zone.union(b.rect))
+}
+
+/// 數學式的複製與另存功能：滑鼠移到公式上時出現按鈕，按一下展開清單（右鍵仍然開得了同一份）。
+/// `shown` 是公式實際畫出來的範圍；按鈕放在它的右上角外側，不蓋住公式。
+/// 匯出的 SVG 與圖片是黑字（圖片白底），不跟著預覽的深淺色；`display` 是獨立公式。
+fn math_menu(ui: &mut egui::Ui, shown: egui::Rect, response: &egui::Response, tex: &str, display: bool) {
+    let copy_items = |ui: &mut egui::Ui| {
         if ui.button(t("複製 LaTeX 原始碼")).clicked() {
             ui.ctx().copy_text(tex.to_owned());
             ui.close();
         }
+        if ui.button(t("複製圖片")).clicked() {
+            if let Ok(image) = crate::math::export_image(tex, display) {
+                ui.ctx().copy_image(image);
+            }
+            ui.close();
+        }
+        if ui.button(t("複製 SVG")).clicked() {
+            if let Ok(svg) = crate::math::export_svg(tex, display) {
+                ui.ctx().copy_text(svg);
+            }
+            ui.close();
+        }
+    };
+    let save_items = |ui: &mut egui::Ui| {
+        if ui.button(t("另存為 SVG…")).clicked() {
+            ui.close();
+            if let Ok(svg) = crate::math::export_svg(tex, display) {
+                save_as(t("另存為 SVG"), "formula.svg", t("SVG 圖檔"), "svg", svg.as_bytes());
+            }
+        }
+        if ui.button(t("另存為 PNG…")).clicked() {
+            ui.close();
+            if let Some(png) = crate::math::export_image(tex, display).ok().and_then(|i| png_bytes(&i)) {
+                save_as(t("另存為 PNG"), "formula.png", t("PNG 圖檔"), "png", &png);
+            }
+        }
+    };
+    response.context_menu(|ui| {
+        copy_items(ui);
+        ui.separator();
+        save_items(ui);
     });
+    // 按鈕的位置和圖相同（見 `corner_buttons`）：左邊複製、右邊另存
+    let (copy, save) = corner_buttons(ui, shown);
+    hover_buttons(
+        ui,
+        shown,
+        response.id,
+        [
+            HoverButton { key: "copy", rect: copy, icon: crate::icons::Icon::Copy, tip: t("複製這個公式（LaTeX、圖片、SVG）") },
+            HoverButton { key: "save", rect: save, icon: crate::icons::Icon::Download, tip: t("另存這個公式（SVG、PNG 檔）") },
+        ],
+        [&copy_items, &save_items],
+    );
 }
 
 /// 表格儲存格裡行內程式碼的行高：和一般文字一樣高（垂直位置才不會偏），多一點點用來辨認。
