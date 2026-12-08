@@ -1,4 +1,4 @@
-# 推送 v* 標籤時，為三個平台建置 release 版並附加到 GitHub Release。
+# 推送 v* 標籤時，為 Windows、macOS、Linux（x64 與 arm64）建置 release 版並附加到 GitHub Release。
 # macOS 版沒有簽章與公證，第一次開啟要在系統設定裡允許。
 name: Release
 
@@ -25,6 +25,9 @@ jobs:
             asset: feditor-macos.dmg
           - os: ubuntu-latest
             asset: feditor-linux-x64.tar.gz
+          # 原生 arm64 執行器（公開儲存庫免費），不用交叉編譯
+          - os: ubuntu-24.04-arm
+            asset: feditor-linux-arm64.tar.gz
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
