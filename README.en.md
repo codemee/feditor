@@ -86,6 +86,7 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 | `feditor --instance NAME` | The instance name (letters, digits, `-`, `_`; default `default`). Use a different name per FEditor to run two side by side without interference (for example a test build and the release); works in every mode, put it first. The `FEDITOR_INSTANCE` environment variable does the same. Terminals opened by FEditor carry it, so `feditor` commands run inside them find the same FEditor automatically. The legacy `--port N` still works and equals `--instance port-N` |
 | `feditor skill list` | List the skills bundled with this version (name and a one-line summary). `feditor skill show` without a name does the same |
 | `feditor skill show NAME [FILE]` | Print that skill's `SKILL.md`, or one of the files it ships (for example `feditor skill show feditor-extend references/macros.md`); the `feditor-` prefix may be left out (`terminal`, `extend`). When an agent finds its installed skill older than `feditor --version`, or has none, this gives it the content that matches the installed FEditor |
+| `feditor uninstall KIND NAME` | Remove a macro, preview plugin, syntax file or color scheme from the config folder (confirmed in the window; see "Installing macros, plugins, syntax files and color schemes" below) |
 | `feditor install KIND FILE` | Put a macro, preview plugin, syntax file or color scheme into the config folder (see "Installing macros, plugins, syntax files and color schemes" below) |
 
 **Teaching AI coding agents to use FEditor**: the "Skill" page of the settings panel installs the skills that ship with FEditor into an AI coding agent (the content is built into the program; no network needed). One group per skill:
@@ -110,10 +111,11 @@ After installing, restart the agent (or start a new conversation) so it loads th
 | Kind | File | Goes to | Afterwards |
 |---|---|---|---|
 | `macro` | `.js` | `macros/` | Shows up in the macro panel right away |
-| `preview` | `.js` | `previews/` | Loaded when the settings panel opens |
-| `syntax` | `.conf` | `syntax/` | Takes effect after restarting FEditor |
-| `theme` | `.conf` | `themes/` | Open the settings panel and pick it in the scheme list |
+| `preview` | `.js` | `previews/` | Loaded **immediately**, no restart of FEditor needed |
+| `syntax` | `.conf` | `syntax/` | Takes effect **immediately**, files that are already open pick it up, no restart needed (only a file you copy into the folder by hand needs a restart) |
+| `theme` | `.conf` | `themes/` | Shows up **immediately** in the settings panel's scheme list; just pick it |
 
+- **Removing**: `feditor uninstall KIND NAME` (NAME is the file name without extension; for syntax files the file type name, e.g. `Pascal`, works too) shows a confirmation dialog (default button "Cancel") and only deletes that one file after you press "Remove". You can also press the remove button next to an entry in the settings panel (preview, color scheme, syntax lists), or the trash icon in the macro panel. Removal takes effect **immediately, no restart of FEditor needed**: syntax goes back to its previous coloring, a theme using the removed scheme falls back to the default scheme, a plugin is unloaded.
 - **Safety**: the name may only contain letters, digits, spaces, `-`, `_` and `.`, with no path; the content is checked with FEditor's own parsers and a broken file is not installed; when a file with the same name exists the dialog says it will be overwritten; the size limit is 256 KB.
 - How to write these files: [Macro manual](docs/macros.en.md), [Preview plugins](docs/preview-plugins.en.md), [Customization and the settings file](docs/customization.en.md). For the protocol see [Command line and single-instance communication](docs/cli-ipc.en.md).
 

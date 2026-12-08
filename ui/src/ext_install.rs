@@ -1,5 +1,7 @@
 //! `feditor install 種類 檔案`：把巨集、預覽外掛、語法檔、配色檔放進設定資料夾裡固定的那個子資料夾。
 //!
+//! 語法檔裝好之後由呼叫端立刻重新載入自訂語言（`syntax::load_user_languages`），不用重開程式。
+//!
 //! 這個模組只負責「檢查」和「寫檔」，不碰畫面、也不問使用者；問的是呼叫端（主程式彈確認對話框）。
 //!
 //! 安全：
@@ -30,6 +32,11 @@ pub enum Kind {
 
 impl Kind {
     pub const ALL: [Kind; 4] = [Kind::Macro, Kind::Preview, Kind::Syntax, Kind::Theme];
+
+    /// 在 [`Kind::ALL`] 裡的位置。
+    pub fn index(self) -> usize {
+        Kind::ALL.iter().position(|k| *k == self).unwrap_or(0)
+    }
 
     /// 命令列上的寫法。
     pub fn word(self) -> &'static str {
@@ -75,13 +82,23 @@ impl Kind {
         }
     }
 
-    /// 裝好之後使用者要做什麼才會生效。
+    /// 裝好之後使用者要做什麼才會生效（都不用重開 FEditor）。
     pub fn after_install(self) -> &'static str {
         match self {
             Kind::Macro => t("巨集已經出現在巨集面板"),
-            Kind::Preview => t("打開設定面板時會載入這個外掛"),
-            Kind::Syntax => t("重新啟動 FEditor 後生效"),
-            Kind::Theme => t("打開設定面板，在配色清單裡選它"),
+            Kind::Preview => t("外掛已經載入，不用重開 FEditor"),
+            Kind::Syntax => t("已經重新載入，開著的檔案也會套用，不用重開 FEditor"),
+            Kind::Theme => t("到設定面板的配色清單裡選它，不用重開 FEditor"),
+        }
+    }
+
+    /// 移除之後的狀況（都不用重開 FEditor）。
+    pub fn after_remove(self) -> &'static str {
+        match self {
+            Kind::Macro => t("巨集已經從巨集面板消失"),
+            Kind::Preview => t("外掛已經卸載，不用重開 FEditor"),
+            Kind::Syntax => t("已經重新載入，開著的檔案會改回原本的上色，不用重開 FEditor"),
+            Kind::Theme => t("配色已經從清單消失，正在用它的主題會退回預設配色，不用重開 FEditor"),
         }
     }
 }
@@ -271,6 +288,80 @@ pub fn preview_text(content: &str, max_lines: usize, max_cols: usize) -> String 
     out.join("\n")
 }
 
+/// 目標資料夾裡已安裝的檔案（主檔名，排序）。只算一般的檔案，副檔名要對。
+pub fn list(kind: Kind, dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let path = e.path();
+            let ext_ok = path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case(kind.ext()));
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            (ext_ok && !stem.starts_with('.')).then_some(stem)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// 檢查通過、可以移除的一個檔案。
+#[derive(Clone, Debug)]
+pub struct RemovePlan {
+    pub kind: Kind,
+    pub path: PathBuf,
+    /// 檔案現在的內容（對話框摘要用；讀不到是空的）。
+    pub content: String,
+}
+
+/// 決定要移除哪個檔案：名稱和安裝時一樣要是單純的名稱（用主檔名，不含副檔名），而且那個檔案要真的存在、是一般的檔案。
+pub fn plan_remove(kind: Kind, name: &str, dir: &Path) -> Result<RemovePlan, String> {
+    let stem = safe_stem(name, kind)?;
+    let file_name = format!("{stem}.{}", kind.ext());
+    let path = dir.join(&file_name);
+    if path.parent() != Some(dir) || path.file_name().and_then(|n| n.to_str()) != Some(&file_name) {
+        return Err(tf!("名稱「{name}」不能用來當檔名", name = name));
+    }
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => {
+            return Err(tf!("{} 不是一般的檔案，沒有移除", path.display()));
+        }
+        Err(_) => {
+            let installed = list(kind, dir);
+            let hint = if installed.is_empty() {
+                t("目前一個都沒有").to_owned()
+            } else {
+                tf!("已安裝的：{}", installed.join("、"))
+            };
+            return Err(tf!(
+                "沒有安裝這個{kind}：{name}（{hint}）",
+                kind = kind.label(),
+                name = stem,
+                hint = hint
+            ));
+        }
+    }
+    let content = std::fs::read(&path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    Ok(RemovePlan { kind, path, content })
+}
+
+/// 刪掉檔案。只刪 [`plan_remove`] 決定的那一個，刪之前再確認一次它還是一般的檔案。
+pub fn remove(plan: &RemovePlan) -> Result<PathBuf, String> {
+    match std::fs::symlink_metadata(&plan.path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(tf!("{} 不是一般的檔案，沒有移除", plan.path.display())),
+        Err(e) => return Err(format!("{}: {e}", plan.path.display())),
+    }
+    std::fs::remove_file(&plan.path).map_err(|e| format!("{}: {e}", plan.path.display()))?;
+    Ok(plan.path.clone())
+}
+
 /// 寫入檔案（先寫暫存檔再改名）。回傳寫入的位置。
 pub fn write(plan: &Plan) -> Result<PathBuf, String> {
     let dir = plan
@@ -432,6 +523,49 @@ mod tests {
         std::fs::create_dir(dir.join("late.js")).unwrap();
         assert!(write(&p).is_err());
         assert!(dir.join("late.js").is_dir());
+    }
+
+    #[test]
+    fn list_and_remove_only_touch_regular_files_with_the_right_extension_inside_the_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("macros");
+        std::fs::create_dir(&dir).unwrap();
+        for f in ["b.js", "a.js", "C.JS", "x.conf", ".hidden.js", ".feditor-install.tmp"] {
+            std::fs::write(dir.join(f), MACRO).unwrap();
+        }
+        std::fs::create_dir(dir.join("folder.js")).unwrap();
+        let outside = root.path().join("outside.js");
+        std::fs::write(&outside, MACRO).unwrap();
+        assert_eq!(list(Kind::Macro, &dir), ["C", "a", "b"], "只列 .js 的一般檔案，排序");
+        assert_eq!(list(Kind::Syntax, &dir), ["x"]);
+        assert!(list(Kind::Theme, &root.path().join("不存在")).is_empty());
+
+        let plan = plan_remove(Kind::Macro, "a", &dir).unwrap();
+        assert_eq!(plan.path, dir.join("a.js"));
+        assert_eq!(plan.content, MACRO);
+        assert_eq!(plan_remove(Kind::Macro, "a.js", &dir).unwrap().path, dir.join("a.js"), "帶副檔名也行");
+        assert_eq!(remove(&plan).unwrap(), dir.join("a.js"));
+        assert!(!dir.join("a.js").exists());
+        assert!(dir.join("b.js").exists() && outside.exists(), "別的檔案不動");
+
+        // 不存在：說明有哪些可以移除
+        let e = plan_remove(Kind::Macro, "a", &dir).unwrap_err();
+        assert!(e.contains("沒有安裝") && e.contains("b") && e.contains("C"), "{e}");
+        assert!(plan_remove(Kind::Theme, "z", &root.path().join("空")).unwrap_err().contains("一個都沒有"));
+        // 目標是資料夾：不刪
+        assert!(plan_remove(Kind::Macro, "folder", &dir).unwrap_err().contains("不是一般的檔案"));
+        assert!(dir.join("folder.js").is_dir());
+        // 路徑穿越與保留名稱：和安裝一樣擋下，外面的檔案不會被刪
+        for bad in ["../outside", "..\\outside", "/outside", "sub/x", "con", "", ".."] {
+            assert!(plan_remove(Kind::Macro, bad, &dir).is_err(), "{bad:?}");
+        }
+        assert!(outside.exists());
+        // 計畫之後檔案被換成資料夾：刪的時候再擋一次
+        let plan = plan_remove(Kind::Macro, "b", &dir).unwrap();
+        std::fs::remove_file(dir.join("b.js")).unwrap();
+        std::fs::create_dir(dir.join("b.js")).unwrap();
+        assert!(remove(&plan).is_err());
+        assert!(dir.join("b.js").is_dir());
     }
 
     #[test]

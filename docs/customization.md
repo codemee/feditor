@@ -49,7 +49,7 @@
 
 ## 自訂語法
 
-- **自訂語言**：在設定資料夾下的 `syntax` 資料夾（Windows `%APPDATA%\feditor\syntax\`）放 `*.conf`，一個檔案一種語言，重新啟動後生效；自訂語言優先於內建語言（可以用來改掉內建的關鍵字）。壞掉的檔案會略過，並在輸出面板顯示原因。範例見 `examples/syntax/php.conf`。內容是 `key = value`，`#` 開頭的整行是註解：
+- **自訂語言**：在設定資料夾下的 `syntax` 資料夾（Windows `%APPDATA%\feditor\syntax\`）放 `*.conf`，一個檔案一種語言；用 `feditor install syntax 檔案` 安裝的**立刻生效**（開著的檔案也會套用），自己手動放進資料夾的要**重新啟動 FEditor** 才會載入；自訂語言優先於內建語言（可以用來改掉內建的關鍵字）。壞掉的檔案會略過，並在輸出面板顯示原因。範例見 `examples/syntax/php.conf`。內容是 `key = value`，`#` 開頭的整行是註解：
 
   | 設定 | 說明 |
   |---|---|

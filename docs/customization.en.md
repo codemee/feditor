@@ -49,7 +49,7 @@ The **interface language** is a three-state button in the settings panel: "Follo
 
 ## Custom syntax
 
-- **Custom languages**: put `*.conf` files in the `syntax` folder under the config directory (Windows `%APPDATA%\feditor\syntax\`), one language per file; they take effect after a restart and take priority over the built-in languages (so you can override a built-in keyword list). Broken files are skipped and the reason is shown in the output panel. See `examples/syntax/php.conf`. The format is `key = value`; whole lines starting with `#` are comments:
+- **Custom languages**: put `*.conf` files in the `syntax` folder under the config directory (Windows `%APPDATA%\feditor\syntax\`), one language per file; a file installed with `feditor install syntax FILE` takes effect **immediately** (files that are already open pick it up), while a file you copy into the folder by hand needs a **restart of FEditor** to be loaded; they take priority over the built-in languages (so you can override a built-in keyword list). Broken files are skipped and the reason is shown in the output panel. See `examples/syntax/php.conf`. The format is `key = value`; whole lines starting with `#` are comments:
 
   | Key | Meaning |
   |---|---|

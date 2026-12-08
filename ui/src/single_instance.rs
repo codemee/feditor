@@ -131,6 +131,8 @@ pub struct InstallRequest {
     /// 檔名的主檔名（命令列的 `--name`，沒給就是來源檔案的主檔名）。
     pub name: String,
     pub content: String,
+    /// `feditor uninstall`：要移除（`name` 是主檔名，`content` 是空的），不是安裝。
+    pub remove: bool,
     pub reply: mpsc::Sender<Result<String, String>>,
     /// 對方等不下去了（逾時）：之後使用者才按「安裝」也不能再寫，因為指令已經回報「沒有安裝」。
     pub expired: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -286,8 +288,31 @@ pub fn install(kind: crate::ext_install::Kind, name: &str, content: &str) -> Res
     install_at(&instance(), kind, name, content)
 }
 
+/// `feditor uninstall 種類 名稱`：請執行中的 FEditor 在視窗裡讓使用者確認後移除。結果同 [`install`]。
+pub fn uninstall(kind: crate::ext_install::Kind, name: &str) -> Result<String, String> {
+    ask_at(&instance(), "uninstall", kind, name, "")
+}
+
 pub fn install_at(
     instance_name: &str,
+    kind: crate::ext_install::Kind,
+    name: &str,
+    content: &str,
+) -> Result<String, String> {
+    ask_at(instance_name, "install", kind, name, content)
+}
+
+pub fn uninstall_at(
+    instance_name: &str,
+    kind: crate::ext_install::Kind,
+    name: &str,
+) -> Result<String, String> {
+    ask_at(instance_name, "uninstall", kind, name, "")
+}
+
+fn ask_at(
+    instance_name: &str,
+    verb: &str,
     kind: crate::ext_install::Kind,
     name: &str,
     content: &str,
@@ -298,7 +323,7 @@ pub fn install_at(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(INSTALL_WAIT_SECS + 10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut message = format!(
-        "{MAGIC_SEND} {}\ninstall\t{}\t{}\n",
+        "{MAGIC_SEND} {}\n{verb}\t{}\t{}\n",
         user_name(),
         kind.word(),
         escape(name)
@@ -487,6 +512,7 @@ pub fn serve(
                             kind: args.kind,
                             name: args.name,
                             content: args.content,
+                            remove: args.remove,
                             reply: reply_tx,
                             expired: expired.clone(),
                         }),
@@ -582,6 +608,7 @@ struct InstallArgs {
     kind: crate::ext_install::Kind,
     name: String,
     content: String,
+    remove: bool,
 }
 
 struct Parsed {
@@ -658,9 +685,22 @@ fn read_request(stream: Stream) -> Option<Parsed> {
                 kind: crate::ext_install::Kind::parse(kind)?,
                 name: unescape(name),
                 content: String::new(),
+                remove: false,
+            });
+        } else if let Some(rest) = line.strip_prefix("uninstall\t") {
+            let (kind, name) = rest.split_once('\t')?;
+            install = Some(InstallArgs {
+                kind: crate::ext_install::Kind::parse(kind)?,
+                name: unescape(name),
+                content: String::new(),
+                remove: true,
             });
         } else if let Some(rest) = line.strip_prefix("body\t") {
             let install = install.as_mut()?;
+            // 移除不帶內容
+            if install.remove {
+                return None;
+            }
             install.content.push_str(&unescape(rest));
             // 邊收邊擋：超過上限就不再收下去
             if install.content.len() > crate::ext_install::MAX_BYTES {
@@ -1170,6 +1210,24 @@ mod tests {
         let client = std::thread::spawn(move || install_at(name, Kind::Syntax, "s", "name = S\n"));
         drop(rx.recv_timeout(Duration::from_secs(3)).unwrap());
         assert!(client.join().unwrap().unwrap_err().contains("已經關閉"));
+    }
+
+    #[test]
+    fn uninstall_carries_kind_and_name_with_the_remove_flag() {
+        use crate::ext_install::Kind;
+        let name = free_name();
+        let Claim::Primary(listener) = claim_at(name, &[], false, false) else {
+            panic!()
+        };
+        let rx = serve(listener, || {});
+        let client = std::thread::spawn(move || uninstall_at(name, Kind::Syntax, "加 括號"));
+        let req = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let job = req.install.unwrap();
+        assert!(job.remove);
+        assert_eq!((job.kind, job.name.as_str()), (Kind::Syntax, "加 括號"));
+        assert!(job.content.is_empty());
+        job.reply.send(Ok("已移除".into())).unwrap();
+        assert_eq!(client.join().unwrap(), Ok("已移除".to_owned()));
     }
 
     #[test]

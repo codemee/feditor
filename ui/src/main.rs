@@ -349,17 +349,43 @@ enum Then {
     InstallExtension(Box<InstallJob>),
 }
 
-/// 等使用者確認的一次 `feditor install`。
+/// 等使用者確認的一次安裝或移除。
 struct InstallJob {
-    plan: ext_install::Plan,
-    reply: std::sync::mpsc::Sender<Result<String, String>>,
-    /// 等的指令逾時放棄了：對話框要關掉，之後也不能再寫檔。
-    expired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    action: JobAction,
+    /// 等著回覆的 `feditor install`／`feditor uninstall`；從設定面板按的移除沒有人在等，是 `None`。
+    reply: Option<std::sync::mpsc::Sender<Result<String, String>>>,
+    /// 等的指令逾時放棄了：對話框要關掉，之後也不能再動檔案。
+    expired: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+enum JobAction {
+    Install(ext_install::Plan),
+    Remove(ext_install::RemovePlan),
 }
 
 impl InstallJob {
     fn is_expired(&self) -> bool {
-        self.expired.load(std::sync::atomic::Ordering::SeqCst)
+        self.expired
+            .as_ref()
+            .is_some_and(|e| e.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    fn kind(&self) -> ext_install::Kind {
+        match &self.action {
+            JobAction::Install(p) => p.kind,
+            JobAction::Remove(p) => p.kind,
+        }
+    }
+
+    fn removing(&self) -> bool {
+        matches!(self.action, JobAction::Remove(_))
+    }
+
+    /// 把結果回覆給等著的指令（沒有人在等就什麼也不做）。
+    fn tell(&self, result: Result<String, String>) {
+        if let Some(tx) = &self.reply {
+            let _ = tx.send(result);
+        }
     }
 }
 
@@ -901,6 +927,9 @@ enum Action {
     /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
     /// （skill 的索引，Agent 的索引或 `None`＝讓使用者挑資料夾，安裝或移除）。
     SkillInstall(usize, Option<usize>, bool),
+    /// 移除一個裝進設定資料夾的檔案（種類，主檔名）：先跳確認對話框。
+    RemoveExtension(ext_install::Kind, String),
+    OpenSyntaxDir,
     /// 雙按檔案時，讓選到的類別預設用 FEditor 開啟（總開關）。
     SetFileAssoc(bool),
     /// 勾選或取消某一類檔案（`file_assoc::GROUPS` 的名稱）。
@@ -1143,6 +1172,8 @@ struct App {
     startup_goto: Vec<cli::Target>,
     /// `feditor install` 的請求：一次只問一個，前一個的對話框關了才輪到下一個。
     pending_installs: std::collections::VecDeque<single_instance::InstallRequest>,
+    /// 各類已安裝的檔案（主檔名），依 [`ext_install::Kind::index`]；設定面板打開時、安裝或移除之後重新列出。
+    installed_ext: [Vec<String>; 4],
     /// 轉交來的、要等檔案關閉才回覆的請求（還沒開檔的）。
     pending_waits: Vec<(Vec<PathBuf>, std::sync::mpsc::Sender<()>)>,
     /// 開好了、在等檔案都關閉的請求：全部關了就回覆對方（`feditor --wait`）。
@@ -1249,6 +1280,7 @@ impl App {
             incoming: None,
             startup_goto: Vec::new(),
             pending_installs: std::collections::VecDeque::new(),
+            installed_ext: Default::default(),
             pending_waits: Vec::new(),
             waiters: Vec::new(),
             shell_menu_backend: apply_shell_menu,
@@ -2123,7 +2155,7 @@ impl App {
         }
         match then {
             Then::Notice => {}
-            Then::InstallExtension(job) => self.finish_install(*job, answer),
+            Then::InstallExtension(job) => self.finish_install(*job, answer, ctx),
             Then::ReplaceInFolder => {
                 if answer == Yes {
                     self.replace_in_folder();
@@ -3364,6 +3396,8 @@ impl App {
 
             Action::ClosePreview(id) => self.close_preview(id),
             Action::OpenPreviewsDir => self.open_folder(preview::previews_dir()),
+            Action::OpenSyntaxDir => self.open_folder(syntax::syntax_dir()),
+            Action::RemoveExtension(kind, name) => self.begin_remove(kind, &name, None, None),
             Action::OpenLocalFile(path) => {
                 if path.is_dir() {
                     self.open_folder(Some(path));
@@ -4103,6 +4137,7 @@ impl App {
                         // 使用者可能剛在 themes 資料夾放了新的配色檔
                         self.refresh_schemes();
                         self.refresh_preview_plugins();
+                        self.refresh_installed();
                         self.shells = terminal::detect_shells(); // 使用者可能剛裝了新的 shell
                         self.apply_schemes(ui.ctx());
                     }
@@ -4312,16 +4347,21 @@ impl App {
 
     // ── 巨集庫與錄製 ────────────────────────────────────────
 
-    /// `feditor install`：檢查內容，沒問題就跳出確認對話框（預設按鈕是「取消」，免得使用者剛好在按 Enter 時誤裝）。
-    /// 檢查沒過、或內容和已安裝的一樣，直接回覆對方，不打擾使用者。
+    /// `feditor install`／`feditor uninstall`：檢查，沒問題就跳出確認對話框（預設按鈕是「取消」，免得使用者剛好在按 Enter 時誤動）。
+    /// 檢查沒過、或安裝的內容和已安裝的一樣，直接回覆對方，不打擾使用者。
     fn begin_install(&mut self, request: single_instance::InstallRequest) {
         let single_instance::InstallRequest {
             kind,
             name,
             content,
+            remove,
             reply,
             expired,
         } = request;
+        if remove {
+            self.begin_remove(kind, &name, Some(reply), Some(expired));
+            return;
+        }
         let Some(dir) = kind.dir() else {
             let _ = reply.send(Err(t("找不到使用者的設定資料夾，沒有安裝").to_owned()));
             return;
@@ -4359,38 +4399,167 @@ impl App {
             .button(if overwrite { t("覆蓋並安裝") } else { t("安裝") }, modal::Answer::Yes);
         self.modal = Some(Pending::new(
             spec,
-            Then::InstallExtension(Box::new(InstallJob { plan, reply, expired })),
+            Then::InstallExtension(Box::new(InstallJob {
+                action: JobAction::Install(plan),
+                reply: Some(reply),
+                expired: Some(expired),
+            })),
         ));
     }
 
-    /// 使用者回答了安裝對話框：同意就寫檔並更新畫面，結果回覆給等著的 `feditor install`。
-    fn finish_install(&mut self, job: InstallJob, answer: modal::Answer) {
-        let kind = job.plan.kind;
+    /// 要移除一個裝進設定資料夾的檔案：跳出確認對話框（預設按鈕是「取消」）。`reply` 是等著的 `feditor uninstall`，
+    /// 從設定面板按的移除沒有人在等（`None`）。找不到那個檔案就直接回覆對方，不打擾使用者。
+    fn begin_remove(
+        &mut self,
+        kind: ext_install::Kind,
+        name: &str,
+        reply: Option<std::sync::mpsc::Sender<Result<String, String>>>,
+        expired: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        let tell = |result: Result<String, String>| {
+            if let Some(tx) = &reply {
+                let _ = tx.send(result);
+            }
+        };
+        let Some(dir) = kind.dir() else {
+            tell(Err(t("找不到使用者的設定資料夾，沒有移除").to_owned()));
+            return;
+        };
+        // 語法檔：除了檔名（主檔名），也可以用檔案類型的名稱（下拉清單裡看到的）
+        let mut name = name.to_owned();
+        if kind == ext_install::Kind::Syntax && !ext_install::list(kind, &dir).contains(&name) {
+            let lower = name.to_lowercase();
+            let by_language = syntax::all_languages()
+                .into_iter()
+                .find(|l| l.name.to_lowercase() == lower)
+                .and_then(|l| syntax::user_language_file(l.name));
+            if let Some(stem) = by_language {
+                name = stem;
+            }
+        }
+        let plan = match ext_install::plan_remove(kind, &name, &dir) {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.push(LogKind::Warn, tf!("沒有移除{}：{}", kind.label(), e));
+                tell(Err(tf!("沒有移除{}：{}", kind.label(), e)));
+                return;
+            }
+        };
+        let mut message = tf!("會刪除這個檔案：\n{}", plan.path.display());
+        let summary = ext_install::summary_lines(kind, &plan.content);
+        if !summary.is_empty() {
+            message.push_str("\n\n");
+            message.push_str(&summary.join("\n"));
+        }
+        message.push_str("\n\n");
+        message.push_str(&ext_install::preview_text(&plan.content, 8, 90));
+        if reply.is_some() {
+            message.push_str("\n\n");
+            message.push_str(t("這是外部程式（例如 AI 程式助理）要求移除的，請確認再按「移除」。"));
+        }
+        let spec = modal::Spec::new(tf!("要移除這個{}嗎？", kind.label()), message)
+            .button(t("取消"), modal::Answer::Cancel)
+            .button(t("移除"), modal::Answer::Yes);
+        self.modal = Some(Pending::new(
+            spec,
+            Then::InstallExtension(Box::new(InstallJob {
+                action: JobAction::Remove(plan),
+                reply,
+                expired,
+            })),
+        ));
+    }
+
+    /// 使用者回答了安裝或移除的對話框：同意就動檔案並更新畫面，結果回覆給等著的指令。
+    fn finish_install(&mut self, job: InstallJob, answer: modal::Answer, ctx: &egui::Context) {
+        let kind = job.kind();
+        let removing = job.removing();
         if job.is_expired() {
-            self.push(LogKind::Info, t("安裝要求已逾時，沒有安裝").to_owned());
+            self.push(LogKind::Info, t("要求已逾時，沒有變更").to_owned());
             return;
         }
         if answer != modal::Answer::Yes {
-            self.push(LogKind::Info, tf!("已取消安裝{}", kind.label()));
-            let _ = job.reply.send(Err(t("使用者沒有同意安裝").to_owned()));
+            if removing {
+                self.push(LogKind::Info, tf!("已取消移除{}", kind.label()));
+                job.tell(Err(t("使用者沒有同意移除").to_owned()));
+            } else {
+                self.push(LogKind::Info, tf!("已取消安裝{}", kind.label()));
+                job.tell(Err(t("使用者沒有同意安裝").to_owned()));
+            }
             return;
         }
-        match ext_install::write(&job.plan) {
+        let result = match &job.action {
+            JobAction::Install(plan) => ext_install::write(plan),
+            JobAction::Remove(plan) => ext_install::remove(plan),
+        };
+        match result {
             Ok(path) => {
-                if kind == ext_install::Kind::Macro {
-                    self.refresh_macros();
-                }
-                let done = tf!("已安裝{}：{}（{}）", kind.label(), path.display(), kind.after_install());
+                self.after_extension_change(kind, ctx);
+                let done = if removing {
+                    tf!("已移除{}：{}（{}）", kind.label(), path.display(), kind.after_remove())
+                } else {
+                    tf!("已安裝{}：{}（{}）", kind.label(), path.display(), kind.after_install())
+                };
                 self.push(LogKind::Info, done.clone());
-                let _ = job.reply.send(Ok(done));
+                job.tell(Ok(done));
             }
             Err(e) => {
-                self.push(LogKind::Error, tf!("無法安裝{}：{}", kind.label(), e));
-                let _ = job.reply.send(Err(tf!("無法安裝{}：{}", kind.label(), e)));
+                let failed = if removing {
+                    tf!("無法移除{}：{}", kind.label(), e)
+                } else {
+                    tf!("無法安裝{}：{}", kind.label(), e)
+                };
+                self.push(LogKind::Error, failed.clone());
+                job.tell(Err(failed));
             }
         }
     }
 
+    /// 安裝或移除了一個檔案之後，立刻重新載入那一類，不用重開 FEditor。
+    fn after_extension_change(&mut self, kind: ext_install::Kind, ctx: &egui::Context) {
+        match kind {
+            ext_install::Kind::Macro => self.refresh_macros(),
+            ext_install::Kind::Preview => self.refresh_preview_plugins(),
+            // 語法檔：重新載入全部自訂語言，已經開著的文件下一幀就會用新的上色
+            ext_install::Kind::Syntax => {
+                for message in syntax::load_user_languages(syntax::syntax_dir().as_deref()) {
+                    self.push(LogKind::Error, message);
+                }
+            }
+            // 配色：重新讀資料夾；正在用的配色被移除時，主題退回預設配色
+            ext_install::Kind::Theme => {
+                self.refresh_schemes();
+                self.apply_schemes(ctx);
+            }
+        }
+        self.refresh_installed();
+    }
+
+    /// 重新列出各類已安裝的檔案（設定面板的移除清單用）。
+    fn refresh_installed(&mut self) {
+        for kind in ext_install::Kind::ALL {
+            self.installed_ext[kind.index()] = kind
+                .dir()
+                .map(|d| ext_install::list(kind, &d))
+                .unwrap_or_default();
+        }
+    }
+
+    /// 設定面板裡某一類已安裝的檔案：每個一列，右邊一個移除鈕（按了先跳確認對話框）。要放在 `settings_grid` 裡面。
+    fn installed_rows(&self, ui: &mut egui::Ui, kind: ext_install::Kind) -> Option<Action> {
+        let mut action = None;
+        for name in &self.installed_ext[kind.index()] {
+            form_row(ui, "", |ui| {
+                ui.label(name);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::small_button(ui, Icon::Clear, &tf!("移除這個{}", kind.label()), true).clicked() {
+                        action = Some(Action::RemoveExtension(kind, name.clone()));
+                    }
+                });
+            });
+        }
+        action
+    }
     /// 重新掃描巨集資料夾。
     fn refresh_macros(&mut self) {
         self.macros = macro_lib::macros_dir()
@@ -5362,6 +5531,10 @@ impl App {
                         action = Some(Action::OpenThemesDir);
                     }
                 });
+                // 裝進來的（或自己放進資料夾的）配色：可以在這裡移除
+                if let Some(a) = self.installed_rows(ui, ext_install::Kind::Theme) {
+                    action = Some(a);
+                }
             });
         }
         if tab == 1 {
@@ -5624,6 +5797,12 @@ impl App {
                     })
                     .response
                     .on_hover_text(t("選一個檔案類型，下面設定只對這個類型有效；● 表示這個類型已經有個別設定"));
+                    // 自訂語言（來自 syntax 資料夾的語法檔）：右側多一個刪除鈕，按了先跳確認對話框
+                    if let Some(stem) = syntax::user_language_file(lang.name) {
+                        if icons::small_button(ui, Icon::Clear, &tf!("刪除這個自訂語言（檔案：{}.conf）", stem), true).clicked() {
+                            action = Some(Action::RemoveExtension(ext_install::Kind::Syntax, stem));
+                        }
+                    }
                 });
                 // Tab 欄數：沒有個別設定時顯示預設的欄數；改了就成為這個類型的個別設定
                 form_row(ui, t("Tab 欄數"), |ui| {
@@ -5741,6 +5920,19 @@ impl App {
                     .on_hover_text(t("排列格式在括號內斷行時，下一行怎麼排：對齊第一個參數，或換行後縮排一層"));
                 });
             });
+            // ── 自訂語言：語法檔放在 syntax 資料夾；用 feditor install syntax 裝的立刻生效 ──
+            ui.add_space(8.0);
+            settings_grid(ui, "settings_custom_syntax", |ui| {
+                form_row(ui, t("自訂語言"), |ui| {
+                    if ui
+                        .button(t("語法資料夾"))
+                        .on_hover_text(t("自訂語言檔（*.conf）放在這裡。用 feditor install syntax 安裝的立刻生效；自己手動放進來的要重新啟動 FEditor 才會載入"))
+                        .clicked()
+                    {
+                        action = Some(Action::OpenSyntaxDir);
+                    }
+                });
+            });
         }
         if tab == 3 {
             // ── 預覽 ──
@@ -5759,6 +5951,9 @@ impl App {
                             .weak(),
                     );
                 });
+                if let Some(a) = self.installed_rows(ui, ext_install::Kind::Preview) {
+                    action = Some(a);
+                }
                 // 預覽字級：點在預覽窗格上時，縮放快捷鍵調的也是它，所以兩邊永遠同步
                 form_row(ui, t("預覽字級"), |ui| {
                     let mut size = self.settings.preview_font_size;
@@ -11729,6 +11924,8 @@ fn main() -> eframe::Result {
                 "用 feditor terminal --help 查看用法（某個子命令的說明：feditor terminal send --help）\n"
             } else if e.starts_with("skill") {
                 cli::SKILL_USAGE
+            } else if e.starts_with("uninstall") {
+                cli::UNINSTALL_USAGE
             } else if e.starts_with("install") {
                 cli::INSTALL_USAGE
             } else {
@@ -11793,6 +11990,17 @@ fn main() -> eframe::Result {
             single_instance::install(cmd.kind, &name, &content)
         })();
         match result {
+            Ok(info) => cli_print(false, &format!("{info}\n")),
+            Err(e) => {
+                cli_print(true, &format!("feditor: {e}\n"));
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `feditor uninstall 種類 名稱`：請執行中的 FEditor 在視窗裡讓使用者確認後移除，結果印出來就結束
+    if let Some(cmd) = &args.uninstall {
+        match single_instance::uninstall(cmd.kind, &cmd.name) {
             Ok(info) => cli_print(false, &format!("{info}\n")),
             Err(e) => {
                 cli_print(true, &format!("feditor: {e}\n"));

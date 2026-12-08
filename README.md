@@ -75,6 +75,7 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 | `feditor --instance 名稱` | 執行個體名稱（英數、`-`、`_`，預設 `default`）。要同時開兩個互不干擾的 FEditor（例如測試版和正式版）時各用一個名稱；所有模式都適用，放在最前面。也可以用環境變數 `FEDITOR_INSTANCE`。FEditor 開的終端機會帶著它，所以在裡面下的 `feditor` 指令會自動找到同一個 FEditor。舊的 `--port 埠` 仍可用，等於 `--instance port-埠` |
 | `feditor skill list` | 列出這個版本內建的 skill（名稱與一句話說明）。`feditor skill show` 不給名稱時等於它 |
 | `feditor skill show 名稱 [檔案]` | 印出那個 skill 的 `SKILL.md`，或它附的檔案（例如 `feditor skill show feditor-extend references/macros.md`）；名稱可以省略 `feditor-`（`terminal`、`extend`）。助理發現已安裝的 skill 比 `feditor --version` 舊、或根本沒裝時，執行它就能讀到和這個版本相符的內容 |
+| `feditor uninstall 種類 名稱` | 移除裝進設定資料夾的巨集、預覽外掛、語法檔或配色檔（要在視窗裡確認；見下面「安裝巨集、外掛、語法檔、配色檔」） |
 | `feditor install 種類 檔案` | 把巨集、預覽外掛、語法檔、配色檔裝進設定資料夾（見下面「安裝巨集、外掛、語法檔、配色檔」） |
 
 **讓 AI 程式助理學會用 FEditor**：設定面板的「Skill」頁把隨 FEditor 發布的 skill 安裝到 AI 程式助理（內容編在程式裡，不用連網）。每個 skill 一組：
@@ -99,10 +100,11 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 | 種類 | 檔案 | 放到 | 之後 |
 |---|---|---|---|
 | `macro` | `.js` | `macros/` | 立刻出現在巨集面板 |
-| `preview` | `.js` | `previews/` | 打開設定面板時載入 |
-| `syntax` | `.conf` | `syntax/` | 重新啟動 FEditor 後生效 |
-| `theme` | `.conf` | `themes/` | 打開設定面板，在配色清單裡選它 |
+| `preview` | `.js` | `previews/` | **立刻載入**，不用重開 FEditor |
+| `syntax` | `.conf` | `syntax/` | **立刻生效**，已經開著的檔案也會套用，不用重開 FEditor（自己手動放進資料夾的檔案才要重新啟動） |
+| `theme` | `.conf` | `themes/` | **立刻出現**在設定面板的配色清單裡，選它就好 |
 
+- **移除**：`feditor uninstall 種類 名稱`（名稱就是檔名不含副檔名；語法檔也可以直接用檔案類型的名稱，例如 `Pascal`）會跳出確認對話框（預設按鈕是「取消」），按「移除」才刪那一個檔案；也可以在設定面板（預覽、配色、語法）的清單裡按該項目右邊的移除鈕，巨集在巨集面板按垃圾桶。移除後**立刻生效，不用重開 FEditor**：語法回到原本的上色、正在用該配色的主題退回預設配色、外掛卸載。
 - **安全**：名稱只能用文字、數字、空白、`-`、`_`、`.`，不能帶路徑；內容先用 FEditor 的解析器檢查，壞掉的不安裝；已有同名檔案時對話框會註明「覆蓋」；大小上限 256 KB。
 - 這些檔案怎麼寫：[巨集操作手冊](docs/macros.md)、[預覽外掛](docs/preview-plugins.md)、[自訂與設定檔](docs/customization.md)。通訊細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
 

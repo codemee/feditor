@@ -2,7 +2,7 @@
 name: feditor-extend
 description: Extend the FEditor text editor by writing plain files into its config folder — JavaScript macros (automate edits), preview plugins (preview a file type as a table, tree, Markdown, SVG or text), custom syntax-highlighting languages, and custom color schemes. Use when the user wants to automate an edit in FEditor, add a preview for a file type, get syntax coloring for a language FEditor lacks, or make a color theme, or mentions FEditor macros, previews, `syntax/*.conf` or `themes/*.conf`.
 metadata:
-  version: "0.21.0"
+  version: "0.22.0"
 ---
 
 # Extending FEditor
@@ -10,7 +10,7 @@ metadata:
 FEditor is extended by **plain text files** that live in its config folder. There is nothing to compile and no
 API key. Pick the mechanism, write one file, install it with `feditor install`, tell the user how to use it.
 
-This skill is version 0.21.0 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
+This skill is version 0.22.0 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
 here does not work as described, run `feditor skill show feditor-extend` to read the skill that matches the
 installed FEditor (`feditor skill show feditor-extend references/macros.md` prints one of its reference files).
 
@@ -81,9 +81,9 @@ of it.
 | Kind | Takes effect | Where to check |
 |---|---|---|
 | Macro | Immediately: macro panel (toolbar **Macro** button) lists it; run with its button, its `@shortcut`, or **F5** (rerun last) | Errors appear in the output panel at the bottom |
-| Preview plugin | When the **settings panel is opened** (it re-reads `previews/`) | A broken plugin shows the reason inside the preview pane; a bad header goes to the output panel |
-| Syntax file | After **restarting** FEditor | Output panel |
-| Color scheme | When the **settings panel is opened** | Pick it in the dark/light scheme list; output panel for errors |
+| Preview plugin | **Immediately** after `feditor install preview` (no restart) | A broken plugin shows the reason inside the preview pane; a bad header goes to the output panel |
+| Syntax file | **Immediately** after `feditor install syntax` (files that are already open pick it up); no restart needed. A file copied into `syntax/` by hand is only loaded after **restarting** FEditor | Output panel |
+| Color scheme | **Immediately** after `feditor install theme` (no restart) | Pick it in the dark/light scheme list; output panel for errors |
 
 You cannot run a macro or look at a preview for the user. Say plainly what you installed, where, and the one step
 they need to take. Do not claim it works until they have tried it.
@@ -94,8 +94,22 @@ they need to take. Do not claim it works until they have tried it.
 2. Start from the closest file in the Examples table below and change it; they are known to load.
 3. Write the file in a scratch location with a descriptive name (for example `wrap-quotes.js`).
 4. Run `feditor install KIND FILE`, and tell the user to confirm in the FEditor window.
-5. Give the user the step from section 4, plus how to undo (macros: Ctrl+Z once; others: delete the file from the
-   config folder).
+5. Give the user the step from section 4, plus how to undo (macros: Ctrl+Z once; to remove an installed file use
+   `feditor uninstall KIND NAME`, see below).
+
+## 6. Removing with `feditor uninstall`
+
+```
+feditor uninstall macro   wrap
+feditor uninstall preview log-table
+feditor uninstall syntax  lua
+feditor uninstall theme   Midnight
+```
+
+`NAME` is the file name without its extension (for syntax, the language name shown in the file-type list also works). Like install, the FEditor window shows a confirmation dialog (default
+**Cancel**) and the command waits for the answer; only that one file in the kind's fixed folder can be deleted, and
+a missing file is an error. Removal takes effect immediately, no restart: syntax falls back to its previous coloring, a
+theme in use falls back to the default scheme, a plugin is unloaded, the macro disappears from the macro panel.
 6. If it misbehaves, ask for the message from the output panel and fix that, rather than guessing.
 ## Examples
 

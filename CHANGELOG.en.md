@@ -2,6 +2,16 @@
 
 # Changelog
 
+## [0.22.0] - 2026-12-08
+
+### Added
+- **`feditor uninstall KIND NAME`: remove a file installed into the config folder**: works for `macro|preview|syntax|theme`. The window shows a confirmation dialog (default button "Cancel") and only that one file is deleted after you press "Remove"; NAME is the file name without extension, and for syntax files the file type name (for example `Pascal`) works too. Removal takes effect immediately, no restart of FEditor needed.
+- **Remove buttons in the settings panel**: when a custom language is selected in the "File type" dropdown a trash icon appears on its right (the tooltip shows the file name); entries in the preview plugin and color scheme lists have remove buttons too, all asking for confirmation first. The "File type" page also has a "Syntax folder" button.
+- The `feditor-extend` skill has a new section on removing with `feditor uninstall`.
+
+### Changed
+- **Syntax files, preview plugins and color schemes take effect immediately after installing**: files that are already open pick up a new syntax; plugins and schemes used to be reloaded only when the settings panel was opened.
+- The protocol gained an `uninstall` request; see [Command line and single-instance communication](docs/cli-ipc.en.md).
 ## [0.21.0] - 2026-12-08
 
 ### Added

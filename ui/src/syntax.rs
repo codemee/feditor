@@ -544,9 +544,33 @@ static MARKDOWN: Language = Language {
 
 // ── 使用者自訂語言 ───────────────────────────────────────────
 
-/// 使用者語言：（副檔名或檔名（小寫）, 語言）。啟動時載入一次，優先於內建語言。
-static USER: std::sync::OnceLock<Vec<(Vec<String>, &'static Language)>> =
-    std::sync::OnceLock::new();
+/// 使用者語言：（副檔名或檔名（小寫）, 語言）。啟動時載入，之後可以用 [`load_user_languages`] 重新載入
+/// （`feditor install syntax` 裝好之後）；優先於內建語言。
+static USER: std::sync::RwLock<Vec<(Vec<String>, &'static Language)>> =
+    std::sync::RwLock::new(Vec::new());
+
+/// 使用者語言的來源檔：（語言名稱, 檔案主檔名）。檔案類型下拉清單用它找出「刪除」要刪哪個檔案。
+static USER_FILES: std::sync::RwLock<Vec<(&'static str, String)>> = std::sync::RwLock::new(Vec::new());
+
+/// 這個名稱的語言如果來自使用者的語法檔，回傳那個檔案的主檔名（不含 `.conf`）；內建語言回傳 `None`。
+pub fn user_language_file(name: &str) -> Option<String> {
+    USER_FILES
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, stem)| stem.clone())
+}
+
+/// 已經解析過的語言檔：（檔案內容, 副檔名清單, 語言）。語言是洩漏出來的（`&'static`，編輯畫面一直拿著），
+/// 重新載入時內容沒變的檔案直接沿用，不會每次都多洩漏一份。
+static PARSED: std::sync::Mutex<Vec<(String, Vec<String>, &'static Language)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// 讀取使用者語言（鎖壞了也照樣讀：資料只是個清單）。
+fn user_languages() -> std::sync::RwLockReadGuard<'static, Vec<(Vec<String>, &'static Language)>> {
+    USER.read().unwrap_or_else(|e| e.into_inner())
+}
 
 /// 自訂語言檔的資料夾：設定資料夾下的 `syntax`。
 pub fn syntax_dir() -> Option<std::path::PathBuf> {
@@ -728,10 +752,12 @@ pub fn parse_language(text: &str) -> Result<(Vec<String>, Language), String> {
 }
 
 /// 讀取設定資料夾下 `syntax/*.conf` 的自訂語言。每個檔案一種語言；壞掉的檔案略過，
-/// 錯誤訊息收在回傳值裡讓呼叫端顯示。只會真正載入一次（之後再呼叫不會重讀）。
+/// 錯誤訊息收在回傳值裡讓呼叫端顯示。可以重複呼叫（啟動時一次，`feditor install syntax` 裝好之後再一次）：
+/// 每次都重讀資料夾並整份換掉，已經開著的文件下一幀就用新的語言；內容沒變的檔案沿用上次解析的結果。
 pub fn load_user_languages(dir: Option<&Path>) -> Vec<String> {
     let mut messages = Vec::new();
     let mut found: Vec<(Vec<String>, &'static Language)> = Vec::new();
+    let mut files_of: Vec<(&'static str, String)> = Vec::new();
     if let Some(dir) = dir {
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .into_iter()
@@ -753,8 +779,32 @@ pub fn load_user_languages(dir: Option<&Path>) -> Vec<String> {
                 messages.push(tf!("無法讀取語言檔 {label}", label = label));
                 continue;
             };
-            match parse_language(&String::from_utf8_lossy(&bytes)) {
-                Ok((exts, lang)) => found.push((exts, Box::leak(Box::new(lang)))),
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let stem = path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let cached = PARSED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|(t, _, _)| *t == text)
+                .map(|(_, exts, lang)| (exts.clone(), *lang));
+            if let Some(hit) = cached {
+                files_of.push((hit.1.name, stem));
+                found.push(hit);
+                continue;
+            }
+            match parse_language(&text) {
+                Ok((exts, lang)) => {
+                    let lang: &'static Language = Box::leak(Box::new(lang));
+                    PARSED
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((text, exts.clone(), lang));
+                    files_of.push((lang.name, stem));
+                    found.push((exts, lang));
+                }
                 Err(e) => messages.push(tf!(
                     "語言檔 {label} 有誤，已略過：{e}",
                     label = label,
@@ -763,7 +813,8 @@ pub fn load_user_languages(dir: Option<&Path>) -> Vec<String> {
             }
         }
     }
-    let _ = USER.set(found);
+    *USER.write().unwrap_or_else(|e| e.into_inner()) = found;
+    *USER_FILES.write().unwrap_or_else(|e| e.into_inner()) = files_of;
     messages
 }
 
@@ -800,8 +851,8 @@ pub fn all_languages() -> Vec<&'static Language> {
         &MARKDOWN,
     ];
     let mut out: Vec<&'static Language> = Vec::new();
-    let users = USER.get().into_iter().flatten().map(|(_, l)| *l);
-    for l in users.chain(builtin) {
+    let users: Vec<&'static Language> = user_languages().iter().map(|(_, l)| *l).collect();
+    for l in users.into_iter().chain(builtin) {
         if !out.iter().any(|o| o.name == l.name) {
             out.push(l);
         }
@@ -905,13 +956,14 @@ pub fn is_dotenv_variant(name: &str) -> bool {
 pub fn language_for_name(name: &str) -> Option<&'static Language> {
     let name = name.to_ascii_lowercase();
     let ext = name.rsplit_once('.').map_or(name.as_str(), |(_, e)| e);
-    if let Some(users) = USER.get() {
+    {
         // 副檔名或完整檔名（例如 makefile）都可以
+        let users = user_languages();
         if let Some((_, lang)) = users
             .iter()
             .find(|(exts, _)| exts.iter().any(|e| e == ext || *e == name))
         {
-            return Some(lang);
+            return Some(*lang);
         }
     }
     Some(match ext {
@@ -1969,8 +2021,12 @@ capital_types = true
         assert!(err("name = A\nextensions = a\njust words").contains("第 3 行"));
     }
 
+    /// 會改全域使用者語言登錄表的測試要輪流跑（平行跑會互相蓋掉對方載入的語言）。
+    static REGISTRY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn user_languages_load_from_a_folder_and_win_over_builtin() {
+        let _lock = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("feditor-syntax-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1992,6 +2048,46 @@ capital_types = true
         assert_eq!(p("ZZFILE"), Some("Zed"), "完整檔名也可以");
         assert_eq!(p("x.lua"), Some("MyLua"), "自訂語言優先於內建");
         assert_eq!(p("x.rs"), Some("Rust"));
+    }
+
+    /// 重新載入（`feditor install syntax` 裝好之後）：新增的馬上認得、改過的換成新內容、刪掉的不再有，
+    /// 沒變的沿用同一份語言（不重複洩漏）。全域登錄表只有這個測試會改，所以放在同一個測試裡依序做。
+    #[test]
+    fn user_languages_can_be_reloaded_without_restarting() {
+        let _lock = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("feditor-syntax-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |s: &str| language_for(Some(Path::new(s))).map(|l| l.name);
+        let by = |s: &str| language_for(Some(Path::new(s))).map(|l| l as *const Language);
+
+        std::fs::write(dir.join("a.conf"), "name = Alpha\nextensions = reloadaa\nkeywords = one\n").unwrap();
+        assert!(load_user_languages(Some(&dir)).is_empty());
+        assert_eq!(p("x.reloadaa"), Some("Alpha"));
+        assert_eq!(p("x.reloadbb"), None);
+        let alpha = by("x.reloadaa");
+
+        // 新增一個語言檔：新的馬上認得，沒動的 Alpha 還是同一份（沒有重新洩漏）
+        std::fs::write(dir.join("b.conf"), "name = Beta\nextensions = reloadbb\n").unwrap();
+        assert!(load_user_languages(Some(&dir)).is_empty());
+        assert_eq!(p("x.reloadbb"), Some("Beta"));
+        assert_eq!(by("x.reloadaa"), alpha, "內容沒變的語言沿用同一份");
+        assert!(all_languages().iter().any(|l| l.name == "Beta"));
+
+        // 改了內容：換成新的
+        std::fs::write(dir.join("a.conf"), "name = Alpha2\nextensions = reloadaa\n").unwrap();
+        load_user_languages(Some(&dir));
+        assert_eq!(p("x.reloadaa"), Some("Alpha2"));
+
+        // 刪掉：不再認得；壞掉的檔案只留訊息，其他照常
+        std::fs::remove_file(dir.join("b.conf")).unwrap();
+        std::fs::write(dir.join("bad.conf"), "name = X").unwrap();
+        let messages = load_user_languages(Some(&dir));
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert_eq!(p("x.reloadbb"), None);
+        assert_eq!(p("x.reloadaa"), Some("Alpha2"));
+        assert!(!all_languages().iter().any(|l| l.name == "Beta"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

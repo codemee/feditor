@@ -137,6 +137,8 @@ Unlike the `terminal` subcommands, `feditor install` **changes the user's config
 - **A long wait**: the reply waits up to 120 seconds (`INSTALL_WAIT_SECS`) and the client waits 10 seconds longer; one request is asked at a time, the next after the previous dialog is closed. If the window closes while waiting, the client immediately gets "closed, nothing installed".
 - **A malformed request is dropped entirely**: an unknown kind, `body` before `install`, content over the limit, or a line longer than 32 KB that got truncated (no trailing newline) gets no reply and never reaches the UI.
 
+**uninstall** takes the same road: `uninstall⇥kind⇥name` (no `body`; sending one drops the whole request). The UI thread only looks for that file inside the config folder (same name rules, regular files with the kind's extension only) and answers `ERR` if it is missing; otherwise it shows a confirmation dialog (default "Cancel", with the path and the head of the content), deletes that one file only if the user agrees, and immediately reloads that kind (syntax reload, color schemes rescanned and applied, plugins reloaded, macros rescanned). The remove buttons in the settings panel use the same dialog, just with no command waiting for a reply.
+
 **Why the environment variable holds the id, not the name**: the name can be changed by double-clicking the tab, but a shell's environment variable cannot. With the id, the name is always looked up in FEditor at the time (the `--from` prefix, `terminal name`, `terminal list`), so it is right after a rename too.
 
 FEditor sets two environment variables for every terminal it opens (`spawn_with_env` in `terminal.rs`):

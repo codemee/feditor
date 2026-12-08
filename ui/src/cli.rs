@@ -147,6 +147,16 @@ pub struct Args {
     pub skill: Option<SkillCmd>,
     /// `feditor install 種類 檔案`：把檔案裝進設定資料夾（執行中的 FEditor 會請使用者確認）。
     pub install: Option<InstallCmd>,
+    /// `feditor uninstall 種類 名稱`：移除當初裝進設定資料夾的檔案（執行中的 FEditor 會請使用者確認）。
+    pub uninstall: Option<UninstallCmd>,
+}
+
+/// `feditor uninstall 種類 名稱`。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UninstallCmd {
+    pub kind: crate::ext_install::Kind,
+    /// 檔名的主檔名（`feditor install` 裝進去時用的名稱）。
+    pub name: String,
 }
 
 /// `feditor install 種類 檔案 [--name 名稱]`。
@@ -194,6 +204,7 @@ pub const USAGE: &str = "\
 用法：feditor [選項] [檔案[:行[:欄]]]…
       feditor terminal <子命令> …
       feditor install <種類> <檔案> [--name 名稱]
+      feditor uninstall <種類> <名稱>
       feditor skill list|show [名稱 [檔案]]
 
 選項：
@@ -219,6 +230,7 @@ pub const USAGE: &str = "\
 
 安裝巨集、預覽外掛、語法檔、配色檔（要在 FEditor 視窗裡確認）：
   feditor install macro|preview|syntax|theme 檔案 [--name 名稱]   詳見 feditor install --help
+  feditor uninstall macro|preview|syntax|theme 名稱                詳見 feditor uninstall --help
 
 給 AI 程式助理用的 skill：
   feditor skill list                     列出這個版本內建的 skill
@@ -240,6 +252,25 @@ pub const TERMINAL_USAGE: &str = "\
 FEDITOR_TERMINAL（它自己的編號）。--instance 名稱（或舊的 --port 埠）可以放在最前面或任何選項之間。
 ";
 
+pub const UNINSTALL_USAGE: &str = "\
+用法：feditor uninstall <種類> <名稱>
+
+移除當初用 feditor install（或自己放進設定資料夾）的巨集、預覽外掛、語法檔、配色檔。執行中的 FEditor 視窗會跳出
+確認對話框（顯示位置與內容），使用者按「移除」才會刪除（預設按鈕是「取消」）；這個指令會等到使用者按了才結束。
+需要 FEditor 已經開著。名稱是檔名的主檔名（不含副檔名），不確定就先隨便寫一個，錯誤訊息會列出已安裝的有哪些。
+
+種類：macro、preview、syntax、theme（資料夾與副檔名見 feditor install --help）
+
+移除之後都不用重開 FEditor：巨集從面板消失；預覽外掛卸載；語法檔重新載入，開著的檔案改回原本的上色；
+配色從清單消失，正在用它的主題退回預設配色。
+
+安全：只會刪設定資料夾裡那一個檔案，名稱不能帶路徑，也只刪一般的檔案。
+
+例如：
+  feditor uninstall macro 安裝測試
+  feditor uninstall syntax demo
+";
+
 pub const INSTALL_USAGE: &str = "\
 用法：feditor install <種類> <檔案> [--name 名稱]
 
@@ -248,9 +279,9 @@ pub const INSTALL_USAGE: &str = "\
 
 種類：
   macro     巨集（.js）           → 巨集資料夾，裝好立刻出現在巨集面板
-  preview   預覽外掛（.js）       → previews 資料夾，打開設定面板時載入
-  syntax    語法檔（.conf）       → syntax 資料夾，重新啟動 FEditor 後生效
-  theme     配色檔（.conf）       → themes 資料夾，打開設定面板，在配色清單裡選它
+  preview   預覽外掛（.js）       → previews 資料夾，裝好立刻載入（不用重開）
+  syntax    語法檔（.conf）       → syntax 資料夾，裝好立刻生效（不用重開）
+  theme     配色檔（.conf）       → themes 資料夾，裝好立刻出現在設定面板的配色清單（不用重開）
 
 選項：
   --name 名稱    安裝後的檔名（不含副檔名）；沒給就用來源檔案的檔名。名稱只能用文字、數字、空白、-、_、.
@@ -258,6 +289,8 @@ pub const INSTALL_USAGE: &str = "\
 
 安全：只會寫到上面那個固定資料夾裡的一個檔案，名稱不能帶路徑；內容會先用 FEditor 的解析器檢查，
 壞掉的不安裝；已經有同名檔案時對話框會註明「覆蓋」。檔案大小上限 256 KB。
+
+移除：feditor uninstall 種類 名稱（見 feditor uninstall --help）。
 
 例如：
   feditor install macro wrap.js
@@ -446,6 +479,12 @@ fn parse_with(
         parse_terminal(&mut args, &mut out)?;
         return Ok(out);
     }
+    // `feditor uninstall …`：同樣一律是子命令（要開叫 uninstall 的檔案寫 ./uninstall）
+    if args.peek().is_some_and(|a| a == "uninstall") {
+        args.next();
+        parse_uninstall(&mut args, &mut out)?;
+        return Ok(out);
+    }
     // `feditor install …`：同樣一律是子命令（要開叫 install 的檔案寫 ./install）
     if args.peek().is_some_and(|a| a == "install") {
         args.next();
@@ -480,6 +519,52 @@ fn parse_with(
             .push(split_position(&PathBuf::from(&arg), &exists));
     }
     Ok(out)
+}
+
+/// `feditor uninstall` 後面：`種類 名稱`。沒有參數或 `-h`／`--help` 是顯示說明。
+fn parse_uninstall(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<(), String> {
+    let mut positional: Vec<String> = Vec::new();
+    let mut literal = false;
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy().into_owned();
+        if literal || !text.starts_with('-') || text == "-" {
+            positional.push(text);
+            continue;
+        }
+        if take_port(&text, args, out)? {
+            continue;
+        }
+        match text.as_str() {
+            "--" => literal = true,
+            "-h" | "--help" => {
+                out.help_for = Some(UNINSTALL_USAGE);
+                return Ok(());
+            }
+            t => return Err(format!("uninstall 不認得的選項：{t}")),
+        }
+    }
+    if positional.is_empty() {
+        out.help_for = Some(UNINSTALL_USAGE);
+        return Ok(());
+    }
+    let [kind_text, name] = positional.as_slice() else {
+        return Err(if positional.len() == 1 {
+            "uninstall 要接兩個參數：種類與名稱（feditor uninstall macro 名稱）".to_owned()
+        } else {
+            format!("uninstall 只接兩個參數（種類與名稱），多了：{}", positional[2])
+        });
+    };
+    let kind = crate::ext_install::Kind::parse(kind_text).ok_or_else(|| {
+        format!("uninstall 不認得的種類：{kind_text}（可用：macro、preview、syntax、theme）")
+    })?;
+    out.uninstall = Some(UninstallCmd {
+        kind,
+        name: name.clone(),
+    });
+    Ok(())
 }
 
 /// `feditor install` 後面：`種類 檔案 [--name 名稱]`。沒有參數或 `-h`／`--help` 是顯示說明。
@@ -1430,6 +1515,28 @@ mod tests {
         // 叫 install 的檔案要寫 ./install
         assert!(run(&["./install"], &["./install"]).unwrap().install.is_none());
     }
+    #[test]
+    fn uninstall_takes_a_kind_and_a_name() {
+        use crate::ext_install::Kind;
+        let un = |args: &[&str]| run(args, &[]).map(|a| a.uninstall);
+        assert_eq!(
+            un(&["uninstall", "macro", "安裝測試"]),
+            Ok(Some(UninstallCmd { kind: Kind::Macro, name: "安裝測試".into() }))
+        );
+        assert_eq!(un(&["--instance", "t", "uninstall", "SYNTAX", "demo"]).unwrap().unwrap().kind, Kind::Syntax);
+        assert_eq!(un(&["uninstall", "theme", "--", "-x"]).unwrap().unwrap().name, "-x");
+        assert_eq!(run(&["uninstall"], &[]).unwrap().help_for, Some(UNINSTALL_USAGE));
+        let a = run(&["uninstall", "macro", "-h"], &[]).unwrap();
+        assert!(a.uninstall.is_none() && a.help_for == Some(UNINSTALL_USAGE));
+        for bad in [&["uninstall", "macro"][..], &["uninstall", "macros", "a"], &["uninstall", "macro", "a", "b"], &["uninstall", "macro", "a", "--bogus"]] {
+            let e = run(bad, &[]).unwrap_err();
+            assert!(e.starts_with("uninstall"), "{bad:?}: {e}");
+        }
+        assert!(run(&["./uninstall"], &["./uninstall"]).unwrap().uninstall.is_none());
+        // install 與 uninstall 互不影響
+        assert!(run(&["install", "macro", "a.js"], &[]).unwrap().uninstall.is_none());
+    }
+
     #[test]
     fn as_names_the_sender_explicitly_and_wins_over_the_environment() {
         let parse = |id: &str| run(&["terminal", "send", "--as", id, "hi"], &[]).map(|p| p.send.unwrap());
