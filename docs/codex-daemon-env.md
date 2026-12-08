@@ -109,7 +109,13 @@ TUI 開新的 thread（對話）時，會把命令列 `-c` 設定裡的 `shell_e
 1. codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5'
    ↓
 2. TUI 開 thread：
-   thread/start { config: { shell_environment_policy: { set: {…} } } }
+   thread/start {
+     config: {
+       shell_environment_policy: {
+         set: {…}
+       }
+     }
+   }
    ↓
 3. daemon 只對這個 thread 把 FEDITOR_TERMINAL=5 套進 create_env 的第 4 步
    ↓

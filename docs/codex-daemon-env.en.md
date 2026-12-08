@@ -110,7 +110,13 @@ When the TUI opens a new thread (conversation) it also sends the `shell_environm
 1. codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5'
    ↓
 2. TUI opens a thread:
-   thread/start { config: { shell_environment_policy: { set: {…} } } }
+   thread/start {
+     config: {
+       shell_environment_policy: {
+         set: {…}
+       }
+     }
+   }
    ↓
 3. daemon applies FEDITOR_TERMINAL=5 in step 4 of create_env for this thread only
    ↓
