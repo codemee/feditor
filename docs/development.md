@@ -43,6 +43,10 @@ cargo fmt --all                                 # 統一排版（提交前執行
 
 - GitHub Actions 設定在 `.github/workflows/`：推到 `main` 時 CI 在 Windows、macOS、Linux 都跑測試與建置；推送 `vX.Y.Z` 標籤會觸發 Release 工作流程，產生 `feditor-windows-x64.exe`（單一 exe，C 執行階段靜態連結，設定在 `.cargo/config.toml`）、`feditor-macos.dmg`、`feditor-linux-x64.tar.gz`、`feditor-linux-arm64.tar.gz`（用原生 arm64 執行器 `ubuntu-24.04-arm` 建置）。
 - 發佈新版本：更新 `Cargo.toml` 的版本號（工作區與各 crate 之間的相依版本）、把 CHANGELOG 的「未發布」改成新版本與日期並補上連結、等 CI 通過、打標籤、再為 Release 補上中英文的版本說明。
+- 發版前的檢查（這些都曾經漏過）：
+  - **skill 版本**：`skills/*/SKILL.md` 的 `metadata.version` 與內文的版本要跟著升到新版本，否則測試 `every_skill_declares_its_name_and_a_version_never_older_than_the_program` 會失敗。
+  - **文件有沒有跟上程式**：改過行為（尤其是通訊、安裝、設定的做法）就回頭核對描述它的整份文件，不只補新功能。可以用搜尋找出已經不存在的東西，例如 `grep -rn "49731\|TcpListener\|TCP 127" README*.md docs skills`（`cli-ipc` 的歷史說明會合理地提到舊埠），並對照程式開頭的說明註解（如 `ui/src/single_instance.rs`）。
+  - **README 與文件成對**：中英文版、`docs/` 裡的對應文件都要一起更新。
 - macOS 版沒有 Apple 公證，只有 ad-hoc 簽章，且只有 Apple Silicon 版；CI 會檢查 `.app` 與 `.dmg` 是否打包完整。
 
 ## 開發環境注意事項

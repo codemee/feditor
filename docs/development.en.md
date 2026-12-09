@@ -43,6 +43,10 @@ cargo fmt --all                                 # format everything (run before 
 
 - The GitHub Actions configuration is in `.github/workflows/`: on a push to `main` CI runs the tests and the build on Windows, macOS and Linux; pushing a `vX.Y.Z` tag triggers the Release workflow, which produces `feditor-windows-x64.exe` (a single exe with the C runtime linked statically, configured in `.cargo/config.toml`), `feditor-macos.dmg`, `feditor-linux-x64.tar.gz` and `feditor-linux-arm64.tar.gz` (built on the native arm64 runner `ubuntu-24.04-arm`).
 - To release a new version: update the version in `Cargo.toml` (the workspace and the dependency versions between crates), turn "Unreleased" in the CHANGELOG into the new version with a date and add the link, wait for CI to pass, tag it, and then add bilingual release notes to the Release.
+- Checks before releasing (each of these has been missed before):
+  - **Skill versions**: bump `metadata.version` and the version in the body of `skills/*/SKILL.md` to the new version, otherwise the test `every_skill_declares_its_name_and_a_version_never_older_than_the_program` fails.
+  - **Do the docs still match the code?** When behavior changed (especially how communication, installation or settings work), re-check the whole document that describes it, not only the new feature. Search for things that no longer exist, for example `grep -rn "49731\|TcpListener\|TCP 127" README*.md docs skills` (the history note in `cli-ipc` legitimately mentions the old port), and compare with the explanatory comment at the top of the code (such as `ui/src/single_instance.rs`).
+  - **Keep the pairs together**: update both language versions of the README and of the matching documents under `docs/`.
 - The macOS build is not notarized, only ad-hoc signed, and Apple Silicon only; CI checks that the `.app` and `.dmg` are packaged completely.
 
 ## Notes on the development environment
