@@ -499,6 +499,8 @@ const SETTINGS_TABS: [&str; 10] = [
 ];
 /// 「區網」頁在 [`SETTINGS_TABS`] 裡的索引。
 const LAN_TAB: usize = 6;
+/// 「區網」頁的最小內容寬度：配對碼的輸入欄（20 個字加 3 個 `-`）要放得下。
+const LAN_PAGE_MIN_WIDTH: f32 = 500.0;
 /// 「Skill」頁在 [`SETTINGS_TABS`] 裡的索引。
 const SKILL_TAB: usize = 7;
 /// 「快捷鍵」頁在 [`SETTINGS_TABS`] 裡的索引。
@@ -535,6 +537,16 @@ fn group_title(ui: &mut egui::Ui, text: &str) {
             .color(ui.visuals().weak_text_color()),
     );
     ui.add_space(2.0);
+}
+
+/// 群組標題底下的一行小字說明（淡色）。
+fn group_note(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .small()
+            .color(ui.visuals().weak_text_color()),
+    );
+    ui.add_space(4.0);
 }
 
 /// 兩個群組之間的分隔。
@@ -677,6 +689,43 @@ fn notice_text(notice: &project_cmd::Notice) -> String {
 }
 
 /// 這一區的元件 hover／按下／展開時不畫外框，只保留底色。
+/// 設定面板裡有邊框與底色的單行輸入欄。這個面板的樣式讓 `TextEdit` 沒有框線與底色（只剩文字），
+/// 空的時候只看得到 hint，看起來像一般標籤、不像能輸入的地方。有焦點時邊框換成選取色。
+fn boxed_text_edit(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    width: f32,
+    hint: &str,
+    monospace: bool,
+) -> egui::Response {
+    let border = ui.visuals().widgets.noninteractive.fg_stroke.color.gamma_multiply(0.5);
+    let margin = egui::Margin::symmetric(6, 3);
+    let framed = egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(egui::Stroke::new(1.0, border))
+        .corner_radius(4)
+        .inner_margin(margin)
+        .show(ui, |ui| {
+            let mut edit = egui::TextEdit::singleline(text)
+                .frame(egui::Frame::NONE)
+                .desired_width(width - 12.0)
+                .hint_text(hint);
+            if monospace {
+                edit = edit.font(egui::TextStyle::Monospace);
+            }
+            ui.add(edit)
+        });
+    if framed.inner.has_focus() {
+        ui.painter().rect_stroke(
+            framed.response.rect,
+            4,
+            egui::Stroke::new(1.5, ui.visuals().selection.stroke.color),
+            egui::StrokeKind::Inside,
+        );
+    }
+    framed.inner
+}
+
 fn no_hover_outline(ui: &mut egui::Ui) {
     let w = &mut ui.visuals_mut().widgets;
     for s in [&mut w.hovered, &mut w.active, &mut w.open] {
@@ -1210,6 +1259,8 @@ struct App {
     lan_rx: Option<std::sync::mpsc::Receiver<single_instance::Request>>,
     /// 伺服器和畫面共用的狀態（配對碼、這台的名稱、通訊錄有沒有被配對改過）。
     lan_state: Option<std::sync::Arc<lan::ServerState>>,
+    /// 「新增配對」時查到的、這台可以讓另一台連過來的位址（要執行外部指令，所以只在按下去那一刻查一次）。
+    lan_addresses: Vec<String>,
     /// 通訊錄檔案的位置（測試會換成暫存的）與畫面上用的副本。
     lan_book_path: Option<PathBuf>,
     lan_book: lan_machines::Book,
@@ -1327,6 +1378,7 @@ impl App {
             lan_server: None,
             lan_rx: None,
             lan_state: None,
+            lan_addresses: Vec::new(),
             lan_book_path: lan_machines::Book::default_path(),
             lan_book: lan_machines::Book::default(),
             lan_form: Default::default(),
@@ -3714,6 +3766,7 @@ impl App {
                 }
             }
             Action::LanNewPairing => {
+                self.lan_addresses = lan::local_addresses(self.settings.lan_port);
                 if let Some(state) = &self.lan_state {
                     *state.offer.lock().unwrap_or_else(|e| e.into_inner()) = Some(lan::Offer::new());
                 }
@@ -6355,8 +6408,7 @@ impl App {
                 });
                 form_row(ui, t("自訂指令"), |ui| {
                     let mut shell = self.settings.terminal_shell.clone();
-                    let response = ui
-                    .add(egui::TextEdit::singleline(&mut shell).hint_text(t("留空使用系統預設")).desired_width(250.0))
+                    let response = boxed_text_edit(ui, &mut shell, 280.0, t("留空使用系統預設"), false)
                     .on_hover_text(t("新開的終端機要執行的程式，可以加參數（例如 pwsh -NoLogo）；路徑有空白要用雙引號包起來。已經開著的終端機不受影響"));
                     if response.changed() {
                         action = Some(Action::SetTerminalShell(shell));
@@ -6396,6 +6448,8 @@ impl App {
         }
         if tab == LAN_TAB {
             // ── 區網：讓配對過的機器把文字送進這台的終端機（實驗，見 docs/lan-messaging.md）──
+            // 四個區塊，各有標題與一行說明，中間用分隔線隔開：基本設定、等另一台來配對、連到另一台配對、已配對的機器
+            ui.set_min_width(LAN_PAGE_MIN_WIDTH);
             group_title(ui, t("區網"));
             settings_grid(ui, "settings_lan", |ui| {
                 form_row_tall(ui, t("區網訊息"), |ui| {
@@ -6413,31 +6467,32 @@ impl App {
                             ui.visuals().warn_fg_color,
                             t("沒有加密：只在信任的網路使用（Tailscale 本身是加密的）。配對過的機器可以把文字送進這台所有的終端機，等於能在這裡執行指令。"),
                         );
-                        ui.horizontal(|ui| {
-                            ui.label(t("埠"));
-                            let mut port = self.settings.lan_port;
-                            if ui
-                                .add(egui::DragValue::new(&mut port).range(1024..=65535))
-                                .changed()
-                            {
-                                action = Some(Action::SetLanPort(port));
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(t("這台的名稱"));
-                            let mut name = if self.settings.lan_name.is_empty() {
-                                lan::default_machine_name()
-                            } else {
-                                self.settings.lan_name.clone()
-                            };
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut name).desired_width(160.0))
-                                .on_hover_text(t("配對時告訴對方的名稱，也是對方收到的來源前綴上的名稱；預設是主機名稱"))
-                                .changed()
-                            {
-                                action = Some(Action::SetLanName(name));
-                            }
-                        });
+                    }
+                });
+                if self.settings.lan_enabled {
+                    form_row(ui, t("埠"), |ui| {
+                        let mut port = self.settings.lan_port;
+                        if ui
+                            .add(egui::DragValue::new(&mut port).range(1024..=65535))
+                            .changed()
+                        {
+                            action = Some(Action::SetLanPort(port));
+                        }
+                    });
+                    form_row(ui, t("這台的名稱"), |ui| {
+                        let mut name = if self.settings.lan_name.is_empty() {
+                            lan::default_machine_name()
+                        } else {
+                            self.settings.lan_name.clone()
+                        };
+                        if boxed_text_edit(ui, &mut name, 220.0, "", false)
+                            .on_hover_text(t("配對時告訴對方的名稱，也是對方收到的來源前綴上的名稱；預設是主機名稱"))
+                            .changed()
+                        {
+                            action = Some(Action::SetLanName(name));
+                        }
+                    });
+                    form_row(ui, t("來源標示"), |ui| {
                         let mut label = self.settings.lan_prefix;
                         if ui
                             .checkbox(&mut label, t("在遠端文字前面加上來源標示"))
@@ -6448,58 +6503,88 @@ impl App {
                         {
                             action = Some(Action::SetLanPrefix(label));
                         }
-                    }
+                    });
+                }
+            });
+            if self.settings.lan_enabled {
+                // ── 區塊二：這台是被配對的一方，產生配對碼給另一台輸入 ──
+                group_gap(ui);
+                group_title(ui, t("等另一台來配對"));
+                group_note(ui, t("在這台按「新增配對」產生配對碼，再到另一台輸入這台的位址和配對碼"));
+                let offer = self.lan_state.as_ref().and_then(|s| {
+                    s.offer
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .map(|o| (o.code().to_owned(), o.remaining()))
                 });
-                if self.settings.lan_enabled {
-                    // 讓另一台連過來配對：產生一次性的配對碼
-                    form_row_tall(ui, t("讓另一台配對"), |ui| {
-                        let offer = self.lan_state.as_ref().and_then(|s| {
-                            s.offer
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .as_ref()
-                                .map(|o| (o.code().to_owned(), o.remaining()))
-                        });
-                        match offer {
-                            Some((code, remaining)) if remaining > std::time::Duration::ZERO => {
-                                ui.horizontal(|ui| {
-                                    ui.monospace(lan::format_secret(&code));
-                                    if ui.button(t("複製")).clicked() {
-                                        ui.ctx().copy_text(lan::format_secret(&code));
-                                    }
-                                    if ui.button(t("取消")).clicked() {
-                                        action = Some(Action::LanCancelPairing);
-                                    }
-                                });
-                                ui.label(tf!(
-                                    "在另一台執行：feditor pair 這台的位址 --code 上面這串（還剩 {} 秒，只能用一次）",
-                                    remaining.as_secs()
-                                ));
-                                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                match offer {
+                    Some((code, remaining)) if remaining > std::time::Duration::ZERO => {
+                        let shown = lan::format_secret(&code);
+                        ui.horizontal(|ui| {
+                            ui.label(t("配對碼"));
+                            ui.label(egui::RichText::new(&shown).monospace().strong());
+                            ui.label(
+                                egui::RichText::new(tf!("還剩 {} 秒", remaining.as_secs()))
+                                    .small()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            if ui.button(t("複製")).clicked() {
+                                ui.ctx().copy_text(shown.clone());
                             }
-                            _ => {
+                            if ui.button(t("取消")).clicked() {
+                                action = Some(Action::LanCancelPairing);
+                            }
+                        });
+                        // 另一台可以用來連到這台的位址；旁邊的「指令」按一下就複製整行配對指令，說明放在提示裡
+                        for addr in &self.lan_addresses {
+                            let command = format!("feditor pair {addr} --code {shown}");
+                            ui.horizontal(|ui| {
+                                ui.label(t("位址"));
+                                ui.monospace(addr);
                                 if ui
-                                    .button(t("新增配對"))
-                                    .on_hover_text(t("產生一組一次性的配對碼（5 分鐘內有效），讓另一台機器用 feditor pair 連過來配對"))
+                                    .small_button(t("指令"))
+                                    .on_hover_text(tf!(
+                                        "在另一台機器上執行下面這行指令來配對（按一下複製）：\n{}\n配對碼只能用一次，過期了要重新按「新增配對」",
+                                        command
+                                    ))
                                     .clicked()
                                 {
-                                    action = Some(Action::LanNewPairing);
+                                    ui.ctx().copy_text(command);
                                 }
-                            }
+                            });
                         }
-                    });
-                    // 連到另一台去配對
-                    form_row_tall(ui, t("配對到另一台"), |ui| {
-                        let mut form = self.lan_form.borrow_mut();
-                        ui.horizontal(|ui| {
-                            ui.label(t("位址"));
-                            ui.add(egui::TextEdit::singleline(&mut form.0).desired_width(150.0).hint_text("192.168.0.150"));
-                            ui.label(t("配對碼"));
-                            ui.add(egui::TextEdit::singleline(&mut form.1).desired_width(220.0));
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                    }
+                    _ => {
+                        if ui
+                            .button(t("新增配對"))
+                            .on_hover_text(t("產生一組一次性的配對碼（5 分鐘內有效），讓另一台機器用 feditor pair 連過來配對"))
+                            .clicked()
+                        {
+                            action = Some(Action::LanNewPairing);
+                        }
+                    }
+                }
+
+                // ── 區塊三：這台是主動配對的一方，輸入對方的位址與配對碼 ──
+                group_gap(ui);
+                group_title(ui, t("連到另一台配對"));
+                group_note(ui, t("另一台已經按了「新增配對」，在這裡輸入它的位址和它顯示的配對碼"));
+                {
+                    let mut form = self.lan_form.borrow_mut();
+                    settings_grid(ui, "settings_lan_pair", |ui| {
+                        form_row(ui, t("位址"), |ui| {
+                            boxed_text_edit(ui, &mut form.0, 320.0, t("對方的 IP 位址或主機名稱"), false)
+                                .on_hover_text(t(
+                                    "要配對的那一台的 IP 位址（例如 192.168.0.150 或 Tailscale 的 100.x.x.x），也可以填主機名稱（這台要查得到它，例如 Tailscale 的機器名稱或 機器名.local）。對方的埠不是預設的 49800 時寫成 位址:埠。對方要先按「新增配對」，配對碼才有效",
+                                ));
                         });
-                        ui.horizontal(|ui| {
-                            ui.label(t("替它取的名稱"));
-                            ui.add(egui::TextEdit::singleline(&mut form.2).desired_width(150.0).hint_text(t("留空就用對方的名稱")));
+                        form_row(ui, t("配對碼"), |ui| {
+                            boxed_text_edit(ui, &mut form.1, 320.0, "ABCDE-FGHJK-LMNPQ-RSTUV", true);
+                        });
+                        form_row(ui, t("替它取的名稱"), |ui| {
+                            boxed_text_edit(ui, &mut form.2, 200.0, t("留空就用對方的名稱"), false);
                             let ready = !form.0.trim().is_empty() && !form.1.trim().is_empty();
                             if ui.add_enabled(ready, egui::Button::new(t("配對"))).clicked() {
                                 action = Some(Action::LanPair(
@@ -6510,50 +6595,69 @@ impl App {
                             }
                         });
                     });
-                    // 已配對的機器
-                    form_row_tall(ui, t("已配對的機器"), |ui| {
-                        if self.lan_book.machines.is_empty() {
-                            ui.label(t("還沒有配對的機器"));
-                        }
-                        for m in &self.lan_book.machines {
-                            let renaming = self
-                                .lan_rename
-                                .borrow()
-                                .as_ref()
-                                .filter(|(id, _)| *id == m.id)
-                                .map(|(_, text)| text.clone());
-                            ui.horizontal(|ui| match renaming {
-                                Some(mut text) => {
-                                    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(150.0));
-                                    if r.changed() {
-                                        *self.lan_rename.borrow_mut() = Some((m.id.clone(), text.clone()));
-                                    }
-                                    if ui.button(t("確定")).clicked() {
-                                        action = Some(Action::LanRenameMachine(m.id.clone(), text));
-                                    }
-                                    if ui.button(t("取消")).clicked() {
-                                        *self.lan_rename.borrow_mut() = None;
-                                    }
-                                }
-                                None => {
-                                    ui.label(&m.name)
-                                        .on_hover_text(tf!("識別碼 {}", m.id));
-                                    if ui.button(t("改名")).clicked() {
-                                        *self.lan_rename.borrow_mut() = Some((m.id.clone(), m.name.clone()));
-                                    }
-                                    if ui
-                                        .button(t("移除"))
-                                        .on_hover_text(t("移除後，這台和它都不能再送訊息給對方，要重新配對"))
-                                        .clicked()
-                                    {
-                                        action = Some(Action::LanRemoveMachine(m.id.clone()));
-                                    }
-                                }
-                            });
-                        }
-                    });
                 }
-            });
+
+                // ── 區塊四：配對過的機器 ──
+                group_gap(ui);
+                group_title(ui, t("已配對的機器"));
+                if self.lan_book.machines.is_empty() {
+                    group_note(ui, t("還沒有配對的機器"));
+                } else {
+                    group_note(ui, t("配對過的機器可以把文字送進這台；移除後雙方都要重新配對才能再傳"));
+                    egui::Grid::new("settings_lan_machines")
+                        .num_columns(3)
+                        .spacing([14.0, 4.0])
+                        .show(ui, |ui| {
+                            for m in &self.lan_book.machines {
+                                let renaming = self
+                                    .lan_rename
+                                    .borrow()
+                                    .as_ref()
+                                    .filter(|(id, _)| *id == m.id)
+                                    .map(|(_, text)| text.clone());
+                                match renaming {
+                                    Some(mut text) => {
+                                        if boxed_text_edit(ui, &mut text, 200.0, "", false).changed() {
+                                            *self.lan_rename.borrow_mut() = Some((m.id.clone(), text.clone()));
+                                        }
+                                        ui.label("");
+                                        ui.horizontal(|ui| {
+                                            if ui.button(t("確定")).clicked() {
+                                                action = Some(Action::LanRenameMachine(m.id.clone(), text.clone()));
+                                            }
+                                            if ui.button(t("取消")).clicked() {
+                                                *self.lan_rename.borrow_mut() = None;
+                                            }
+                                        });
+                                    }
+                                    None => {
+                                        ui.label(egui::RichText::new(&m.name).strong());
+                                        ui.label(
+                                            egui::RichText::new(&m.id[..m.id.len().min(8)])
+                                                .small()
+                                                .monospace()
+                                                .color(ui.visuals().weak_text_color()),
+                                        )
+                                        .on_hover_text(tf!("識別碼 {}", m.id));
+                                        ui.horizontal(|ui| {
+                                            if ui.button(t("改名")).clicked() {
+                                                *self.lan_rename.borrow_mut() = Some((m.id.clone(), m.name.clone()));
+                                            }
+                                            if ui
+                                                .button(t("移除"))
+                                                .on_hover_text(t("移除後，這台和它都不能再送訊息給對方，要重新配對"))
+                                                .clicked()
+                                            {
+                                                action = Some(Action::LanRemoveMachine(m.id.clone()));
+                                            }
+                                        });
+                                    }
+                                }
+                                ui.end_row();
+                            }
+                        });
+                }
+            }
         }
         if tab == ABOUT_TAB {
             // ── 關於：視窗標題列不顯示版本，看版本到這裡 ──
@@ -11224,6 +11328,31 @@ mod tests {
     }
 
     #[test]
+    fn the_lan_page_draws_with_lan_on_an_open_pairing_and_paired_machines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lan_machines.conf");
+        let mut app = App::new(None, Settings::default());
+        app.lan_book_path = Some(path.clone());
+        app.settings.lan_port = free_test_port();
+        let ctx = egui::Context::default();
+        app.handle(Action::SetLanEnabled(true), &ctx);
+        app.handle(Action::LanNewPairing, &ctx);
+        app.lan_book.upsert(lan_machines::Machine { id: "m1".into(), name: "mac".into(), secret: "S1".into(), paired_at: 1 });
+        *app.lan_rename.borrow_mut() = Some(("m1".to_owned(), "新名稱".to_owned()));
+        *app.lan_form.borrow_mut() = ("192.168.0.150".to_owned(), "ABCDE-FGHJK-LMNPQ-RSTUV".to_owned(), String::new());
+        assert!(app.lan_state.is_some() && app.settings.lan_enabled);
+        // 沒有 panic（RefCell 重複借用…）才算畫得出來；高度要有（不是空的）
+        let height = settings_panel_height(&app, &egui::Context::default(), LAN_TAB);
+        assert!(height > 150.0, "區網頁畫出來的高度太小：{height}");
+        assert!(height < 700.0, "區網頁（配對中、有已配對的機器）高到放不進一般的畫面：{height}");
+        // 同一個環境連續畫幾次（面板會記住最寬的那一頁）也不能 panic
+        let shared = egui::Context::default();
+        for _ in 0..3 {
+            settings_panel_height(&app, &shared, LAN_TAB);
+        }
+    }
+
+    #[test]
     fn the_settings_panel_is_as_tall_as_the_page_shown() {
         let app = App::new(None, Settings::default());
         let tabs = SETTINGS_TABS.len();
@@ -12119,6 +12248,15 @@ mod tests {
         app.handle(Action::SetLanPrefix(true), &ctx);
     }
 
+    /// 沒人用的埠（先綁一個臨時埠再放掉）：平行跑的測試之間不會搶到同一個。
+    fn free_test_port() -> u16 {
+        std::net::TcpListener::bind(("0.0.0.0", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
     #[test]
     fn the_lan_switch_pairing_and_the_machine_list_work_through_actions() {
         let dir = tempfile::tempdir().unwrap();
@@ -12126,7 +12264,7 @@ mod tests {
         let mut app = App::new(None, Settings::default());
         app.lan_book_path = Some(path.clone()); // 不碰真正的通訊錄
         let ctx = egui::Context::default();
-        app.settings.lan_port = 50000 + (std::process::id() % 5000) as u16;
+        app.settings.lan_port = free_test_port();
         app.settings.lan_name = "測試機".to_owned();
         app.handle(Action::SetLanEnabled(true), &ctx);
         assert!(app.settings.lan_enabled && app.lan_server.is_some() && app.lan_state.is_some());

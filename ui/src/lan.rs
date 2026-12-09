@@ -703,6 +703,60 @@ pub fn pair_in_background(
     std::thread::spawn(move || done(pair(&host, &code, alias.as_deref(), &my_name)));
 }
 
+/// `tailscale ip -4` 的輸出 → 第一行的 IPv4 位址（不是位址就是 `None`）。
+fn parse_tailscale_ip(text: &str) -> Option<String> {
+    let line = text.lines().next()?.trim();
+    line.parse::<std::net::Ipv4Addr>().ok().map(|ip| ip.to_string())
+}
+
+/// 對外連線時這台用的 IPv4 位址：對一個外部位址「連」一個 UDP socket 再問本機位址（不會真的送出任何封包）。
+fn primary_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_loopback() => Some(ip.to_string()),
+        _ => None,
+    }
+}
+
+/// Tailscale 的 IPv4 位址（有裝 Tailscale 才有）：執行 `tailscale ip -4`，最多等 1.5 秒。
+fn tailscale_ip() -> Option<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let out = std::process::Command::new("tailscale")
+            .args(["ip", "-4"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| parse_tailscale_ip(&String::from_utf8_lossy(&o.stdout)));
+        let _ = tx.send(out);
+    });
+    rx.recv_timeout(Duration::from_millis(1500)).ok().flatten()
+}
+
+/// 位址加上埠：埠是預設的 49800 就不加（`--host` 不寫埠就是預設埠）。
+fn with_port(ip: &str, port: u16) -> String {
+    if port == DEFAULT_PORT {
+        ip.to_owned()
+    } else {
+        format!("{ip}:{port}")
+    }
+}
+
+/// 另一台機器可以用來連到這台的位址（給「新增配對」顯示）：對外位址、Tailscale 位址，去掉重複的；
+/// 埠不是預設的就加上埠。可能比較慢（要執行 `tailscale`），別在每個畫面呼叫。
+pub fn local_addresses(port: u16) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for ip in [primary_ip(), tailscale_ip()].into_iter().flatten() {
+        if !found.contains(&ip) {
+            found.push(ip);
+        }
+    }
+    found.iter().map(|ip| with_port(ip, port)).collect()
+}
+
 /// 這台預設的名稱：主機名稱，取不到就是 `feditor`。
 pub fn default_machine_name() -> String {
     let from_env = ["COMPUTERNAME", "HOSTNAME"]
@@ -782,6 +836,21 @@ mod tests {
     fn addresses_get_the_default_port_unless_given_one() {
         assert_eq!(resolve("127.0.0.1").unwrap()[0].port(), DEFAULT_PORT);
         assert_eq!(resolve("127.0.0.1:5000").unwrap()[0].port(), 5000);
+    }
+
+    #[test]
+    fn tailscale_output_and_ports_are_turned_into_addresses() {
+        assert_eq!(parse_tailscale_ip("100.101.26.11\n"), Some("100.101.26.11".to_owned()));
+        assert_eq!(parse_tailscale_ip("100.101.26.11\nfd7a::1\n"), Some("100.101.26.11".to_owned()));
+        assert_eq!(parse_tailscale_ip(""), None);
+        assert_eq!(parse_tailscale_ip("Tailscale is stopped.\n"), None);
+        assert_eq!(parse_tailscale_ip("fd7a:115c::1"), None, "只要 IPv4");
+        assert_eq!(with_port("10.0.0.5", DEFAULT_PORT), "10.0.0.5");
+        assert_eq!(with_port("10.0.0.5", 50123), "10.0.0.5:50123");
+        // 查到的位址（環境不同，可能沒有）要能照常解析成連線位址
+        for addr in local_addresses(50123) {
+            assert!(resolve(&addr).unwrap()[0].port() == 50123, "{addr}");
+        }
     }
 
     #[test]

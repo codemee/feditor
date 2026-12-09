@@ -76,7 +76,7 @@ feditor terminal new Server -d ~/code/app --text "cargo run" -e   # open it and 
 | Step | Where | How |
 |---|---|---|
 | 1 | Both machines | Tick "Allow LAN messages (experimental)" on the "LAN" page of the settings panel; you can change "This machine's name" (the host name by default, told to the other side when pairing) |
-| 2 | The machine that will receive | Press "Add pairing" to show a **pairing code** (20 letters and digits, valid for 5 minutes, single use, at most 5 tries) |
+| 2 | The machine that will receive | Under "Wait for another machine to pair" press "Add pairing" to show a **pairing code** (20 letters and digits, valid for 5 minutes, single use, at most 5 tries) and the **addresses** at which the other machine can reach this one (the LAN and Tailscale IPs); the "Command" button beside an address copies the whole pairing command, and hovering over it shows an explanation |
 | 3 | The other machine | `feditor pair ADDRESS --code CODE [--name ALIAS]` (or fill in the address and code under "Pair with another machine" in the settings panel). `--name` is the name this machine gives to the other; without it the other's own name is used |
 | 4 | Either paired machine | `feditor terminal send --host ADDRESS -t TERMINAL "text" -e`; **both can message each other** and no key has to be typed any more |
 
