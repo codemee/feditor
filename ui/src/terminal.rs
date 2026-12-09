@@ -384,6 +384,12 @@ pub struct Terminal {
 /// 不算主控台的輔助程序（conhost、OpenConsole）；Unix 問 `pgrep -P`（沒有這個指令就當作沒有）。
 #[cfg(windows)]
 fn has_child_program(pid: u32) -> bool {
+    any_foreign_child(&process_list(), pid)
+}
+
+/// 目前所有程序：（程序編號, 父程序編號, 小寫檔名）。掃一次作業系統的程序快照；失敗時是空的。
+#[cfg(windows)]
+pub(crate) fn process_list() -> Vec<(u32, u32, String)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -393,11 +399,11 @@ fn has_child_program(pid: u32) -> bool {
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {
-            return false;
+            return Vec::new();
         }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut procs: Vec<(u32, u32, String)> = Vec::new(); // (程序編號, 父程序編號, 小寫檔名)
+        let mut procs: Vec<(u32, u32, String)> = Vec::new();
         let mut ok = Process32FirstW(snapshot, &mut entry) != 0;
         while ok {
             let len = entry
@@ -413,7 +419,7 @@ fn has_child_program(pid: u32) -> bool {
             ok = Process32NextW(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
-        any_foreign_child(&procs, pid)
+        procs
     }
 }
 
@@ -1040,6 +1046,14 @@ impl Terminal {
     /// 找不到 shell 的程序編號、或 shell 已經結束時是 `false`。
     pub fn has_running_program(&self) -> bool {
         self.pid != 0 && !self.exited() && has_child_program(self.pid)
+    }
+
+    /// shell 底下正在執行的 AI Agent 的代號（見 [`crate::agent_resume`]）；沒有、或 shell 已經結束是 `None`。
+    pub fn running_agent(&self) -> Option<String> {
+        if self.exited() {
+            return None;
+        }
+        crate::agent_resume::detect(self.pid)
     }
 
     /// shell 已經結束。

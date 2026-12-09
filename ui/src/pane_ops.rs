@@ -478,12 +478,14 @@ impl App {
                         name,
                         dir,
                         shell,
+                        agent,
                     } => terminals.push(SessionTerminal {
                         at: pos,
                         number,
                         name,
                         dir,
                         shell,
+                        agent,
                     }),
                 }
             }
@@ -573,6 +575,13 @@ impl App {
                         if let Some(terminal) = doc.terminal.as_mut() {
                             if let Some(name) = &t.name {
                                 terminal.set_custom_name(name);
+                            }
+                            // 關掉程式時裡面還在跑 AI Agent：執行它的復原命令接續對話（找不到對應就略過）
+                            if self.settings.agent_resume
+                                && let Some(id) = &t.agent
+                                && let Some(command) = crate::agent_resume::command_for(id)
+                            {
+                                terminal.resume_agent(id, &command);
                             }
                         }
                         Tab {

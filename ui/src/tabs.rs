@@ -303,6 +303,7 @@ impl TabSet {
                         name: t.custom_name().map(str::to_owned),
                         dir: t.session_dir(),
                         shell: Some(t.shell().to_owned()).filter(|s| !s.is_empty()),
+                        agent: t.session_agent(),
                     }
                 } else {
                     TabRecord::File(d.path.clone()?, e.sel.head)
@@ -446,6 +447,8 @@ pub enum TabRecord {
         name: Option<String>,
         dir: Option<std::path::PathBuf>,
         shell: Option<String>,
+        /// 裡面還在跑的 AI Agent 的代號。
+        agent: Option<String>,
     },
 }
 

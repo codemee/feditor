@@ -2,6 +2,16 @@
 
 # Changelog
 
+## [0.25.0] - 2026-12-09
+
+### Added
+- **AI agent resume**: when FEditor closes, an AI agent (Claude Code, Codex…) still running in a terminal is remembered; the next time FEditor starts, its "resume the last conversation" command runs automatically in the restored terminal (same folder, same shell). Built in: `claude --continue`, `codex resume --last`, `gemini --resume` (Gemini is not verified on a real machine). It resumes the **most recent** conversation in that folder; several agents in one folder cannot be told apart.
+  - How an agent is recognized: the descendants of the terminal's shell are checked by program file name; for interpreters such as `node` and `python` the package or script they run is compared (`node …\@openai\codex\bin\codex.js` is recognized as codex, `python C:\proj\claude\a.py` is not mistaken for an agent). Windows reads the process command line from the OS, macOS and Linux use `ps`.
+  - The table is `agents.conf` in the config folder (one entry per line: id, program names, resume command, separated by Tabs); add agents, replace a built-in command, or leave the command empty to disable a built-in one. **Restart FEditor** after editing.
+  - Settings → Terminal gets an "AI Agent" row: the "Resume the conversation on restart" switch (on by default) and an "Agent table…" button (a template is created if `agents.conf` does not exist).
+  - `session.conf` gets a separate `agent = id` line after a `terminal =` line; older versions skip it and the shell is unaffected.
+  - See [docs/agent-resume.en.md](docs/agent-resume.en.md).
+
 ## [0.24.1] - 2026-12-09
 
 ### Changed

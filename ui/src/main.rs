@@ -22,6 +22,7 @@ mod ime_case;
 mod jump_list;
 mod language;
 mod lan;
+mod agent_resume;
 mod lan_machines;
 #[cfg(target_os = "macos")]
 mod mac_titlebar;
@@ -1003,6 +1004,10 @@ enum Action {
     /// 移除一個裝進設定資料夾的檔案（種類，主檔名）：先跳確認對話框。
     RemoveExtension(ext_install::Kind, String),
     OpenSyntaxDir,
+    /// 開關：重開時讓終端機裡原本在跑的 AI Agent 接續上次的對話。
+    SetAgentResume(bool),
+    /// 開啟 AI Agent 對應表（`agents.conf`）；還沒有這個檔就先用內建內容建立。
+    OpenAgentTable,
     /// 雙按檔案時，讓選到的類別預設用 FEditor 開啟（總開關）。
     SetFileAssoc(bool),
     /// 勾選或取消某一類檔案（`file_assoc::GROUPS` 的名稱）。
@@ -3906,6 +3911,16 @@ impl App {
                     self.mark_settings_dirty();
                 }
             }
+            Action::SetAgentResume(on) => {
+                if self.settings.agent_resume != on {
+                    self.settings.agent_resume = on;
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::OpenAgentTable => match agent_resume::ensure_file() {
+                Ok(path) => self.open_path(&path),
+                Err(e) => self.push(LogKind::Error, e),
+            },
             Action::SetTerminalCtrlW(on) => {
                 if self.settings.terminal_ctrl_w_closes != on {
                     self.settings.terminal_ctrl_w_closes = on;
@@ -6361,6 +6376,22 @@ impl App {
                     .on_hover_text(t("Claude Code、Codex 忙碌時，標題開頭的轉圈動畫（⠂ ⠐）要不要顯示在終端機分頁上；關掉的話標籤不會跟著跳動"));
                     if response.changed() {
                         action = Some(Action::SetTerminalTitleSpinner(on));
+                    }
+                });
+                form_row(ui, t("AI Agent"), |ui| {
+                    let mut on = self.settings.agent_resume;
+                    let response = ui
+                    .checkbox(&mut on, t("重開時接續對話"))
+                    .on_hover_text(t("關閉 FEditor 時，終端機裡還在跑的 AI Agent（Claude Code、Codex…）會被記住；下次開啟時在還原的終端機裡自動執行它的「接續上次對話」命令。接續的是該資料夾最近一次的對話"));
+                    if response.changed() {
+                        action = Some(Action::SetAgentResume(on));
+                    }
+                    if ui
+                        .button(t("對應表…"))
+                        .on_hover_text(t("開啟 agents.conf：每行一個 Agent（代號、程式名稱、復原命令，用 Tab 隔開），可以新增或取代內建的。修改後要重新啟動 FEditor 才會生效"))
+                        .clicked()
+                    {
+                        action = Some(Action::OpenAgentTable);
                     }
                 });
                 form_row(ui, t("Ctrl+W"), |ui| {

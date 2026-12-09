@@ -2,6 +2,16 @@
 
 # 更新紀錄
 
+## [0.25.0] - 2026-12-09
+
+### 新增
+- **AI Agent 復原**：關閉 FEditor 時，終端機裡還在跑的 AI Agent（Claude Code、Codex…）會被記住；下次開啟時，在還原的終端機裡（同資料夾、同 shell）自動執行「接續上次對話」的命令，內建 `claude --continue`、`codex resume --last`、`gemini --resume`（Gemini 沒有實機驗證過）。接續的是該資料夾**最近一次**的對話；同一個資料夾有多個 Agent 時無法區分。
+  - 認 Agent 的方式：從終端機的 shell 往下找子行程，比對程式檔名；`node`、`python` 這類直譯器則比對它執行的套件或程式檔（`node …\@openai\codex\bin\codex.js` 認得出是 codex，`python C:\專案\claude\a.py` 不會被誤認）。Windows 向作業系統讀行程的命令列，macOS、Linux 用 `ps`。
+  - 對應表是設定資料夾的 `agents.conf`（一行一筆：代號、程式名稱、復原命令，Tab 隔開），可新增 Agent、取代內建的命令，復原命令留空就停用內建的那個；**修改後要重新啟動**才生效。
+  - 設定面板「終端機」頁新增「AI Agent」：「重開時接續對話」開關（預設開啟）與「對應表…」按鈕（沒有 `agents.conf` 就先建立說明用的範本）。
+  - 工作階段檔 `session.conf` 在 `terminal =` 行後多一行獨立的 `agent = 代號`；舊版會略過這行，不影響 shell。
+  - 說明見 [docs/agent-resume.md](docs/agent-resume.md)。
+
 ## [0.24.1] - 2026-12-09
 
 ### 變更

@@ -101,7 +101,13 @@ pub struct TerminalPane {
     app_thinks_focused: bool,
     /// 沒有焦點的時候收到了通知（鈴聲），使用者還沒回來看：分頁上顯示鈴鐺。
     attention: bool,
+    /// 剛剛從工作階段還原、送了復原命令的 Agent 代號與時間：Agent 還沒啟動起來（或終端機還沒開）時，
+    /// 在 [`RESUME_GRACE`] 內先當作它還在，免得這時存檔把它漏掉。
+    resumed_agent: Option<(String, std::time::Instant)>,
 }
+
+/// 送出復原命令之後，多久之內偵測不到 Agent 還是當作它在跑。
+const RESUME_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// 終端機內搜尋的狀態。
 struct Search {
@@ -335,7 +341,25 @@ impl TerminalPane {
             search: None,
             app_thinks_focused: true,
             attention: false,
+            resumed_agent: None,
         }
+    }
+
+    /// 要記進工作階段的 Agent 代號：shell 底下正在跑的 Agent；偵測不到、但剛送過復原命令就沿用那個。
+    pub fn session_agent(&self) -> Option<String> {
+        if let Some(id) = self.term.as_ref().and_then(Terminal::running_agent) {
+            return Some(id);
+        }
+        self.resumed_agent
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < RESUME_GRACE)
+            .map(|(id, _)| id.clone())
+    }
+
+    /// 還原工作階段時：在這個終端機執行 Agent `id` 的復原命令 `command`。
+    pub fn resume_agent(&mut self, id: &str, command: &str) {
+        self.queue_input(&format!("{command}\r"));
+        self.resumed_agent = Some((id.to_owned(), std::time::Instant::now()));
     }
 
     /// 每個畫面呼叫一次：把「這個終端機現在有沒有焦點」告訴程式，並處理鈴聲。

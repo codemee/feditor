@@ -254,6 +254,8 @@ pub struct Settings {
     pub terminal_shell: String,
     /// 終端機分頁的標籤上，要不要顯示程式標題開頭的轉圈圈（Claude Code、Codex 忙碌時的動畫）；預設顯示。
     pub terminal_title_spinner: bool,
+    /// 關掉程式時終端機裡還在跑 AI Agent（Claude Code、Codex…）的話，下次開啟時自動執行它的復原命令接續對話；預設開啟。
+    pub agent_resume: bool,
     /// 終端機有焦點時，Ctrl+W 關閉這個分頁（預設）；關掉的話 Ctrl+W 照舊送給 shell（刪除前一個字）。
     pub terminal_ctrl_w_closes: bool,
     pub view: ViewOptions,
@@ -313,6 +315,7 @@ impl Default for Settings {
             terminal_min_contrast: DEFAULT_TERMINAL_MIN_CONTRAST,
             terminal_shell: String::new(),
             terminal_title_spinner: true,
+            agent_resume: true,
             terminal_ctrl_w_closes: true,
             view: ViewOptions::default(),
             show_output: false,
@@ -589,6 +592,11 @@ impl Settings {
                         settings.terminal_title_spinner = on;
                     }
                 }
+                "agent_resume" => {
+                    if let Some(on) = parse_bool(value) {
+                        settings.agent_resume = on;
+                    }
+                }
                 "ruler_column" => {
                     // 讀不懂就忽略；超出範圍的拉回範圍內。0 是舊版「不畫」的寫法：視為沒啟用，欄數留預設
                     if let Ok(n) = value.parse::<u32>() {
@@ -748,6 +756,7 @@ impl Settings {
             "terminal_title_spinner = {}\n",
             self.terminal_title_spinner
         ));
+        text.push_str(&format!("agent_resume = {}\n", self.agent_resume));
         text.push_str(&format!(
             "terminal_ctrl_w_closes = {}\n",
             self.terminal_ctrl_w_closes
@@ -1650,6 +1659,16 @@ mod tests {
             Settings::parse("").terminal_title_spinner,
             "舊的設定檔沒有這行，照常顯示"
         );
+    }
+
+    #[test]
+    fn resuming_ai_agents_is_on_by_default_and_can_be_turned_off() {
+        assert!(Settings::default().agent_resume);
+        let mut st = Settings::default();
+        st.agent_resume = false;
+        assert!(!Settings::parse(&st.to_text()).agent_resume);
+        assert!(Settings::parse("agent_resume = maybe\n").agent_resume);
+        assert!(Settings::parse("").agent_resume, "舊的設定檔沒有這行，照常復原");
     }
 
     #[test]

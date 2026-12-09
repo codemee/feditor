@@ -34,6 +34,8 @@ pub struct SessionTerminal {
     pub dir: Option<PathBuf>,
     /// 這個終端機執行的 shell（程式加參數）；沒有就用設定裡的預設終端機。
     pub shell: Option<String>,
+    /// 關掉程式時終端機裡還在跑的 AI Agent 的代號（見 [`crate::agent_resume`]）；重開時用它的復原命令接續對話。
+    pub agent: Option<String>,
 }
 
 /// 一個窗格開著的分頁（檔案與終端機），依分頁順序。
@@ -150,7 +152,19 @@ impl Session {
                             name,
                             dir,
                             shell,
+                            agent: None,
                         });
+                    }
+                }
+                "agent" => {
+                    // agent = 代號：屬於前一個 terminal 行（獨立一行，舊版讀到會當成不認得的設定略過）
+                    let id = value.trim();
+                    if !id.is_empty()
+                        && let Some(t) = current
+                            .and_then(|i| s.panes.get_mut(i))
+                            .and_then(|p| p.terminals.last_mut())
+                    {
+                        t.agent = Some(id.to_owned());
                     }
                 }
                 "active" | "file" => {
@@ -215,6 +229,10 @@ impl Session {
                     "terminal = {}\t{}\t{}\t{}\t{}\n",
                     t.at, t.number, name, dir, shell
                 ));
+                if let Some(agent) = t.agent.as_deref().map(clean).filter(|a| !a.trim().is_empty())
+                {
+                    out.push_str(&format!("agent = {}\n", agent.trim()));
+                }
             }
         }
         out
@@ -279,6 +297,7 @@ mod tests {
                 name: Some("伺服器 = 8080".to_owned()),
                 dir: Some(PathBuf::from("/work/api server")),
                 shell: Some("pwsh -NoLogo".to_owned()),
+                agent: Some("claude".to_owned()),
             },
             SessionTerminal {
                 at: 3,
@@ -286,6 +305,7 @@ mod tests {
                 name: None,
                 dir: None,
                 shell: None,
+                agent: None,
             },
         ];
         let s = Session {
@@ -320,9 +340,22 @@ mod tests {
                 number: 3,
                 name: Some("a".to_owned()),
                 dir: Some(PathBuf::from("/d")),
-                shell: None
+                shell: None,
+                agent: None,
             }]
         );
+        // agent 行屬於它前面的 terminal 行；前面沒有 terminal 的 agent 行略過
+        let agents = Session::parse(
+            "agent = lost\npane = 0\nterminal = 0\t1\t\t/a\nagent = claude\nterminal = 1\t2\nterminal = 2\t3\nagent = \n",
+        );
+        let found: Vec<Option<&str>> = agents.panes[0]
+            .terminals
+            .iter()
+            .map(|t| t.agent.as_deref())
+            .collect();
+        assert_eq!(found, vec![Some("claude"), None, None]);
+        // 舊版看到 agent 行會略過，shell 欄不受影響
+        assert!(!s.to_text().contains("pwsh -NoLogo\tclaude"));
         assert_eq!(bad.panes[0].active, 1);
         // 舊版只有「位置、編號、名字」三欄：還能讀，資料夾與 shell 是空的
         let old = Session::parse("pane = 0\nterminal = 2\t4\t伺服器\n");
@@ -333,7 +366,8 @@ mod tests {
                 number: 4,
                 name: Some("伺服器".to_owned()),
                 dir: None,
-                shell: None
+                shell: None,
+                agent: None,
             }]
         );
         let weird = SessionTerminal {
@@ -342,6 +376,7 @@ mod tests {
             name: Some("a\nb\tc".to_owned()),
             dir: None,
             shell: None,
+            agent: Some("x\ny".to_owned()),
         };
         let round = Session::parse(
             &Session {

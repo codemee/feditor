@@ -687,6 +687,17 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "終端機文字和底色的對比低於這個值時，自動把文字調整到看得清楚；拉到最小就是不調整",
         "When the contrast between terminal text and its background is below this value, the text is adjusted until it is readable; the minimum means no adjustment",
     ),
+    ("AI Agent", "AI agent"),
+    ("重開時接續對話", "Resume the conversation on restart"),
+    (
+        "關閉 FEditor 時，終端機裡還在跑的 AI Agent（Claude Code、Codex…）會被記住；下次開啟時在還原的終端機裡自動執行它的「接續上次對話」命令。接續的是該資料夾最近一次的對話",
+        "When FEditor closes, an AI agent (Claude Code, Codex…) still running in a terminal is remembered; the next time FEditor starts, its \"resume the last conversation\" command runs automatically in the restored terminal. It resumes the most recent conversation in that folder",
+    ),
+    ("對應表…", "Agent table…"),
+    (
+        "開啟 agents.conf：每行一個 Agent（代號、程式名稱、復原命令，用 Tab 隔開），可以新增或取代內建的。修改後要重新啟動 FEditor 才會生效",
+        "Open agents.conf: one agent per line (id, program names, resume command, separated by Tabs); add your own or replace the built-in ones. Restart FEditor for changes to take effect",
+    ),
     ("分頁標題", "Tab title"),
     ("顯示轉圈圈", "Show the spinner"),
     (
