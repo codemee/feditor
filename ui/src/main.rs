@@ -6543,6 +6543,13 @@ impl App {
                                 ui.label(t("位址"));
                                 ui.monospace(addr);
                                 if ui
+                                    .small_button(t("複製"))
+                                    .on_hover_text(t("複製這個位址"))
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(addr.clone());
+                                }
+                                if ui
                                     .small_button(t("指令"))
                                     .on_hover_text(tf!(
                                         "在另一台機器上執行下面這行指令來配對（按一下複製）：\n{}\n配對碼只能用一次，過期了要重新按「新增配對」",

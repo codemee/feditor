@@ -589,6 +589,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ),
     ("還剩 {} 秒", "{} seconds left"),
     ("指令", "Command"),
+    ("複製這個位址", "Copy this address"),
     (
         "在另一台機器上執行下面這行指令來配對（按一下複製）：\n{}\n配對碼只能用一次，過期了要重新按「新增配對」",
         "Run this command on the other machine to pair (click to copy):\n{}\nThe pairing code works only once; press \"Add pairing\" again when it expires",
