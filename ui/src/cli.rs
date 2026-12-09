@@ -71,6 +71,9 @@ pub struct SendArgs {
     pub lookup: bool,
     /// `terminal list`：不送任何東西，只問現在有哪些終端機（編號、名稱、資料夾）。
     pub list: bool,
+    /// 區網：寄件端接收訊息的埠（它自己開著「允許區網訊息」才有）。放在被認證碼涵蓋的請求裡，
+    /// 接收端用它在來源前綴上標出回覆要送去哪裡（見 `lan.rs`）。
+    pub reply_port: Option<u16>,
 }
 
 /// FEditor 開終端機時放進環境變數的、那個終端機的識別編號；`--from` 靠它認出送出者。
@@ -142,9 +145,8 @@ pub struct Args {
     /// `--instance`：這次用哪個執行個體名稱和別的 FEditor 溝通（優先於 `--port`）；沒指定用 `FEDITOR_INSTANCE` 或預設。
     pub instance: Option<String>,
     /// `--host 位址[:埠]`：`terminal send|list|name` 送到區網上另一台機器的 FEditor（見 `lan`），不是本機；沒指定就是本機。
+    /// 對方要先配對過（`feditor pair`），位址每次都要指定（通訊錄不記位址）。
     pub host: Option<String>,
-    /// `--secret 金鑰`：`--host` 對方的金鑰；沒指定用環境變數 `FEDITOR_SECRET`。
-    pub secret: Option<String>,
     /// 要求某個子命令的說明（`feditor terminal send --help`）：直接是那段說明文字，印出來就結束。
     pub help_for: Option<&'static str>,
     /// `feditor skill …`：列出或印出內建的 Agent skill 就結束。
@@ -153,6 +155,27 @@ pub struct Args {
     pub install: Option<InstallCmd>,
     /// `feditor uninstall 種類 名稱`：移除當初裝進設定資料夾的檔案（執行中的 FEditor 會請使用者確認）。
     pub uninstall: Option<UninstallCmd>,
+    /// `feditor pair 位址 --code 配對碼 [--name 別名]`：和區網上另一台機器配對。
+    pub pair: Option<PairCmd>,
+    /// `feditor machines [list|remove|rename]`：管理配對過的機器。
+    pub machines: Option<MachinesCmd>,
+}
+
+/// `feditor pair 位址 --code 配對碼 [--name 別名]`。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairCmd {
+    pub host: String,
+    pub code: String,
+    /// 這台替對方取的名稱；沒給就用對方報上的名稱。
+    pub name: Option<String>,
+}
+
+/// `feditor machines …`。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MachinesCmd {
+    List,
+    Remove(String),
+    Rename(String, String),
 }
 
 /// `feditor uninstall 種類 名稱`。
@@ -209,6 +232,8 @@ pub const USAGE: &str = "\
       feditor terminal <子命令> …
       feditor install <種類> <檔案> [--name 名稱]
       feditor uninstall <種類> <名稱>
+      feditor pair <位址> --code <配對碼> [--name 別名]
+      feditor machines [list|remove <名稱>|rename <舊名稱> <新名稱>]
       feditor skill list|show [名稱 [檔案]]
 
 選項：
@@ -254,6 +279,36 @@ pub const TERMINAL_USAGE: &str = "\
 各子命令的說明：feditor terminal send --help（new、name、list 一樣）。
 終端機用名稱（-t 名稱）或識別編號（-t id:7）指定；FEditor 開的每個終端機都有環境變數
 FEDITOR_TERMINAL（它自己的編號）。--instance 名稱（或舊的 --port 埠）可以放在最前面或任何選項之間。
+";
+
+pub const PAIR_USAGE: &str = "\
+用法：feditor pair <位址[:埠]> --code <配對碼> [--name 別名]
+
+和區網上另一台機器的 FEditor 配對（實驗）。沒有配對過的機器不能互相送訊息。步驟：
+  1. 對方：設定面板「區網」頁打開「允許區網訊息」，按「新增配對」，會顯示一組配對碼（20 個英數字，5 分鐘內有效、
+     只能用一次、最多試 5 次）
+  2. 這台：feditor pair 對方的位址 --code 配對碼 [--name 別名]
+配對成功後雙方各自記住對方（名稱與一把只屬於這一對的金鑰），之後兩邊都可以用 feditor terminal send --host 位址
+互相傳訊息。通訊錄不記位址，送的時候每次要用 --host 指定。
+
+選項：
+  --code 配對碼   對方顯示的配對碼（可以含 - 與空白、不分大小寫）
+  --name 別名     這台替對方取的名稱（來源前綴與 feditor machines 用）；沒給就用對方報上的名稱
+  --instance 名稱 見 feditor --help（這個指令不用）
+
+配對時新金鑰是用配對碼遮住再傳的，網路上偷看的人看不到；但之後傳的內容沒有加密，只適合信任的網路。
+例如：
+  feditor pair 192.168.0.150 --code ABCDE-FGHJK-LMNPQ-RSTUV --name 辦公室
+";
+
+pub const MACHINES_USAGE: &str = "\
+用法：feditor machines                       列出配對過的機器
+      feditor machines list                  同上
+      feditor machines remove <名稱>         移除（對方之後就不能再送訊息給這台，這台也不能送給它）
+      feditor machines rename <舊名稱> <新名稱>
+
+每行一台：名稱、識別碼、配對時間（Unix 秒）。名稱不分大小寫。直接讀寫設定資料夾裡的 lan_machines.conf，
+FEditor 開著也可以用，移除會馬上生效。
 ";
 
 pub const UNINSTALL_USAGE: &str = "\
@@ -343,9 +398,9 @@ pub const SEND_USAGE: &str = "\
   --as 編號             明確指定寄件人（7、id:7 或 \"#7\"），同時等於 --from，不看 FEDITOR_TERMINAL。
                         回覆時用收到的訊息裡「to」那個編號，例如 --as id:5
   --instance 名稱       和其他 FEditor 溝通用的執行個體名稱（--port 埠 是舊的寫法）
-  --host 位址[:埠]      送到區網上另一台機器的 FEditor（預設埠 49800），要搭配 --secret 金鑰（也可以用環境變數
-                        FEDITOR_SECRET）。對方要在設定面板「區網」頁打開「允許區網訊息」，開著就能送進它所有的
-                        終端機。只能送文字與按鍵（不能 --new、--from）；內容沒有加密，只適合信任的區網
+  --host 位址[:埠]      送到區網上另一台機器的 FEditor（預設埠 49800）。要先用 feditor pair 配對過（沒配對的機器
+                        送不出去）；位址每次都要指定。對方要在設定面板「區網」頁打開「允許區網訊息」，開著就能送進
+                        它所有的終端機。只能送文字與按鍵（不能 --new、--from）；內容沒有加密，只適合信任的網路
 
 文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
   feditor terminal send -t 伺服器 \"cargo run\" -e
@@ -443,11 +498,6 @@ fn take_port(
         out.host = Some(value.to_string_lossy().trim().to_owned());
     } else if let Some(value) = text.strip_prefix("--host=") {
         out.host = Some(value.trim().to_owned());
-    } else if text == "--secret" {
-        let value = args.next().ok_or("--secret 後面要接金鑰")?;
-        out.secret = Some(value.to_string_lossy().into_owned());
-    } else if let Some(value) = text.strip_prefix("--secret=") {
-        out.secret = Some(value.to_owned());
     } else {
         return Ok(false);
     }
@@ -480,7 +530,7 @@ fn parse_with(
     // 最前面的 --instance 名稱、--port 埠（或 =值 的寫法）：後面接哪種模式都適用
     while let Some(arg) = args.peek() {
         let text = arg.to_string_lossy().into_owned();
-        if !["--port", "--instance", "--host", "--secret"]
+        if !["--port", "--instance", "--host"]
             .iter()
             .any(|o| text.starts_with(o))
         {
@@ -503,6 +553,17 @@ fn parse_with(
     if args.peek().is_some_and(|a| a == "uninstall") {
         args.next();
         parse_uninstall(&mut args, &mut out)?;
+        return Ok(out);
+    }
+    // `feditor pair …`、`feditor machines …`：同樣一律是子命令（要開同名的檔案寫 ./pair）
+    if args.peek().is_some_and(|a| a == "pair") {
+        args.next();
+        parse_pair(&mut args, &mut out)?;
+        return Ok(out);
+    }
+    if args.peek().is_some_and(|a| a == "machines") {
+        args.next();
+        parse_machines(&mut args, &mut out)?;
         return Ok(out);
     }
     // `feditor install …`：同樣一律是子命令（要開叫 install 的檔案寫 ./install）
@@ -588,6 +649,90 @@ fn parse_uninstall(
 }
 
 /// `feditor install` 後面：`種類 檔案 [--name 名稱]`。沒有參數或 `-h`／`--help` 是顯示說明。
+/// `feditor pair` 後面：`位址 --code 配對碼 [--name 別名]`。沒有參數或 `-h`／`--help` 是顯示說明。
+fn parse_pair(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<(), String> {
+    let mut positional: Vec<String> = Vec::new();
+    let (mut code, mut name): (Option<String>, Option<String>) = (None, None);
+    let mut literal = false;
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy().into_owned();
+        if literal || !text.starts_with('-') || text == "-" {
+            positional.push(text);
+            continue;
+        }
+        if take_port(&text, args, out)? {
+            continue;
+        }
+        match text.as_str() {
+            "--" => literal = true,
+            "-h" | "--help" => {
+                out.help_for = Some(PAIR_USAGE);
+                return Ok(());
+            }
+            "--code" => {
+                code = Some(args.next().ok_or("pair 的 --code 後面要接配對碼")?.to_string_lossy().into_owned());
+            }
+            t if t.starts_with("--code=") => code = Some(t["--code=".len()..].to_owned()),
+            "--name" => {
+                name = Some(args.next().ok_or("pair 的 --name 後面要接名稱")?.to_string_lossy().into_owned());
+            }
+            t if t.starts_with("--name=") => name = Some(t["--name=".len()..].to_owned()),
+            t => return Err(format!("pair 不認得的選項：{t}")),
+        }
+    }
+    if positional.is_empty() && code.is_none() {
+        out.help_for = Some(PAIR_USAGE);
+        return Ok(());
+    }
+    let [host] = positional.as_slice() else {
+        return Err(if positional.is_empty() {
+            "pair 要接對方的位址（feditor pair 192.168.0.150 --code 配對碼）".to_owned()
+        } else {
+            format!("pair 只接一個位址，多了：{}", positional[1])
+        });
+    };
+    let code = code.ok_or("pair 要用 --code 給對方顯示的配對碼")?;
+    out.pair = Some(PairCmd {
+        host: host.clone(),
+        code,
+        name,
+    });
+    Ok(())
+}
+
+/// `feditor machines` 後面：`[list]`、`remove 名稱`、`rename 舊名稱 新名稱`。
+fn parse_machines(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    out: &mut Args,
+) -> Result<(), String> {
+    let mut words: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy().into_owned();
+        if text == "-h" || text == "--help" {
+            out.help_for = Some(MACHINES_USAGE);
+            return Ok(());
+        }
+        if take_port(&text, args, out)? {
+            continue;
+        }
+        words.push(text);
+    }
+    out.machines = Some(match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] | ["list"] => MachinesCmd::List,
+        ["remove", name] => MachinesCmd::Remove((*name).to_owned()),
+        ["rename", old, new] => MachinesCmd::Rename((*old).to_owned(), (*new).to_owned()),
+        ["remove"] | ["remove", ..] => return Err("machines remove 要接一個名稱".to_owned()),
+        ["rename", ..] => return Err("machines rename 要接舊名稱與新名稱".to_owned()),
+        [other, ..] => {
+            return Err(format!("machines 不認得的子命令：{other}（可用：list、remove、rename）"));
+        }
+    });
+    Ok(())
+}
+
 fn parse_install(
     args: &mut impl Iterator<Item = std::ffi::OsString>,
     out: &mut Args,
@@ -1266,20 +1411,51 @@ mod tests {
     }
 
     #[test]
-    fn host_and_secret_work_in_the_terminal_subcommands_in_any_position() {
-        let a = run(&["terminal", "send", "--host", "192.168.1.20:50000", "--secret", "AB-CD", "-t", "x", "hi"], &[]).unwrap();
+    fn host_works_in_the_terminal_subcommands_in_any_position_and_secret_is_gone() {
+        let a = run(&["terminal", "send", "--host", "192.168.1.20:50000", "-t", "x", "hi"], &[]).unwrap();
         assert_eq!(a.host.as_deref(), Some("192.168.1.20:50000"));
-        assert_eq!(a.secret.as_deref(), Some("AB-CD"));
         assert_eq!(a.send.unwrap().terminal.as_deref(), Some("x"));
-        let a = run(&["--host=pc2", "terminal", "list", "--secret=K"], &[]).unwrap();
-        assert_eq!((a.host.as_deref(), a.secret.as_deref()), (Some("pc2"), Some("K")));
+        let a = run(&["--host=pc2", "terminal", "list"], &[]).unwrap();
+        assert_eq!(a.host.as_deref(), Some("pc2"));
         assert!(a.send.unwrap().list);
         // 沒指定就是本機
-        let a = run(&["terminal", "list"], &[]).unwrap();
-        assert_eq!((a.host, a.secret), (None, None));
-        // 缺值
+        assert_eq!(run(&["terminal", "list"], &[]).unwrap().host, None);
+        // 缺值；金鑰已經拿掉（改用配對）
         assert!(run(&["terminal", "list", "--host"], &[]).is_err());
-        assert!(run(&["terminal", "list", "--secret"], &[]).is_err());
+        assert!(run(&["terminal", "list", "--secret", "K"], &[]).is_err());
+    }
+
+    #[test]
+    fn pair_takes_an_address_a_code_and_an_optional_name() {
+        let a = run(&["pair", "192.168.0.150", "--code", "AB-CD", "--name", "辦公室"], &[]).unwrap();
+        assert_eq!(
+            a.pair,
+            Some(PairCmd { host: "192.168.0.150".into(), code: "AB-CD".into(), name: Some("辦公室".into()) })
+        );
+        let a = run(&["pair", "--code=X", "pc:50123"], &[]).unwrap();
+        assert_eq!(a.pair, Some(PairCmd { host: "pc:50123".into(), code: "X".into(), name: None }));
+        assert_eq!(run(&["pair"], &[]).unwrap().help_for, Some(PAIR_USAGE));
+        assert_eq!(run(&["pair", "-h"], &[]).unwrap().help_for, Some(PAIR_USAGE));
+        assert!(run(&["pair", "192.168.0.150"], &[]).unwrap_err().contains("--code"));
+        assert!(run(&["pair", "--code", "X"], &[]).unwrap_err().contains("位址"));
+        assert!(run(&["pair", "a", "b", "--code", "X"], &[]).unwrap_err().contains("多了"));
+        assert!(run(&["pair", "a", "--code"], &[]).is_err());
+        assert!(run(&["pair", "a", "--bogus"], &[]).is_err());
+    }
+
+    #[test]
+    fn machines_lists_removes_and_renames() {
+        let cmd = |words: &[&str]| {
+            let mut v = vec!["machines"];
+            v.extend_from_slice(words);
+            run(&v, &[]).map(|a| a.machines)
+        };
+        assert_eq!(cmd(&[]), Ok(Some(MachinesCmd::List)));
+        assert_eq!(cmd(&["list"]), Ok(Some(MachinesCmd::List)));
+        assert_eq!(cmd(&["remove", "pc"]), Ok(Some(MachinesCmd::Remove("pc".into()))));
+        assert_eq!(cmd(&["rename", "a", "b"]), Ok(Some(MachinesCmd::Rename("a".into(), "b".into()))));
+        assert!(cmd(&["remove"]).is_err() && cmd(&["rename", "a"]).is_err() && cmd(&["bogus"]).is_err());
+        assert_eq!(run(&["machines", "--help"], &[]).unwrap().help_for, Some(MACHINES_USAGE));
     }
 
     #[test]

@@ -499,8 +499,9 @@ pub(crate) fn with_from_prefix(
     items
 }
 
-/// 區網來的內容前面加上來源的標示：`[from @192.168.1.5 to 審查 #5] `。來源是這個 FEditor 依連線的位址填的，
-/// 寄件端不能自己指定，所以收的人（常常是 AI 助理）看得出這段文字是從網路上來的。
+/// 區網來的內容前面加上來源的標示：`[from 機器A@192.168.1.5 to 審查 #5] `。名稱是配對時認定的、位址是連線的來源
+/// （都是這個 FEditor 填的，寄件端不能自己指定），所以收的人（常常是 AI 助理）看得出這段文字是從網路上哪台機器來的、
+/// 要回到哪裡。
 /// 接收端可以在設定面板「區網」頁關掉（`Settings::lan_prefix`；要把文字直接送給 shell 當指令時）。
 pub(crate) fn with_remote_prefix(
     items: &[crate::cli::SendItem],
@@ -509,7 +510,7 @@ pub(crate) fn with_remote_prefix(
     to_uid: u64,
 ) -> Vec<crate::cli::SendItem> {
     let mut items = items.to_vec();
-    let prefix = format!("[from @{remote} to {to_name} #{to_uid}] ");
+    let prefix = format!("[from {remote} to {to_name} #{to_uid}] ");
     match items.first_mut() {
         Some(crate::cli::SendItem::Text(text)) => text.insert_str(0, &prefix),
         _ => items.insert(0, crate::cli::SendItem::Text(prefix)),

@@ -71,23 +71,30 @@ feditor terminal new Review                          # just open a terminal
 feditor terminal new Server -d ~/code/app --text "cargo run" -e   # open it and run a command
 ```
 
-**Send to a FEditor on another machine in the LAN (experimental)**: `feditor terminal send|list|name --host ADDRESS` puts content into a terminal on another machine. **It is not encrypted and only suits a trusted LAN**; it is off by default and both sides must be set up:
+**Send to a FEditor on another machine in the LAN (experimental)**: `feditor terminal send|list|name --host ADDRESS` puts content into a terminal on another machine. **Machines must be paired first**: unpaired machines cannot message each other, even if one knows the other's address. **The content is not encrypted, so it only suits a trusted network** (Tailscale is encrypted itself); it is off by default.
 
 | Step | Where | How |
 |---|---|---|
-| 1 | The receiving machine | Tick "Allow LAN messages (experimental)" on the "LAN" page of the settings panel and note the **key** and the port (49800 by default) |
-| 2 | The sending machine | `feditor terminal send --host ADDRESS --secret KEY -t TERMINAL "text" -e` (the key can also be in the environment variable `FEDITOR_SECRET`) |
+| 1 | Both machines | Tick "Allow LAN messages (experimental)" on the "LAN" page of the settings panel; you can change "This machine's name" (the host name by default, told to the other side when pairing) |
+| 2 | The machine that will receive | Press "Add pairing" to show a **pairing code** (20 letters and digits, valid for 5 minutes, single use, at most 5 tries) |
+| 3 | The other machine | `feditor pair ADDRESS --code CODE [--name ALIAS]` (or fill in the address and code under "Pair with another machine" in the settings panel). `--name` is the name this machine gives to the other; without it the other's own name is used |
+| 4 | Either paired machine | `feditor terminal send --host ADDRESS -t TERMINAL "text" -e`; **both can message each other** and no key has to be typed any more |
 
 ```text
-feditor terminal list --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456
-feditor terminal send --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456 -t Review "look at src/main.rs" --paste -e
-                    ↓  "Review" over there receives: [from @192.168.1.5 to Review #5] look at src/main.rs
+feditor pair 192.168.0.150 --code ABCDE-FGHJK-LMNPQ-RSTUV --name Office
+feditor terminal list --host 192.168.0.150
+feditor terminal send --host 192.168.0.150 -t Review "look at src/main.rs" --paste -e
+                    ↓  "Review" over there receives: [from MachineA@192.168.0.5 to Review #5] look at src/main.rs
+feditor machines                          # list paired machines (name, id, time paired)
+feditor machines rename Office "Boss Mac"   # rename
+feditor machines remove Office              # remove (neither side can message the other afterwards; pair again)
 ```
 
-- While "Allow LAN messages" is on, anyone with the key can put text into **all** of this machine's terminals (there is no per-terminal switch), so keep the key like a password.
+- When pairing, each side remembers the other's **name and a key that belongs to this pair only** (in `lan_machines.conf` in the config folder, mode 0600). **No address is stored**, so every send names the address with `--host`. The new key is masked with the pairing code before it is sent, so someone sniffing the network cannot see it.
+- Received text is prefixed with its source by default (`[from MachineA@192.168.0.5 …]`): the name is the one settled at pairing and the address is the connection's source, so the sender cannot set them, and whoever receives it (an AI assistant in particular) can tell which machine it came from and where to answer (to reply, use `--host` with that address; when the sender's receiving port is not the default 49800 the prefix reads `MachineA@192.168.0.5:50123`). The receiver can untick "Prefix remote text with its source" on the "LAN" page of the settings panel to have the text delivered as is (for sending straight to a shell as commands; in PowerShell, for example, the prefix makes the command fail with a `ParserError` instead of running; once off the source can no longer be seen).
+- A paired machine can put text into **all** of this machine's terminals (there is no per-terminal switch), so pair only with machines you trust.
 - Only `send` (text and keys), `list` and `name` work; no opening files, installing, opening new terminals or `--from`.
-- Received text is prefixed with its source by default (`[from @SENDER-ADDRESS …]`), filled in by the receiver from the connection's address; the sender cannot set it. The receiver can untick "Prefix remote text with its source" on the "LAN" page of the settings panel to have the text delivered as is (for sending straight to a shell as commands; the source can no longer be seen). In PowerShell, for example, the `[from @… ]` prefix makes the command fail with a `ParserError` instead of running, so turn it off to send commands.
-- Only private ranges (10.x, 172.16–31.x, 192.168.x), `100.64.0.0/10` (used by VPNs such as Tailscale) and local connections are accepted; a wrong key is refused. For the design and limits see the [design proposal](docs/lan-messaging.en.md).
+- Only private ranges (10.x, 172.16–31.x, 192.168.x), `100.64.0.0/10` (used by VPNs such as Tailscale) and local connections are accepted. For the design and limits see the [design proposal](docs/lan-messaging.en.md).
 
 **Letting terminals talk to each other**: for example the Claude Code in terminal A hands a job to another Claude Code in terminal B, which reports back when done.
 

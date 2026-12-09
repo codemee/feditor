@@ -232,6 +232,9 @@ pub(crate) fn build_send_body(args: &SendArgs) -> String {
     if let Some(uid) = args.from_uid {
         message.push_str(&format!("from\t{uid}\n"));
     }
+    if let Some(port) = args.reply_port {
+        message.push_str(&format!("port\t{port}\n"));
+    }
     if args.lookup {
         message.push_str("lookup\n");
     }
@@ -766,6 +769,8 @@ pub(crate) fn parse_body<R: BufRead>(reader: &mut R) -> Option<Body> {
             send.as_mut()?.delay_ms = Some(rest.trim().parse().ok()?);
         } else if let Some(rest) = line.strip_prefix("to\t") {
             send.as_mut()?.terminal_id = Some(rest.trim().parse().ok()?);
+        } else if let Some(rest) = line.strip_prefix("port\t") {
+            send.as_mut()?.reply_port = Some(rest.trim().parse().ok()?);
         } else if line == "lookup" {
             send.as_mut()?.lookup = true;
         } else if line == "list" {

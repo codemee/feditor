@@ -22,6 +22,7 @@ mod ime_case;
 mod jump_list;
 mod language;
 mod lan;
+mod lan_machines;
 #[cfg(target_os = "macos")]
 mod mac_titlebar;
 #[cfg(target_os = "macos")]
@@ -935,8 +936,16 @@ enum Action {
     /// 區網訊息的總開關、埠、重新產生金鑰、要不要加來源標示（見 `lan.rs`）。
     SetLanEnabled(bool),
     SetLanPort(u16),
-    RegenLanSecret,
     SetLanPrefix(bool),
+    /// 這台在區網訊息裡的名稱。
+    SetLanName(String),
+    /// 區網訊息的配對：按「新增配對」產生配對碼、取消、移除或改名一台配對過的機器（識別碼）、
+    /// 和另一台配對（位址、配對碼、別名）。
+    LanNewPairing,
+    LanCancelPairing,
+    LanRemoveMachine(String),
+    LanRenameMachine(String, String),
+    LanPair(String, String, String),
     /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
     /// （skill 的索引，Agent 的索引或 `None`＝讓使用者挑資料夾，安裝或移除）。
     SkillInstall(usize, Option<usize>, bool),
@@ -1199,6 +1208,17 @@ struct App {
     /// 區網訊息的監聽（設定開著才有）與它收到的要求。
     lan_server: Option<lan::NetServer>,
     lan_rx: Option<std::sync::mpsc::Receiver<single_instance::Request>>,
+    /// 伺服器和畫面共用的狀態（配對碼、這台的名稱、通訊錄有沒有被配對改過）。
+    lan_state: Option<std::sync::Arc<lan::ServerState>>,
+    /// 通訊錄檔案的位置（測試會換成暫存的）與畫面上用的副本。
+    lan_book_path: Option<PathBuf>,
+    lan_book: lan_machines::Book,
+    /// 設定面板「配對到另一台」的輸入欄（位址、配對碼、別名），以及正在改名的那一台（識別碼、新名稱）。
+    lan_form: std::cell::RefCell<(String, String, String)>,
+    lan_rename: std::cell::RefCell<Option<(String, String)>>,
+    /// 背景配對的結果。
+    lan_pair_tx: std::sync::mpsc::Sender<Result<lan_machines::Machine, String>>,
+    lan_pair_rx: std::sync::mpsc::Receiver<Result<lan_machines::Machine, String>>,
     /// 讓選到的檔案類別預設用 FEditor 開啟（測試時換成不碰系統的替身）。
     assoc_backend:
         fn(&std::collections::BTreeSet<String>, bool) -> Result<file_assoc::Outcome, String>,
@@ -1270,6 +1290,7 @@ impl App {
         let dock = search_dock::SearchDock::from_settings(&settings);
         let mut folder = folder_search::FolderSearch::default();
         folder.split = settings.search_split;
+        let pair_channel = std::sync::mpsc::channel();
         let mut app = Self {
             doc: Document::new(),
             tabs: tabs::TabSet::new(),
@@ -1305,6 +1326,13 @@ impl App {
             desktop_backend: desktop_entry::apply,
             lan_server: None,
             lan_rx: None,
+            lan_state: None,
+            lan_book_path: lan_machines::Book::default_path(),
+            lan_book: lan_machines::Book::default(),
+            lan_form: Default::default(),
+            lan_rename: Default::default(),
+            lan_pair_tx: pair_channel.0,
+            lan_pair_rx: pair_channel.1,
             assoc_backend: file_assoc::apply,
             open_default_apps: file_assoc::open_default_apps_page,
             runtime: runtime_env::Resolver::default(),
@@ -2530,7 +2558,23 @@ impl App {
         }
     }
 
-    /// 讓區網訊息的監聽和設定一致：開著就監聽（沒有金鑰先產生一把），關了或埠改了就停掉重來。
+    /// 這台在區網訊息裡的名稱：設定裡有就用，沒有就是主機名稱。
+    fn lan_my_name(&self) -> String {
+        if self.settings.lan_name.is_empty() {
+            lan::default_machine_name()
+        } else {
+            self.settings.lan_name.clone()
+        }
+    }
+
+    /// 重讀通訊錄（畫面上顯示的那份）。
+    fn lan_reload_book(&mut self) {
+        if let Some(path) = &self.lan_book_path {
+            self.lan_book = lan_machines::Book::load_from(path);
+        }
+    }
+
+    /// 讓區網訊息的監聽和設定一致：開著就監聽（通訊錄沒有這台的識別碼先產生一個），關了或埠改了就停掉重來。
     /// 開不起來（埠被佔用…）就把設定關回去並顯示錯誤。
     fn sync_lan(&mut self, ctx: &egui::Context) {
         let port_changed = self
@@ -2540,25 +2584,42 @@ impl App {
         if !self.settings.lan_enabled || port_changed {
             self.lan_server = None;
             self.lan_rx = None;
+            self.lan_state = None;
         }
         if !self.settings.lan_enabled || self.lan_server.is_some() {
             return;
         }
-        if self.settings.lan_secret.is_empty() {
-            self.settings.lan_secret = lan::generate_secret();
+        let Some(path) = self.lan_book_path.clone() else {
+            self.push(LogKind::Error, t("找不到使用者設定目錄，區網訊息沒辦法開啟").to_owned());
+            self.settings.lan_enabled = false;
             self.mark_settings_dirty();
+            return;
+        };
+        // 識別碼：第一次用的時候產生，存進通訊錄
+        let mut book = lan_machines::Book::load_from(&path);
+        if book.self_id.is_empty() {
+            book.self_id = lan_machines::new_id();
+            if let Err(e) = book.save_to(&path) {
+                self.push(LogKind::Error, e);
+                self.settings.lan_enabled = false;
+                self.mark_settings_dirty();
+                return;
+            }
         }
+        self.lan_book = book;
+        let state = lan::ServerState::new(path, self.lan_my_name());
         let (tx, rx) = std::sync::mpsc::channel();
         let wake = ctx.clone();
         match lan::listen(
             self.settings.lan_port,
-            self.settings.lan_secret.clone(),
+            state.clone(),
             tx,
             std::sync::Arc::new(move || wake.request_repaint()),
         ) {
             Ok(server) => {
                 self.lan_server = Some(server);
                 self.lan_rx = Some(rx);
+                self.lan_state = Some(state);
             }
             Err(e) => {
                 self.push(LogKind::Error, e);
@@ -3638,16 +3699,65 @@ impl App {
                 self.mark_settings_dirty();
                 self.sync_lan(ctx);
             }
-            Action::RegenLanSecret => {
-                self.settings.lan_secret = lan::generate_secret();
-                self.mark_settings_dirty();
-                self.lan_server = None; // 舊金鑰立刻失效：重開監聽，用新的
-                self.lan_rx = None;
-                self.sync_lan(ctx);
-            }
             Action::SetLanPrefix(on) => {
                 self.settings.lan_prefix = on;
                 self.mark_settings_dirty();
+            }
+            Action::SetLanName(name) => {
+                // 空的就用主機名稱；不合格的名稱先不存（輸入到一半）
+                if name.trim().is_empty() || lan_machines::clean_name(&name).is_ok() {
+                    self.settings.lan_name = name.trim().to_owned();
+                    self.mark_settings_dirty();
+                    if let Some(state) = &self.lan_state {
+                        *state.name.lock().unwrap_or_else(|e| e.into_inner()) = self.lan_my_name();
+                    }
+                }
+            }
+            Action::LanNewPairing => {
+                if let Some(state) = &self.lan_state {
+                    *state.offer.lock().unwrap_or_else(|e| e.into_inner()) = Some(lan::Offer::new());
+                }
+            }
+            Action::LanCancelPairing => {
+                if let Some(state) = &self.lan_state {
+                    *state.offer.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+            }
+            Action::LanRemoveMachine(id) => {
+                if let Some(path) = self.lan_book_path.clone() {
+                    let mut book = lan_machines::Book::load_from(&path);
+                    book.machines.retain(|m| m.id != id);
+                    match book.save_to(&path) {
+                        Ok(()) => self.lan_book = book,
+                        Err(e) => self.push(LogKind::Error, e),
+                    }
+                }
+            }
+            Action::LanRenameMachine(id, new_name) => {
+                if let Some(path) = self.lan_book_path.clone() {
+                    let mut book = lan_machines::Book::load_from(&path);
+                    let result = book
+                        .find_by_id(&id)
+                        .map(|m| m.name.clone())
+                        .ok_or_else(|| t("沒有這台機器").to_owned())
+                        .and_then(|old| book.rename(&old, &new_name))
+                        .and_then(|()| book.save_to(&path));
+                    match result {
+                        Ok(()) => {
+                            self.lan_book = book;
+                            *self.lan_rename.borrow_mut() = None;
+                        }
+                        Err(e) => self.push(LogKind::Error, e),
+                    }
+                }
+            }
+            Action::LanPair(host, code, alias) => {
+                let (tx, wake) = (self.lan_pair_tx.clone(), ctx.clone());
+                let alias = (!alias.trim().is_empty()).then(|| alias.trim().to_owned());
+                lan::pair_in_background(host, code, alias, self.lan_my_name(), move |result| {
+                    let _ = tx.send(result);
+                    wake.request_repaint();
+                });
             }
             Action::SkillInstall(skill, agent, install) => self.skill_install(skill, agent, install),
             Action::SetShellMenu(on) => {
@@ -6285,16 +6395,15 @@ impl App {
             });
         }
         if tab == LAN_TAB {
-            // ── 區網：讓另一台機器把文字送進這台的終端機（實驗，見 docs/lan-messaging.md）──
+            // ── 區網：讓配對過的機器把文字送進這台的終端機（實驗，見 docs/lan-messaging.md）──
             group_title(ui, t("區網"));
             settings_grid(ui, "settings_lan", |ui| {
-                // 區網訊息（實驗）：另一台機器可以把文字送進這台所有的終端機；沒有加密
                 form_row_tall(ui, t("區網訊息"), |ui| {
                     let mut on = self.settings.lan_enabled;
                     let response = ui
                         .checkbox(&mut on, t("允許區網訊息（實驗）"))
                         .on_hover_text(t(
-                            "讓區網上另一台機器用 feditor terminal send --host 把文字送進這台機器的終端機。預設關閉；開啟後，拿到下面金鑰的人可以送進這台所有的終端機",
+                            "讓區網上配對過的機器用 feditor terminal send --host 把文字送進這台機器的終端機。預設關閉；開啟後，配對過的機器可以送進這台所有的終端機",
                         ));
                     if response.changed() {
                         action = Some(Action::SetLanEnabled(on));
@@ -6302,7 +6411,7 @@ impl App {
                     if self.settings.lan_enabled {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
-                            t("沒有加密：只在信任的區網使用。拿到金鑰的人可以把文字送進這台所有的終端機，等於能在這裡執行指令；金鑰要像密碼一樣保管。"),
+                            t("沒有加密：只在信任的網路使用（Tailscale 本身是加密的）。配對過的機器可以把文字送進這台所有的終端機，等於能在這裡執行指令。"),
                         );
                         ui.horizontal(|ui| {
                             ui.label(t("埠"));
@@ -6315,34 +6424,135 @@ impl App {
                             }
                         });
                         ui.horizontal(|ui| {
-                            ui.label(t("金鑰"));
-                            let secret = lan::format_secret(&self.settings.lan_secret);
-                            ui.monospace(&secret);
-                            if ui.button(t("複製")).clicked() {
-                                ui.ctx().copy_text(secret);
-                            }
+                            ui.label(t("這台的名稱"));
+                            let mut name = if self.settings.lan_name.is_empty() {
+                                lan::default_machine_name()
+                            } else {
+                                self.settings.lan_name.clone()
+                            };
                             if ui
-                                .button(t("重新產生"))
-                                .on_hover_text(t("舊金鑰立刻失效，已經用舊金鑰的機器要換新的"))
-                                .clicked()
+                                .add(egui::TextEdit::singleline(&mut name).desired_width(160.0))
+                                .on_hover_text(t("配對時告訴對方的名稱，也是對方收到的來源前綴上的名稱；預設是主機名稱"))
+                                .changed()
                             {
-                                action = Some(Action::RegenLanSecret);
+                                action = Some(Action::SetLanName(name));
                             }
                         });
                         let mut label = self.settings.lan_prefix;
                         if ui
                             .checkbox(&mut label, t("在遠端文字前面加上來源標示"))
                             .on_hover_text(t(
-                                "遠端送來的文字前面加上 [from @來源位址 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的。要把文字直接當指令送給 shell 時可以關掉，但關掉之後就看不出來源了",
+                                "遠端送來的文字前面加上 [from 機器名@來源位址 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的、要回到哪裡。要把文字直接當指令送給 shell 時可以關掉，但關掉之後就看不出來源了",
                             ))
                             .changed()
                         {
                             action = Some(Action::SetLanPrefix(label));
                         }
-                        ui.label(t("另一台機器："));
-                        ui.monospace("feditor terminal send --host 這台的位址 --secret 金鑰 -t 終端機 \"文字\" -e");
                     }
                 });
+                if self.settings.lan_enabled {
+                    // 讓另一台連過來配對：產生一次性的配對碼
+                    form_row_tall(ui, t("讓另一台配對"), |ui| {
+                        let offer = self.lan_state.as_ref().and_then(|s| {
+                            s.offer
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .as_ref()
+                                .map(|o| (o.code().to_owned(), o.remaining()))
+                        });
+                        match offer {
+                            Some((code, remaining)) if remaining > std::time::Duration::ZERO => {
+                                ui.horizontal(|ui| {
+                                    ui.monospace(lan::format_secret(&code));
+                                    if ui.button(t("複製")).clicked() {
+                                        ui.ctx().copy_text(lan::format_secret(&code));
+                                    }
+                                    if ui.button(t("取消")).clicked() {
+                                        action = Some(Action::LanCancelPairing);
+                                    }
+                                });
+                                ui.label(tf!(
+                                    "在另一台執行：feditor pair 這台的位址 --code 上面這串（還剩 {} 秒，只能用一次）",
+                                    remaining.as_secs()
+                                ));
+                                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                            }
+                            _ => {
+                                if ui
+                                    .button(t("新增配對"))
+                                    .on_hover_text(t("產生一組一次性的配對碼（5 分鐘內有效），讓另一台機器用 feditor pair 連過來配對"))
+                                    .clicked()
+                                {
+                                    action = Some(Action::LanNewPairing);
+                                }
+                            }
+                        }
+                    });
+                    // 連到另一台去配對
+                    form_row_tall(ui, t("配對到另一台"), |ui| {
+                        let mut form = self.lan_form.borrow_mut();
+                        ui.horizontal(|ui| {
+                            ui.label(t("位址"));
+                            ui.add(egui::TextEdit::singleline(&mut form.0).desired_width(150.0).hint_text("192.168.0.150"));
+                            ui.label(t("配對碼"));
+                            ui.add(egui::TextEdit::singleline(&mut form.1).desired_width(220.0));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(t("替它取的名稱"));
+                            ui.add(egui::TextEdit::singleline(&mut form.2).desired_width(150.0).hint_text(t("留空就用對方的名稱")));
+                            let ready = !form.0.trim().is_empty() && !form.1.trim().is_empty();
+                            if ui.add_enabled(ready, egui::Button::new(t("配對"))).clicked() {
+                                action = Some(Action::LanPair(
+                                    form.0.trim().to_owned(),
+                                    form.1.clone(),
+                                    form.2.clone(),
+                                ));
+                            }
+                        });
+                    });
+                    // 已配對的機器
+                    form_row_tall(ui, t("已配對的機器"), |ui| {
+                        if self.lan_book.machines.is_empty() {
+                            ui.label(t("還沒有配對的機器"));
+                        }
+                        for m in &self.lan_book.machines {
+                            let renaming = self
+                                .lan_rename
+                                .borrow()
+                                .as_ref()
+                                .filter(|(id, _)| *id == m.id)
+                                .map(|(_, text)| text.clone());
+                            ui.horizontal(|ui| match renaming {
+                                Some(mut text) => {
+                                    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(150.0));
+                                    if r.changed() {
+                                        *self.lan_rename.borrow_mut() = Some((m.id.clone(), text.clone()));
+                                    }
+                                    if ui.button(t("確定")).clicked() {
+                                        action = Some(Action::LanRenameMachine(m.id.clone(), text));
+                                    }
+                                    if ui.button(t("取消")).clicked() {
+                                        *self.lan_rename.borrow_mut() = None;
+                                    }
+                                }
+                                None => {
+                                    ui.label(&m.name)
+                                        .on_hover_text(tf!("識別碼 {}", m.id));
+                                    if ui.button(t("改名")).clicked() {
+                                        *self.lan_rename.borrow_mut() = Some((m.id.clone(), m.name.clone()));
+                                    }
+                                    if ui
+                                        .button(t("移除"))
+                                        .on_hover_text(t("移除後，這台和它都不能再送訊息給對方，要重新配對"))
+                                        .clicked()
+                                    {
+                                        action = Some(Action::LanRemoveMachine(m.id.clone()));
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
             });
         }
         if tab == ABOUT_TAB {
@@ -7503,7 +7713,29 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
-        // 區網上另一台機器送來的（`lan.rs` 已經驗證過金鑰、只放行 send／list／name）
+        // 配對：背景配對的結果；接收端有人配對成功、或命令列改了通訊錄，就重讀
+        while let Ok(result) = self.lan_pair_rx.try_recv() {
+            match result {
+                Ok(machine) => {
+                    self.lan_reload_book();
+                    self.show_notice(
+                        t("配對成功"),
+                        tf!("已和「{}」配對。之後可以用 feditor terminal send --host 位址 -t 終端機 \"文字\" -e 傳訊息給它。", machine.name),
+                    );
+                    *self.lan_form.borrow_mut() = Default::default();
+                }
+                Err(e) => self.show_notice(t("配對失敗"), e),
+            }
+        }
+        if self
+            .lan_state
+            .as_ref()
+            .is_some_and(|s| s.changed.swap(false, std::sync::atomic::Ordering::SeqCst))
+        {
+            self.lan_reload_book();
+            self.push(LogKind::Info, t("有一台機器和這台配對成功了").to_owned());
+        }
+        // 區網上另一台機器送來的（`lan.rs` 已經驗證過配對、只放行 send／list／name）
         if let Some(rx) = &self.lan_rx {
             while let Ok(mut req) = rx.try_recv() {
                 if let Some(send) = req.send.take() {
@@ -11836,7 +12068,7 @@ mod tests {
                 from_uid: None,
                 lookup: false,
                 list,
-                remote: Some("192.168.1.5".to_owned()),
+                remote: Some("機器B@192.168.1.5".to_owned()),
                 reply,
             }
         };
@@ -11857,7 +12089,7 @@ mod tests {
         assert_eq!(app.handle_send(&request(Some("審查"), false)), Ok(String::new()));
         assert_eq!(
             pending(&mut app, "審查"),
-            format!("[from @192.168.1.5 to 審查 #{uid}] hi"),
+            format!("[from 機器B@192.168.1.5 to 審查 #{uid}] hi"),
             "要標出來源與收件者"
         );
         assert_eq!(pending(&mut app, "伺服器"), "", "沒指定的不會收到");
@@ -11865,7 +12097,7 @@ mod tests {
         assert_eq!(
             pending(&mut app, "伺服器"),
             format!(
-                "[from @192.168.1.5 to 伺服器 #{}] hi",
+                "[from 機器B@192.168.1.5 to 伺服器 #{}] hi",
                 app.all_terminals_mut().into_iter().find(|t| t.name() == "伺服器").unwrap().uid()
             )
         );
@@ -11888,19 +12120,55 @@ mod tests {
     }
 
     #[test]
-    fn the_lan_switch_starts_and_stops_the_listener_and_a_new_secret_replaces_the_old() {
+    fn the_lan_switch_pairing_and_the_machine_list_work_through_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lan_machines.conf");
         let mut app = App::new(None, Settings::default());
+        app.lan_book_path = Some(path.clone()); // 不碰真正的通訊錄
         let ctx = egui::Context::default();
         app.settings.lan_port = 50000 + (std::process::id() % 5000) as u16;
+        app.settings.lan_name = "測試機".to_owned();
         app.handle(Action::SetLanEnabled(true), &ctx);
-        assert!(app.settings.lan_enabled && app.lan_server.is_some());
-        let first = app.settings.lan_secret.clone();
-        assert_eq!(first.len(), 20, "第一次開啟要產生金鑰");
-        app.handle(Action::RegenLanSecret, &ctx);
-        assert_ne!(app.settings.lan_secret, first);
-        assert!(app.lan_server.is_some(), "換金鑰後重新監聽");
+        assert!(app.settings.lan_enabled && app.lan_server.is_some() && app.lan_state.is_some());
+        let state = app.lan_state.clone().unwrap();
+        assert_eq!(*state.name.lock().unwrap(), "測試機");
+        let id = lan_machines::Book::load_from(&path).self_id;
+        assert_eq!(id.len(), 16, "第一次開啟要產生這台的識別碼並存起來");
+        // 改名會更新給對方看的名稱，不合格的名稱先不存
+        app.handle(Action::SetLanName("辦公室".to_owned()), &ctx);
+        assert_eq!(*state.name.lock().unwrap(), "辦公室");
+        app.handle(Action::SetLanName("a\tb".to_owned()), &ctx);
+        assert_eq!(app.settings.lan_name, "辦公室");
+        // 新增配對 / 取消
+        assert!(state.offer.lock().unwrap().is_none());
+        app.handle(Action::LanNewPairing, &ctx);
+        assert!(state.offer.lock().unwrap().is_some());
+        app.handle(Action::LanCancelPairing, &ctx);
+        assert!(state.offer.lock().unwrap().is_none());
+        // 通訊錄：移除、改名
+        let mut book = lan_machines::Book::load_from(&path);
+        for (id, name) in [("m1", "mac"), ("m2", "pc")] {
+            book.upsert(lan_machines::Machine { id: id.into(), name: name.into(), secret: "S1".into(), paired_at: 1 });
+        }
+        book.save_to(&path).unwrap();
+        app.lan_reload_book();
+        app.handle(Action::LanRenameMachine("m1".into(), "蘋果".into()), &ctx);
+        assert_eq!(lan_machines::Book::load_from(&path).find_by_id("m1").unwrap().name, "蘋果");
+        let before = app.log.len();
+        app.handle(Action::LanRenameMachine("m1".into(), "pc".into()), &ctx); // 名稱衝突
+        assert!(app.log.len() > before, "要顯示錯誤");
+        assert_eq!(lan_machines::Book::load_from(&path).find_by_id("m1").unwrap().name, "蘋果");
+        app.handle(Action::LanRemoveMachine("m2".into()), &ctx);
+        let after = lan_machines::Book::load_from(&path);
+        assert!(after.find_by_id("m2").is_none() && after.find_by_id("m1").is_some());
+        assert_eq!(app.lan_book.machines.len(), 1, "畫面上的副本也要更新");
+        assert_eq!(after.self_id, id, "識別碼不能被動到");
+        // 改埠會重新監聽，關閉就停掉
+        let old_port = app.lan_server.as_ref().unwrap().port();
+        app.handle(Action::SetLanPort(old_port + 1), &ctx);
+        assert_eq!(app.lan_server.as_ref().map(|s| s.port()), Some(old_port + 1));
         app.handle(Action::SetLanEnabled(false), &ctx);
-        assert!(!app.settings.lan_enabled && app.lan_server.is_none() && app.lan_rx.is_none());
+        assert!(!app.settings.lan_enabled && app.lan_server.is_none() && app.lan_rx.is_none() && app.lan_state.is_none());
     }
 
     #[test]
@@ -12319,6 +12587,55 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // `feditor pair 位址 --code 配對碼`：和區網上另一台機器配對，結果印出來就結束
+    if let Some(cmd) = &args.pair {
+        let settings = Settings::load();
+        let my_name = if settings.lan_name.is_empty() {
+            lan::default_machine_name()
+        } else {
+            settings.lan_name.clone()
+        };
+        match lan::pair(&cmd.host, &cmd.code, cmd.name.as_deref(), &my_name) {
+            Ok(machine) => cli_print(
+                false,
+                &format!("已和「{}」配對（識別碼 {}）\n", machine.name, machine.id),
+            ),
+            Err(e) => {
+                cli_print(true, &format!("feditor pair: {e}\n"));
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `feditor machines …`：列出、移除、改名配對過的機器（直接讀寫通訊錄檔案，FEditor 開著也可以）
+    if let Some(cmd) = &args.machines {
+        let Some(path) = lan_machines::Book::default_path() else {
+            cli_print(true, "feditor machines: 找不到使用者設定目錄\n");
+            std::process::exit(1);
+        };
+        let mut book = lan_machines::Book::load_from(&path);
+        let result = match cmd {
+            cli::MachinesCmd::List => {
+                for m in &book.machines {
+                    cli_print(false, &format!("{}\t{}\t{}\n", m.name, m.id, m.paired_at));
+                }
+                Ok(())
+            }
+            cli::MachinesCmd::Remove(name) => {
+                if book.remove(name) {
+                    book.save_to(&path)
+                } else {
+                    Err(format!("沒有配對過叫「{name}」的機器"))
+                }
+            }
+            cli::MachinesCmd::Rename(old, new) => book.rename(old, new).and_then(|()| book.save_to(&path)),
+        };
+        if let Err(e) = result {
+            cli_print(true, &format!("feditor machines: {e}\n"));
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     // `feditor terminal …`：把要求（送文字按鍵、開新終端機、查名稱、列清單）交給執行中的 FEditor 就結束，不開視窗
     if let Some(mut send) = args.send {
         let what = if send.lookup {
@@ -12348,14 +12665,11 @@ fn main() -> eframe::Result {
                 )
             })
             .and_then(|()| match &args.host {
-                // 區網上另一台機器（見 lan.rs）：金鑰來自 --secret 或環境變數 FEDITOR_SECRET
+                // 區網上另一台機器（見 lan.rs）：要先配對過；這台自己開著區網訊息的話，把接收的埠告訴對方（來源前綴用）
                 Some(host) => {
-                    let secret = args
-                        .secret
-                        .clone()
-                        .or_else(|| std::env::var("FEDITOR_SECRET").ok())
-                        .unwrap_or_default();
-                    lan::send_remote(host, &secret, &send)
+                    let settings = Settings::load();
+                    let reply_port = settings.lan_enabled.then_some(settings.lan_port);
+                    lan::send_remote(host, &send, reply_port)
                 }
                 None => single_instance::send(&send),
             });

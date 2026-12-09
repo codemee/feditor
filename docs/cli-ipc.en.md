@@ -94,27 +94,41 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 
 **Compatibility**: the `send` family starts with `FEDITOR3`, so an old version that does not know it drops the request as stray data and the client knows the other side is too old. The newer lines (`to`, `from`, `new`, `lookup`) are ignored by old versions, but an old version **still sends the content as usual**, so the receiver must be a new version when you rely on the new features.
 
-### LAN connections (`FEDITOR4`, experimental)
+### LAN connections (`FEDITOR4`, `PAIR`, experimental)
 
 A second entrance (`ui/src/lan.rs`) that exists only when "Allow LAN messages" is ticked in the settings panel; it is **off by default**. How it differs from the local socket:
 
 ```
-server → CHALLENGE <32 hex characters of a random value>      sent right on connect
-client → FEDITOR4 <hex of the HMAC>                            HMAC-SHA256(key, random value + "\n" + whole request)
-client → send⇥… / text⇥… / key⇥… / list / to⇥…               same as the local send family, up to the blank line
+server → CHALLENGE <32 hex characters of a random value> <server id>    sent right on connect
+client → FEDITOR4 <client id> <hex of the HMAC>                         HMAC-SHA256(this pair's key, random value ‖ whole request)
+client → send⇥… / text⇥… / key⇥… / list / to⇥… / port⇥…               same as the local send family, up to the blank line
 server → OK / OK⇥info / ERR⇥reason
 ```
 
 | Item | How |
 |---|---|
-| Authentication | A shared key (20 letters and digits); the MAC is bound to the random value and the whole request, so it cannot be replayed (every connection gets a new value) and a modified body fails; compared in constant time, and a failure waits one second before replying |
-| What passes | An **allow list**: only `send` (text, keys, `paste`, `delay`, `-t NAME` or a `to` id), `list` and `lookup`. `open`, `wait`, `install`, `uninstall`, `new` and `from` get `ERR` |
-| Source | The receiver fills `SendRequest.remote` from the connection's address and by default prefixes the content with `[from @ADDRESS to NAME #id] `; the sender cannot set it; the receiver's `lan_prefix` setting ("LAN" page) turns the prefix off and the text goes in as is |
+| Pairing | Unpaired machines cannot send. Each pair of machines has a key that belongs to them only, kept in the address book `lan_machines.conf` (id, name, key; **no address**); after connecting, the client looks up the key by the id the server announced in `CHALLENGE` and stops before anything is sent when there is none; the server looks up the key by the client's id and answers `ERR⇥沒有配對` when there is none |
+| Authentication | The MAC is bound to the random value and the whole request, so it cannot be replayed (every connection gets a new value) and a modified body fails; compared in constant time, and a failure waits one second before replying |
+| What passes | An **allow list**: only `send` (text, keys, `paste`, `delay`, `-t NAME` or a `to` id), `list`, `lookup` and `port` (the port on which the sender receives). `open`, `wait`, `install`, `uninstall`, `new` and `from` get `ERR` |
+| Source | The receiver fills `SendRequest.remote` with the name settled at pairing plus the connection's source address, for example `MachineA@192.168.0.5` (with `:PORT` added when the sender's receiving port is not the default 49800); by default the content is prefixed with `[from MachineA@192.168.0.5 to NAME #id] `, which the sender cannot set; the receiver's `lan_prefix` setting ("LAN" page) turns the prefix off and the text goes in as is |
 | Terminals | While the master switch is on, all of this machine's terminals are visible and reachable (`App::handle_remote_send`); there is no per-terminal switch |
 | Connection limits | Only private ranges (10/8, 172.16/12, 192.168/16), `100.64.0.0/10` (VPNs such as Tailscale), link-local and local addresses; at most 8 concurrent connections; at most 1 MB per request, 32 KB per line, 2000 lines |
-| Encryption | **None.** Noise comes in phase 2; for now it only suits a trusted LAN |
+| Encryption | **None.** The content is plain text on the network, so it only suits a trusted network (Tailscale is encrypted itself) |
 
-The client is `feditor terminal send|list|name --host ADDRESS[:PORT] --secret KEY` (the key can also be in the environment variable `FEDITOR_SECRET`, default port 49800), `lan::send_remote`. The `FEDITOR2` / `FEDITOR3` handshake exists only on the local socket; the LAN version ignores user names. For the design and what is not done yet see the [design proposal](lan-messaging.en.md).
+**Pairing** (`PAIR`, no content is sent):
+
+```
+server → CHALLENGE <random value> <server id>
+client → PAIR <client id> <hex of the client name> <HMAC(pairing code, random value, "pair", id, name)>
+server → OK⇥<server id> <hex of the server name> <new key XOR keystream> <HMAC(pairing code, random value, "r", …)>
+```
+
+- The **pairing code** is a one-time password created only when the receiver presses "Add pairing": 20 letters and digits (about 100 bits), 5 minutes, at most 5 tries, void after one use, kept in memory only.
+- **The new key never appears on the network**: it is masked (XOR) with a keystream derived by `HMAC(pairing code, random value, "k", client id)`; the reply also carries a MAC that only someone who knows the code can compute, and the client verifies it before unmasking the key, so a forged reply is useless. The code has to be long (6 digits are not enough) or captured packets could be tried offline.
+- After a successful pairing each side writes the other (id, name, new key) into its own address book; a name taken by another machine gets `-2`, `-3` automatically. Pairing again with the same id overwrites (re-pairing).
+- The address book is re-read for every connection, so `feditor machines remove` takes effect at once.
+
+The clients are `feditor terminal send|list|name --host ADDRESS[:PORT]` (default port 49800, `lan::send_remote`) and `feditor pair ADDRESS --code CODE` (`lan::pair`). The `FEDITOR2` / `FEDITOR3` handshake exists only on the local socket; the LAN version ignores user names. For the design and what is not done yet see the [design proposal](lan-messaging.en.md).
 
 ## 4. The life of one request
 
