@@ -16,14 +16,7 @@ Download the archive for your platform from [Releases](https://github.com/codeme
 
 - **Windows**: download `feditor-windows-x64.exe` and run it (a single file: no installation and nothing to unzip).
 - **macOS** (Apple Silicon): download `feditor-macos.dmg`, open it, and drag `FEditor.app` onto the "Applications" shortcut next to it. It is not notarized, so the first time you open it, right-click it in Finder and choose "Open", or run `xattr -dr com.apple.quarantine FEditor.app`.
-- **Linux**: download `feditor-linux-x64.tar.gz` (`feditor-linux-arm64.tar.gz` on ARM machines) and unpack it into a `feditor/` folder; you can run `./feditor/feditor` right away. To get the icon in the application menu, taskbar and file manager, run `./feditor/install.sh` once:
-
-  | Action | Command |
-  |---|---|
-  | Install (menu entry, icon) | `./feditor/install.sh` (uses the `feditor` in the same folder; or give a path: `./feditor/install.sh ~/.local/bin/feditor`) |
-  | Remove | `./feditor/install.sh --uninstall [path to executable]` |
-
-  An executable (ELF) cannot embed an icon, so the icon comes from `~/.local/share/applications/feditor.desktop` and `~/.local/share/icons/`; the icon of the executable in the file manager is set with `gio` (supported by GNOME Files, Nemo, Caja and similar). After overwriting or rebuilding the executable, run `install.sh` again.
+- **Linux**: download `feditor-linux-x64.tar.gz` (`feditor-linux-arm64.tar.gz` on ARM machines), unpack it and run `./feditor`; it can live anywhere. To get the icon in the application menu, taskbar and file manager, open the "Interface" page of the settings panel and tick **Desktop integration → Add to the application menu**; untick it to remove. If you move FEditor later, the menu entry's path is updated on the next start.
 
 You can also open files from the command line (`feditor path/to/file`; when the file does not exist yet, a blank document opens with the tab named after it and marked unsaved, and the file is created when you save) or drag files from the file manager into the window (several at once, one tab each). Dropping a **folder** shows the "Open file" dialog starting in that folder. Dropping files or folders onto a **terminal** pastes their paths at the cursor instead (several are separated by spaces; a path with spaces or special characters is quoted by that shell's rules) and does not open tabs. See the [changelog](CHANGELOG.en.md) for what changed in each version.
 
@@ -158,7 +151,7 @@ Operations are driven by **toolbar buttons**; there are no menus. Buttons show o
   ![The toolbar in a narrow window](docs/images/titlebar-narrow.png)
 
 - The taskbar and Alt+Tab still show "file name - FEditor"; the version number is on the "About" page of the settings panel.
-- macOS keeps the system red/yellow/green buttons, with the toolbar on a transparent title bar and room left for the buttons; see [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md). Linux still uses the system title bar for now. For the Windows details see [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md).
+- macOS keeps the system red/yellow/green buttons, with the toolbar on a transparent title bar and room left for the buttons; see [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md). Linux, like Windows, drops the system title bar and lets the toolbar double as one: three buttons (minimize, maximize, close) on the right, and the edges and corners of the window can be dragged to resize. For the Windows details see [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md).
 
 The left of the status bar shows the file path; the right shows this file's format settings: **language** (syntax highlighting), **encoding** (with BOM), **line ending**, and **reload** (re-read the file with a chosen encoding when auto-detection got it wrong), plus the caret position "Line X, Col Y" (whether a full-width character counts as 1 or 2 columns is a setting). Above the status bar is the **output panel** for messages about opened files, warnings, errors and macro output; it is collapsed to one line by default and pops open temporarily when an error appears.
 

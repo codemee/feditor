@@ -12,7 +12,7 @@ macOS 版讓**主工具列和系統標題列合而為一**，風格和 VSCode �
 |---|---|---|---|
 | macOS | 系統標題列透明，工具列疊在上面（本文件） | 系統原生紅黃綠 | 系統處理 |
 | Windows | 自繪（見 [windows-titlebar.md](windows-titlebar.md)） | 自繪 | 自己攔 `WM_NCHITTEST` |
-| Linux | 系統原生 | 系統原生 | 系統處理 |
+| Linux | 自繪（見 [windows-titlebar.md](windows-titlebar.md)） | — | 自己處理 |
 
 ## 整體做法
 

@@ -1006,6 +1006,22 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("關於", "About"),
     ("應用程式", "Application"),
     ("加入 feditor 指令", "Add the feditor command"),
+    ("桌面整合", "Desktop integration"),
+    ("加入應用程式選單", "Add to the application menu"),
+    (
+        "在應用程式選單加入 FEditor（含圖示），並設定檔案管理員裡執行檔的圖示；位置跟著目前的執行檔，搬動後下次啟動自動更新；取消勾選就移除",
+        "Add FEditor (with its icon) to the application menu and set the executable's icon in the file manager; it follows the current executable and is updated on the next start after you move it; untick to remove",
+    ),
+    ("已加入桌面整合", "Desktop integration added"),
+    (
+        "已把 FEditor 加進應用程式選單，並設定檔案管理員裡執行檔的圖示。\n\n之後搬動 FEditor 的位置，下次啟動時會自動更新；如果檔案管理員的圖示沒有馬上出現，重新整理視窗即可。",
+        "FEditor was added to the application menu and the executable's icon in the file manager was set.\n\nIf you move FEditor later, the entry is updated on the next start; if the icon does not show in the file manager right away, refresh its window.",
+    ),
+    ("無法更新桌面整合：{}", "Cannot update the desktop integration: {}"),
+    (
+        "執行檔路徑含有換行，無法寫進 .desktop：{}",
+        "The executable path contains a line break and cannot be written to the .desktop file: {}",
+    ),
     (
         "在 ~/.local/bin 建立 feditor 指令，之後可以在終端機輸入 feditor 檔案 開啟；取消勾選就移除（需要把 ~/.local/bin 加入 PATH）",
         "Creates a feditor command in ~/.local/bin so you can type feditor followed by a file name in the terminal; untick to remove it (~/.local/bin must be in your PATH)",

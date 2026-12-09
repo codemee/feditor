@@ -225,6 +225,8 @@ pub struct Settings {
     pub shell_menu: bool,
     /// 在 `~/.local/bin` 加入 `feditor` 指令（macOS、Linux）。
     pub cli_command: bool,
+    /// 在應用程式選單加入 FEditor 的 `.desktop` 與圖示（Linux）。
+    pub desktop_entry: bool,
     /// 雙按檔案時，讓選到的類別（[`Settings::file_assoc_groups`]）預設用 FEditor 開啟。
     pub file_assoc: bool,
     /// 要讓 FEditor 接手的檔案類別（`file_assoc::GROUPS` 的 `key`）；預設是程式碼與設定檔。
@@ -287,6 +289,7 @@ impl Default for Settings {
             auto_indent: true,
             shell_menu: false,
             cli_command: false,
+            desktop_entry: false,
             file_assoc: false,
             file_assoc_groups: crate::file_assoc::default_groups(),
             search_dock_edge: crate::search_dock::DockEdge::Right,
@@ -462,6 +465,11 @@ impl Settings {
                         settings.shell_menu = on;
                     }
                 }
+                "desktop_entry" => {
+                    if let Some(on) = parse_bool(value) {
+                        settings.desktop_entry = on;
+                    }
+                }
                 "cli_command" => {
                     if let Some(on) = parse_bool(value) {
                         settings.cli_command = on;
@@ -626,6 +634,7 @@ impl Settings {
         text.push_str(&format!("auto_indent = {}\n", self.auto_indent));
         text.push_str(&format!("shell_menu = {}\n", self.shell_menu));
         text.push_str(&format!("cli_command = {}\n", self.cli_command));
+        text.push_str(&format!("desktop_entry = {}\n", self.desktop_entry));
         text.push_str(&format!("file_assoc = {}\n", self.file_assoc));
         let groups: Vec<&str> = self.file_assoc_groups.iter().map(String::as_str).collect();
         text.push_str(&format!("file_assoc_groups = {}\n", groups.join(",")));
@@ -1200,6 +1209,15 @@ mod tests {
             back.runtime_choices.len() == 1,
             "含等號的資料夾不寫進設定檔"
         );
+    }
+
+    #[test]
+    fn the_desktop_entry_switch_is_off_by_default_and_round_trips() {
+        assert!(!Settings::default().desktop_entry);
+        assert!(Settings::parse("desktop_entry = true").desktop_entry);
+        let mut s = Settings::default();
+        s.desktop_entry = true;
+        assert!(Settings::parse(&s.to_text()).desktop_entry);
     }
 
     #[test]

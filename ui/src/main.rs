@@ -7,6 +7,7 @@
 mod cli;
 mod agent_skill;
 mod cli_command;
+mod desktop_entry;
 mod conpty;
 mod document;
 mod editor;
@@ -44,6 +45,8 @@ mod search_dock;
 mod session;
 mod settings;
 mod shell_integration;
+#[cfg(target_os = "linux")]
+mod system_theme;
 mod shortcuts;
 mod single_instance;
 mod syntax;
@@ -924,6 +927,7 @@ enum Action {
     SetShellMenu(bool),
     /// 在 `~/.local/bin` 加入或移除 `feditor` 指令。
     SetCliCommand(bool),
+    SetDesktopEntry(bool),
     /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
     /// （skill 的索引，Agent 的索引或 `None`＝讓使用者挑資料夾，安裝或移除）。
     SkillInstall(usize, Option<usize>, bool),
@@ -1182,6 +1186,7 @@ struct App {
     shell_menu_backend: fn(bool, &shell_integration::Labels) -> Result<(), String>,
     /// 在 `~/.local/bin` 加入／移除 `feditor` 指令（測試時換成不碰系統的替身）。
     cli_backend: fn(bool) -> Result<(), String>,
+    desktop_backend: fn(bool) -> Result<(), String>,
     /// 讓選到的檔案類別預設用 FEditor 開啟（測試時換成不碰系統的替身）。
     assoc_backend:
         fn(&std::collections::BTreeSet<String>, bool) -> Result<file_assoc::Outcome, String>,
@@ -1285,6 +1290,7 @@ impl App {
             waiters: Vec::new(),
             shell_menu_backend: apply_shell_menu,
             cli_backend: cli_command::apply,
+            desktop_backend: desktop_entry::apply,
             assoc_backend: file_assoc::apply,
             open_default_apps: file_assoc::open_default_apps_page,
             runtime: runtime_env::Resolver::default(),
@@ -2510,6 +2516,15 @@ impl App {
         }
     }
 
+    /// 設定裡有開桌面整合時，把 .desktop 更新成目前的執行檔位置（程式搬了位置也會跟上）。
+    fn sync_desktop_entry(&mut self) {
+        if self.settings.desktop_entry
+            && let Err(e) = (self.desktop_backend)(true)
+        {
+            self.push(LogKind::Warn, tf!("無法更新桌面整合：{}", e));
+        }
+    }
+
     /// 設定裡有開右鍵選單時，把它更新成目前的執行檔位置與介面語言（程式搬了位置、換了語言都會跟上）。
     fn sync_shell_menu(&mut self) {
         if self.settings.shell_menu
@@ -3540,6 +3555,24 @@ impl App {
                             }
                         }
                         Err(e) => self.push(LogKind::Error, tf!("無法更新 feditor 指令：{}", e)),
+                    }
+                }
+            }
+            Action::SetDesktopEntry(on) => {
+                if on != self.settings.desktop_entry {
+                    match (self.desktop_backend)(on) {
+                        Ok(()) => {
+                            self.settings.desktop_entry = on;
+                            self.mark_settings_dirty();
+                            if on {
+                                self.show_notice(
+                                    t("已加入桌面整合"),
+                                    t("已把 FEditor 加進應用程式選單，並設定檔案管理員裡執行檔的圖示。\n\n之後搬動 FEditor 的位置，下次啟動時會自動更新；如果檔案管理員的圖示沒有馬上出現，重新整理視窗即可。")
+                                        .to_owned(),
+                                );
+                            }
+                        }
+                        Err(e) => self.push(LogKind::Error, tf!("無法更新桌面整合：{}", e)),
                     }
                 }
             }
@@ -5467,6 +5500,20 @@ impl App {
                                 action =
                                     Some(Action::SetFileAssocGroup(group.key.to_owned(), checked));
                             }
+                        }
+                    });
+                }
+                // 桌面整合（Linux）：應用程式選單的項目與圖示，位置跟著執行檔
+                if desktop_entry::supported() {
+                    form_row(ui, t("桌面整合"), |ui| {
+                        let mut on = self.settings.desktop_entry;
+                        let response = ui
+                            .checkbox(&mut on, t("加入應用程式選單"))
+                            .on_hover_text(t(
+                                "在應用程式選單加入 FEditor（含圖示），並設定檔案管理員裡執行檔的圖示；位置跟著目前的執行檔，搬動後下次啟動自動更新；取消勾選就移除",
+                            ));
+                        if response.changed() {
+                            action = Some(Action::SetDesktopEntry(on));
                         }
                     });
                 }
@@ -7657,6 +7704,10 @@ impl eframe::App for App {
             }
         }
 
+        #[cfg(target_os = "linux")]
+        system_theme::apply(&ctx);
+        window_chrome::resize_edges(&ctx); // Linux：視窗邊緣縮放與邊框
+
         // 自繪標題列：視窗按鈕要貼齊視窗的上緣與右緣，滑過去的底色才會填滿整格，
         // 所以工具列上、下、右不留內縮（高度由 BAR_HEIGHT 決定）
         let mut toolbar_frame = egui::Frame::side_top_panel(ui.style());
@@ -9358,6 +9409,36 @@ mod tests {
             !app.settings.cli_command && app.modal.is_none(),
             "加入失敗：不記成已開啟，也不顯示提醒"
         );
+    }
+
+    #[test]
+    fn the_desktop_entry_switch_calls_the_backend_and_only_sticks_when_it_works() {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        static LAST: AtomicI32 = AtomicI32::new(0);
+        fn works(on: bool) -> Result<(), String> {
+            LAST.store(if on { 1 } else { -1 }, Ordering::SeqCst);
+            Ok(())
+        }
+        fn fails(_: bool) -> Result<(), String> {
+            Err("不行".to_owned())
+        }
+        let mut app = App::new(None, Settings::default());
+        let ctx = egui::Context::default();
+        app.desktop_backend = works;
+        app.sync_desktop_entry();
+        assert_eq!(LAST.load(Ordering::SeqCst), 0, "設定沒開時不碰系統");
+        app.handle(Action::SetDesktopEntry(true), &ctx);
+        assert!(app.settings.desktop_entry && app.modal.is_some());
+        app.modal = None;
+        LAST.store(0, Ordering::SeqCst);
+        app.sync_desktop_entry();
+        assert_eq!(LAST.load(Ordering::SeqCst), 1, "開著時啟動會更新成目前的位置");
+        app.handle(Action::SetDesktopEntry(false), &ctx);
+        assert!(!app.settings.desktop_entry && app.modal.is_none());
+        assert_eq!(LAST.load(Ordering::SeqCst), -1);
+        app.desktop_backend = fails;
+        app.handle(Action::SetDesktopEntry(true), &ctx);
+        assert!(!app.settings.desktop_entry, "失敗：不記成已開啟");
     }
 
     #[test]
@@ -12097,6 +12178,9 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx, &settings);
             egui_extras::install_image_loaders(&cc.egui_ctx); // 預覽 SVG 與 Markdown 圖片用
+            // Linux：winit 查不到系統配色，自己問桌面環境，「跟隨系統」才會對
+            #[cfg(target_os = "linux")]
+            system_theme::start(&cc.egui_ctx);
             cc.egui_ctx.set_theme(settings.theme);
             // 關掉 egui 內建的「Ctrl ＋／－ 縮放整個介面」：我們的 Ctrl ＋／－ 是調整編輯區字級
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -12134,6 +12218,7 @@ fn main() -> eframe::Result {
             }
             app.sync_shell_menu();
             app.sync_cli_command();
+            app.sync_desktop_entry();
             app.sync_file_assoc();
             app.os_recent_enabled = true;
             app.sync_recent_os();

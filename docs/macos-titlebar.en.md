@@ -12,7 +12,7 @@ The difference from the [Windows version](windows-titlebar.en.md): on macOS the 
 |---|---|---|---|
 | macOS | System title bar made transparent, toolbar on top of it (this page) | Native red/yellow/green | Handled by the system |
 | Windows | Custom drawn (see [windows-titlebar.en.md](windows-titlebar.en.md)) | Custom drawn | Intercepts `WM_NCHITTEST` |
-| Linux | Native | Native | Handled by the system |
+| Linux | Custom (see [windows-titlebar.en.md](windows-titlebar.en.md)) | — | Handled by FEditor |
 
 ## Overview
 

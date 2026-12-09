@@ -231,29 +231,6 @@ fn backup_path() -> Option<std::path::PathBuf> {
 /// 桌面項目的檔名。
 pub const DESKTOP_FILE: &str = "feditor.desktop";
 
-/// `.desktop` 的 `Exec` 欄位裡的引號：用雙引號包起來，裡面的 `"` `` ` `` `$` `\` 前面加反斜線。
-fn desktop_quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    out
-}
-
-/// `feditor.desktop` 的內容：能開所有類別的 MIME 類型（所以「開啟方式」清單裡找得到）。
-pub fn desktop_entry(exe: &Path) -> String {
-    let mimes: String = all_mime_types().iter().map(|m| format!("{m};")).collect();
-    format!(
-        "[Desktop Entry]\nType=Application\nName=FEditor\nGenericName=Text Editor\nComment=Lightweight cross-platform text editor\n\
-         Exec={} %F\nTerminal=false\nCategories=Utility;TextEditor;\nMimeType={mimes}\n",
-        desktop_quote(&exe.to_string_lossy())
-    )
-}
-
 const DEFAULT_SECTION: &str = "[Default Applications]";
 
 /// 把 `mimeapps.list` 的 `[Default Applications]` 裡這些 MIME 類型的預設程式排成 `desktop` 在最前面
@@ -954,15 +931,16 @@ mod imp {
     pub fn apply(exe: &Path, selected: &BTreeSet<String>) -> Result<Outcome, String> {
         let applications = dir_from("XDG_DATA_HOME", ".local/share")?.join("applications");
         let mimeapps = dir_from("XDG_CONFIG_HOME", ".config")?.join("mimeapps.list");
-        let desktop = applications.join(DESKTOP_FILE);
+        let data = applications.parent().ok_or("找不到資料夾")?.to_path_buf();
         let old = std::fs::read_to_string(&mimeapps).unwrap_or_default();
         // 先把所有類別都還原，再依選到的重排：取消勾選的類別就會還原
         let mut text = clear_default_apps(&old, &all_mime_types(), DESKTOP_FILE);
+        // .desktop 與「加入應用程式選單」共用同一個檔案：兩邊都不需要了才會刪（見 `desktop_entry`）
+        crate::desktop_entry::want_assoc(!selected.is_empty());
         if selected.is_empty() {
-            let _ = std::fs::remove_file(&desktop);
+            crate::desktop_entry::release(&data)?;
         } else {
-            std::fs::create_dir_all(&applications).map_err(|e| e.to_string())?;
-            std::fs::write(&desktop, desktop_entry(exe)).map_err(|e| e.to_string())?;
+            crate::desktop_entry::install(&data, exe)?;
             text = set_default_apps(&text, &mime_types_for(selected), DESKTOP_FILE);
         }
         if text != old {
@@ -1051,19 +1029,6 @@ mod tests {
         }
         assert!(mime_types_for(&set_of(&["config"])).contains(&"application/json"));
         assert!(all_mime_types().len() > mime_types_for(&set_of(&["config"])).len());
-    }
-
-    #[test]
-    fn the_desktop_entry_lists_every_mime_type_and_quotes_the_exe() {
-        let entry = desktop_entry(Path::new("/opt/my apps/feditor"));
-        assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
-        assert!(
-            entry.contains("Exec=\"/opt/my apps/feditor\" %F\n"),
-            "{entry}"
-        );
-        assert!(entry.contains("MimeType=text/x-python;") && entry.contains("text/plain;"));
-        assert!(entry.contains("Categories=Utility;TextEditor;"));
-        assert!(desktop_entry(Path::new("/a\"b$c")).contains(r#"Exec="/a\"b\$c" %F"#));
     }
 
     const APP: &str = "feditor.desktop";

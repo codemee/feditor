@@ -10,9 +10,9 @@ On Windows the system title bar is removed and **the main toolbar doubles as the
 |---|---|---|
 | Windows | Custom (this document) | Handled by intercepting `WM_NCHITTEST` (`ui/src/win_frame.rs`) |
 | macOS | System title bar made transparent, toolbar on top of it (see [macos-titlebar.en.md](macos-titlebar.en.md)) | Handled by the system |
-| Linux | Native | Handled by the system |
+| Linux | Custom (same as Windows, without the Snap Layouts flyout) | Invisible zones around the window edges and corners; pressing one sends `BeginResize` to the window manager (`window_chrome::resize_edges`) |
 
-Linux is **not** enabled yet (macOS uses a different approach that draws nothing itself): a custom title bar means handling edge resizing yourself, and only Windows has that. The switch is `CUSTOM` in `ui/src/window_chrome.rs`.
+Linux is custom too (macOS uses a different approach that draws nothing itself): without a system title bar there is no system resize border, so `resize_edges` places invisible zones 5 px wide around the window (10×10 at the corners) that ask the window manager to start a resize when pressed, and draws a 1-pixel border; it is inactive when maximized or fullscreen. Wayland has no system shadow or rounded corners. The switch is `CUSTOM` in `ui/src/window_chrome.rs`.
 
 ## Layout
 

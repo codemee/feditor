@@ -2,13 +2,15 @@
 
 # 更新紀錄
 
-## [未發布]
+## [0.23.0] - 2026-12-09
 
 ### 新增
-- **Linux 圖示**：新增 `packaging/linux/install.sh` 與 `feditor.desktop`，安裝後應用程式選單、工作列與檔案管理員（`gio set` 自訂圖示）都會顯示 FEditor 圖示；視窗設定 `app_id` 為 `feditor`，Wayland 工作列才對得上。
+- **Linux 無標題列**：和 Windows 一樣拿掉系統標題列，工具列兼任標題列（左邊應用程式圖示、右邊最小化／最大化／關閉三顆鈕、空白處拖曳移動、雙按最大化）；視窗四周與四角可拖曳縮放，並畫一圈 1 像素的邊框。
+- **Linux 桌面整合**：設定面板「介面」頁新增「桌面整合 → 加入應用程式選單」。勾選後在 `~/.local/share/applications` 建立 `feditor.desktop`、安裝圖示，並用 `gio` 設定檔案管理員裡執行檔的圖示；取消勾選就移除。`Exec` 路徑跟著目前的執行檔，程式搬了位置，下次啟動會自動更新，所以 FEditor 可以放在任何地方。視窗設定 `app_id` 為 `feditor`，Wayland 工作列才對得上圖示。
+- 這個 `.desktop` 與「預設開啟」共用同一個檔案，現在內容一致（能開所有類別的 MIME 類型），兩邊都不需要時才會刪除。
 
-### 變更
-- Linux 的 release 壓縮包解開後是 `feditor/` 資料夾（執行檔、`install.sh`、`feditor.desktop`、`icon.png`、README），不再是散在目前目錄的檔案。
+### 修正
+- **Linux 的「跟隨系統」配色一律是深色**：winit 在 Linux 查不到系統配色，egui 退回深色。現在自己向桌面環境查（XDG Portal，其次 `gsettings`、GTK 主題名稱），並每隔幾秒追蹤變化，系統切換淺色／深色時 FEditor 會跟著換。
 
 ## [0.22.0] - 2026-12-08
 

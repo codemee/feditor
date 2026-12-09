@@ -16,14 +16,7 @@
 
 - **Windows**：下載 `feditor-windows-x64.exe`，直接執行（單一檔案，不需要安裝，也不用解壓縮）。
 - **macOS**（Apple Silicon）：下載 `feditor-macos.dmg`，開啟後把 `FEditor.app` 拖到旁邊的「應用程式」捷徑。沒有公證，第一次開啟要在 Finder 對它按右鍵 →「打開」，或執行 `xattr -dr com.apple.quarantine FEditor.app`。
-- **Linux**：下載 `feditor-linux-x64.tar.gz`（ARM 機器用 `feditor-linux-arm64.tar.gz`），解壓縮後得到 `feditor/` 資料夾，可直接執行 `./feditor/feditor`。要在應用程式選單、工作列與檔案管理員顯示圖示，再執行一次 `./feditor/install.sh`：
-
-  | 動作 | 指令 |
-  |---|---|
-  | 安裝（選單項目、圖示） | `./feditor/install.sh`（預設用同資料夾的 `feditor`，也可以指定路徑：`./feditor/install.sh ~/.local/bin/feditor`） |
-  | 移除 | `./feditor/install.sh --uninstall [執行檔路徑]` |
-
-  執行檔本身（ELF）不能內嵌圖示，所以圖示靠 `~/.local/share/applications/feditor.desktop` 與 `~/.local/share/icons/` 提供；檔案管理員裡執行檔的圖示用 `gio` 設定（GNOME Files、Nemo、Caja 等支援）。覆蓋或重新編譯執行檔後，要重跑一次 `install.sh`。
+- **Linux**：下載 `feditor-linux-x64.tar.gz`（ARM 機器用 `feditor-linux-arm64.tar.gz`），解壓縮後執行 `./feditor`，放在哪裡都可以。要在應用程式選單、工作列與檔案管理員顯示圖示，開啟設定面板「介面」頁，勾選**桌面整合 → 加入應用程式選單**；取消勾選就移除。之後搬動 FEditor，下次啟動會自動更新選單項目的路徑。
 
 也可以用命令列開啟檔案：`feditor 檔案路徑`（指定的檔案還不存在時，會開一份空白文件，分頁用指定的檔名、標成尚未儲存，存檔時才建立檔案），或把檔案從檔案總管拖進視窗（可一次拖多個，各開一個分頁）。拖進**資料夾**時，會以該資料夾為起點顯示「開啟檔案」交談窗。把檔案或資料夾拖到**終端機**上，則是把路徑貼進游標處（多個用空格隔開，含空白或特殊字元的路徑依那個 shell 的規則加引號），不會開成分頁。每個版本改了什麼，請看[更新紀錄](CHANGELOG.md)。
 
@@ -147,7 +140,7 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
   ![窄視窗的工具列](docs/images/titlebar-narrow.png)
 
 - 工作列與 Alt+Tab 仍顯示「檔名 - FEditor」；版本號在設定面板的「關於」頁。
-- macOS 保留系統的紅黃綠按鈕，工具列疊在透明的標題列上，左邊空出按鈕的位置，見 [macOS：工具列兼任標題列](docs/macos-titlebar.md)；Linux 目前仍使用系統標題列。Windows 的技術細節見[自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)。
+- macOS 保留系統的紅黃綠按鈕，工具列疊在透明的標題列上，左邊空出按鈕的位置，見 [macOS：工具列兼任標題列](docs/macos-titlebar.md)；Linux 和 Windows 一樣拿掉系統標題列，由工具列兼任：右邊有最小化、最大化、關閉三顆鈕，視窗四周與四角可以拖曳縮放。Windows 的技術細節見[自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)。
 
 狀態列左側是檔案路徑，右側是這個檔案的格式設定：**語言**（語法上色）、**編碼**（含 BOM）、**換行**、**重新載入**（自動偵測編碼錯誤時，改以指定編碼重新讀取），以及游標位置「行 X，欄 Y」（欄號裡全形字算 1 欄或 2 欄，可在設定面板選）。狀態列上方是**輸出面板**，放開檔訊息、警告、錯誤與巨集的輸出，預設收合成一條，出現錯誤時會暫時彈開。
 

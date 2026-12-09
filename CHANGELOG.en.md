@@ -2,13 +2,15 @@
 
 # Changelog
 
-## [Unreleased]
+## [0.23.0] - 2026-12-09
 
 ### Added
-- **Linux icon**: new `packaging/linux/install.sh` and `feditor.desktop`; once installed, the FEditor icon shows in the application menu, the taskbar and the file manager (custom icon via `gio set`). The window sets its `app_id` to `feditor` so Wayland taskbars can match it.
+- **Linux without a title bar**: like Windows, the system title bar is dropped and the toolbar doubles as one (app icon on the left, minimize / maximize / close on the right, drag empty space to move, double-click to maximize); the edges and corners can be dragged to resize, and a 1-pixel border is drawn.
+- **Linux desktop integration**: the "Interface" page of the settings panel gains "Desktop integration → Add to the application menu". Ticking it creates `feditor.desktop` in `~/.local/share/applications`, installs the icon and sets the executable's icon in the file manager with `gio`; unticking removes it. The `Exec` path follows the current executable and is updated on the next start if the program moves, so FEditor can live anywhere. The window sets its `app_id` to `feditor` so Wayland taskbars can match the icon.
+- This `.desktop` is shared with "Default apps" and now has the same content for both (it handles every MIME type); it is only deleted once neither needs it.
 
-### Changed
-- The Linux release archive now unpacks into a `feditor/` folder (executable, `install.sh`, `feditor.desktop`, `icon.png`, README) instead of loose files in the current directory.
+### Fixed
+- **"Follow system" always gave the dark theme on Linux**: winit cannot read the system color scheme on Linux, so egui fell back to dark. FEditor now asks the desktop itself (the XDG portal, then `gsettings`, then the GTK theme name) and follows changes every few seconds, so it switches along when the system goes light or dark.
 
 ## [0.22.0] - 2026-12-08
 

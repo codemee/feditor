@@ -4,7 +4,8 @@
 //!   視窗邊緣縮放自己處理（見 `win_frame`）。技術細節見 `docs/windows-titlebar.md`。
 //! - macOS：保留系統的紅黃綠按鈕，標題列透明、內容延伸到它底下，工具列左邊空出按鈕的位置
 //!   （按鈕的垂直對齊與全螢幕偵測見 `mac_titlebar`）。技術細節見 `docs/macos-titlebar.md`。
-//! - Linux：保留系統標題列，不使用這裡的東西。
+//! - Linux：和 Windows 一樣拿掉系統標題列、自繪三顆視窗按鈕與一圈 1 像素的邊框；
+//!   視窗邊緣縮放由 `resize_edges` 處理（請視窗管理員接手縮放，X11 與 Wayland 都能用）。
 //!
 //! 工具列的空白處可以拖曳視窗，雙按切換最大化。
 //! 視窗標題（工作列、Alt+Tab、Dock 看到的檔名）仍然照常設定，只是不畫在視窗裡。
@@ -16,8 +17,8 @@ use eframe::egui::{
 use crate::icons::BUTTON_HEIGHT;
 use feditor_core::i18n::t;
 
-/// 這個平台是否自繪視窗按鈕（Windows）：系統標題列拿掉，最小化、最大化、關閉都自己畫。
-pub const CUSTOM: bool = cfg!(windows);
+/// 這個平台是否自繪視窗按鈕（Windows、Linux）：系統標題列拿掉，最小化、最大化、關閉都自己畫。
+pub const CUSTOM: bool = cfg!(any(windows, target_os = "linux"));
 
 /// macOS：保留系統的紅黃綠按鈕，標題列改成透明，內容延伸到它底下，工具列兼任標題列。
 pub const MAC: bool = cfg!(target_os = "macos");
@@ -106,6 +107,59 @@ pub fn app_icon(ui: &mut Ui) {
     );
     egui::Image::new(source).paint_at(ui, Rect::from_min_size(min, vec2(size, size)));
 }
+
+/// 視窗邊緣可以抓來縮放的寬度。
+#[cfg(target_os = "linux")]
+const RESIZE_EDGE: f32 = 5.0;
+
+/// Linux：沒有系統標題列也就沒有系統的縮放邊框，所以自己在視窗四周與四角放一圈看不見的區域，
+/// 按下去就請視窗管理員開始縮放（`BeginResize`），滑過去換成對應方向的游標；並畫一圈 1 像素的邊框。
+/// 最大化、全螢幕時不需要，也不畫。
+#[cfg(target_os = "linux")]
+pub fn resize_edges(ctx: &egui::Context) {
+    use egui::{CursorIcon, Id, LayerId, Order, ResizeDirection as Dir};
+    let (maximized, fullscreen) =
+        ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
+    if maximized || fullscreen {
+        return;
+    }
+    let rect = ctx.content_rect();
+    let layer = LayerId::new(Order::Foreground, Id::new("window_resize_edges"));
+    let color = ctx.global_style().visuals.widgets.noninteractive.bg_stroke.color;
+    ctx.layer_painter(layer)
+        .rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    let e = RESIZE_EDGE;
+    let corner = |x: f32, y: f32| Rect::from_min_size(Pos2::new(x, y), vec2(e * 2.0, e * 2.0));
+    // 先登記四邊，再登記四角：重疊的地方四角優先
+    let zones = [
+        (Rect::from_min_max(Pos2::new(rect.left() + e * 2.0, rect.top()), Pos2::new(rect.right() - e * 2.0, rect.top() + e)), Dir::North, CursorIcon::ResizeNorth),
+        (Rect::from_min_max(Pos2::new(rect.left() + e * 2.0, rect.bottom() - e), Pos2::new(rect.right() - e * 2.0, rect.bottom())), Dir::South, CursorIcon::ResizeSouth),
+        (Rect::from_min_max(Pos2::new(rect.left(), rect.top() + e * 2.0), Pos2::new(rect.left() + e, rect.bottom() - e * 2.0)), Dir::West, CursorIcon::ResizeWest),
+        (Rect::from_min_max(Pos2::new(rect.right() - e, rect.top() + e * 2.0), Pos2::new(rect.right(), rect.bottom() - e * 2.0)), Dir::East, CursorIcon::ResizeEast),
+        (corner(rect.left(), rect.top()), Dir::NorthWest, CursorIcon::ResizeNorthWest),
+        (corner(rect.right() - e * 2.0, rect.top()), Dir::NorthEast, CursorIcon::ResizeNorthEast),
+        (corner(rect.left(), rect.bottom() - e * 2.0), Dir::SouthWest, CursorIcon::ResizeSouthWest),
+        (corner(rect.right() - e * 2.0, rect.bottom() - e * 2.0), Dir::SouthEast, CursorIcon::ResizeSouthEast),
+    ];
+    egui::Area::new(Id::new("window_resize_area"))
+        .order(Order::Foreground)
+        .fixed_pos(rect.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            for (i, (zone, dir, cursor)) in zones.into_iter().enumerate() {
+                let response = ui.interact(zone, Id::new(("window_resize", i)), Sense::drag());
+                if response.hovered() || response.dragged() {
+                    ctx.set_cursor_icon(cursor);
+                }
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+                }
+            }
+        });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn resize_edges(_: &egui::Context) {}
 
 /// 把 `rect`（整條工具列）登記成拖曳視窗的區域。要在工具列的其他元件**之前**呼叫，
 /// 這樣按鈕在它上面，點到按鈕不會變成拖曳視窗。
