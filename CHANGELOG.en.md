@@ -7,7 +7,7 @@
 ### Added
 - **LAN messages (experimental, phase 1 prototype)**: `feditor terminal send|list|name --host ADDRESS[:PORT] --secret KEY` puts text and keys into a terminal on another machine in the LAN (the key can also be in the environment variable `FEDITOR_SECRET`). The settings panel gains a "LAN" page: "Allow LAN messages" (off by default), the port (49800 by default) and the key (copyable, regenerable); the right-click menu of a terminal tab ticks "Allow LAN input" for one terminal at a time (off by default, not saved in the session).
   - Authentication is a shared-key challenge-response (HMAC-SHA256 bound to a one-time random value and the whole request, so it cannot be replayed or tampered with); **the content is not encrypted, so use it on a trusted LAN only**.
-  - Only `send`, `list` and `name` pass; opening files, install, uninstall, opening new terminals and `--from` are refused. Only private ranges and local connections are accepted, with at most 8 concurrent connections.
+  - Only `send`, `list` and `name` pass; opening files, install, uninstall, opening new terminals and `--from` are refused. Only private ranges, `100.64.0.0/10` (VPNs such as Tailscale) and local connections are accepted, with at most 8 concurrent connections.
   - Received text is prefixed by default with `[from @SOURCE-ADDRESS to TERMINAL #id] `, filled in by the receiver from the connection's address; the receiver can untick "Prefix remote text with its source" on the "LAN" page to have the text delivered as is.
   - See [docs/lan-messaging.en.md](docs/lan-messaging.en.md) for the design and [docs/cli-ipc.en.md](docs/cli-ipc.en.md) for the protocol. This is a prototype; encryption comes in phase 2.
 - New dependencies: `hmac`, `getrandom` (`sha2` was already present).

@@ -105,10 +105,17 @@ fn mac_for(secret: &str, nonce: &str, body: &str) -> Hmac<Sha256> {
     mac
 }
 
-/// 區網上能不能連進來：只接受私有網段、本機與連結本地位址。
+/// 區網上能不能連進來：只接受私有網段、本機、連結本地位址，以及 `100.64.0.0/10`
+/// （Tailscale 等 VPN 用的共享位址空間；電信業者的 CGNAT 也用它，但外部本來就連不進來）。
 fn is_lan_peer(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || (a == 100 && (b & 0xC0) == 64)
+        }
         IpAddr::V6(v6) => v6.is_loopback(),
     }
 }
@@ -342,9 +349,16 @@ pub fn send_remote(host: &str, secret: &str, args: &SendArgs) -> Result<String, 
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut challenge = String::new();
-    std::io::Read::take(&mut reader, 128)
+    let read = std::io::Read::take(&mut reader, 128)
         .read_line(&mut challenge)
         .map_err(|_| "對方沒有回應".to_owned())?;
+    if read == 0 {
+        // 連得上、卻什麼都沒說就關了：對方不是區網模式的 FEditor，或這台的位址不在它接受的來源網段
+        return Err(format!(
+            "{host} 一連上就關掉了連線。可能是：對方的 FEditor 版本太舊（沒有區網功能）、\
+             這台的位址不在對方接受的來源網段（私有網段、100.64.0.0/10、本機），或連線數已滿"
+        ));
+    }
     let nonce = challenge
         .trim_end()
         .strip_prefix("CHALLENGE ")
@@ -400,10 +414,13 @@ mod tests {
 
     #[test]
     fn only_private_and_local_peers_may_connect() {
-        for ok in ["127.0.0.1", "10.1.2.3", "172.16.0.5", "192.168.1.20", "169.254.3.4", "::1"] {
+        for ok in [
+            "127.0.0.1", "10.1.2.3", "172.16.0.5", "192.168.1.20", "169.254.3.4", "::1",
+            "100.64.0.1", "100.101.26.11", "100.127.255.254", // Tailscale 等 100.64.0.0/10
+        ] {
             assert!(is_lan_peer(ok.parse().unwrap()), "{ok}");
         }
-        for bad in ["8.8.8.8", "172.32.0.1", "203.0.113.9", "2001:db8::1"] {
+        for bad in ["8.8.8.8", "172.32.0.1", "203.0.113.9", "2001:db8::1", "100.63.255.255", "100.128.0.1"] {
             assert!(!is_lan_peer(bad.parse().unwrap()), "{bad}");
         }
     }
@@ -555,6 +572,22 @@ mod tests {
             &text_args("x", "y"),
         );
         assert!(result.unwrap_err().contains("連不上"));
+    }
+
+    #[test]
+    fn a_server_that_closes_at_once_is_explained_not_called_an_old_version_only() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let _ = listener.accept(); // 接受後直接丟掉：像是來源網段被擋
+        });
+        let err = send_remote(
+            &format!("127.0.0.1:{port}"),
+            "ABCDE23456FGHJK23456",
+            &text_args("x", "y"),
+        )
+        .unwrap_err();
+        assert!(err.contains("一連上就關掉") && err.contains("來源網段"), "{err}");
     }
 
     #[test]

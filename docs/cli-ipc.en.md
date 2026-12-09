@@ -111,7 +111,7 @@ server → OK / OK⇥info / ERR⇥reason
 | What passes | An **allow list**: only `send` (text, keys, `paste`, `delay`, `-t NAME` or a `to` id), `list` and `lookup`. `open`, `wait`, `install`, `uninstall`, `new` and `from` get `ERR` |
 | Source | The receiver fills `SendRequest.remote` from the connection's address and by default prefixes the content with `[from @ADDRESS to NAME #id] `; the sender cannot set it; the receiver's `lan_prefix` setting ("LAN" page) turns the prefix off and the text goes in as is |
 | Terminals | Only terminals whose tab has "Allow LAN input" ticked are visible and reachable (`TerminalPane::handle_remote_send`); the rest answer "not found" |
-| Connection limits | Only private ranges (10/8, 172.16/12, 192.168/16), link-local and local addresses; at most 8 concurrent connections; at most 1 MB per request, 32 KB per line, 2000 lines |
+| Connection limits | Only private ranges (10/8, 172.16/12, 192.168/16), `100.64.0.0/10` (VPNs such as Tailscale), link-local and local addresses; at most 8 concurrent connections; at most 1 MB per request, 32 KB per line, 2000 lines |
 | Encryption | **None.** Noise comes in phase 2; for now it only suits a trusted LAN |
 
 The client is `feditor terminal send|list|name --host ADDRESS[:PORT] --secret KEY` (the key can also be in the environment variable `FEDITOR_SECRET`, default port 49800), `lan::send_remote`. The `FEDITOR2` / `FEDITOR3` handshake exists only on the local socket; the LAN version ignores user names. For the design and what is not done yet see the [design proposal](lan-messaging.en.md).
