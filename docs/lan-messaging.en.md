@@ -4,7 +4,7 @@
 
 [← Back to the README](../README.en.md)
 
-> **Status: a design proposal, not implemented.** This page evaluates whether the current communication design (see [Command line and single-instance communication](cli-ipc.en.md)) can be extended so that `feditor terminal send` on one machine reaches a terminal in a FEditor on another machine in the LAN, and how to do it safely.
+> **Status: the phase 1 prototype is implemented (see "What phase 1 looks like now" in [section 10](#10-phases)); phase 2 onwards is not.** This page evaluates whether the current communication design (see [Command line and single-instance communication](cli-ipc.en.md)) can be extended so that `feditor terminal send` on one machine reaches a terminal in a FEditor on another machine in the LAN, and how to do it safely.
 
 ## Contents
 
@@ -211,6 +211,27 @@ The release targets are Windows x64, macOS (Apple Silicon), Linux x64 and Linux 
 | **3** | Machine-name addressing (`-t` with `--host MACHINE`), the machine in the prefix, mDNS discovery | medium, adds `mdns-sd` |
 
 Phase 1 is only a prototype to get the flow running and **must not be released to ordinary users**; the encryption of phase 2 should be done at least before a release.
+
+### What phase 1 looks like now
+
+It is implemented in `ui/src/lan.rs`, `single_instance.rs`, `terminal_pane.rs` and others. How it differs from the design above:
+
+| Item | Design | Implementation |
+|---|---|---|
+| Authentication | An HMAC challenge-response with a (6-digit) pairing code | An HMAC-SHA256 challenge-response with a **shared key** (20 letters and digits, about 100 bits). Without encryption a captured challenge-response can be guessed offline, which 6 digits cannot withstand, so the key has to be long; there is no pairing flow or trust list (phase 2) |
+| Replay and tampering | The handshake carries a one-time random value | The MAC is bound to the random value and the **whole request**, so both a replay and a modified body fail |
+| What passes | An allow list | As designed: `send`, `list`, `lookup`; `open`, `wait`, `install`, `uninstall`, `new`, `from` are refused |
+| Per-terminal switch | A switch on the tab, off by default | "Allow LAN input" in the terminal tab's **right-click menu**, off by default and not saved in the session (tick again after a restart) |
+| Source label | The prefix carries the machine name (phase 3) | The prefix `[from @SOURCE-ADDRESS to NAME #id] `, the address filled in by the receiver from the connection; machine names wait for phase 3. **The receiver can turn it off** on the "LAN" page (the `lan_prefix` setting, on by default); then the text goes in as is, for sending straight to a shell as commands; the cost is that the source can no longer be seen, which is why it is on by default |
+| Adapter | Choose it in the settings panel; private ranges only by default | Binds `0.0.0.0`, but a connection whose **peer address** is not private, link-local or local is closed at once; there is no adapter setting |
+| Connection limits | Connections and rate | At most 8 concurrent connections and a one-second wait after a failed authentication; no per-source rate limit |
+| Settings panel | A LAN page | A new "LAN" page: the master switch (off by default), the port, the key (copy, regenerate) and the warning "not encrypted"; no pairing, trust list or status-bar indicator |
+| Client | `--host` | `--host ADDRESS[:PORT]`, `--secret KEY` (or `FEDITOR_SECRET`); default port 49800; `terminal new` and `--from` are refused on the client already |
+| Server checks | Mutual | **Only the server checks the client**; the client does not verify the server (it cannot be done reliably without encryption, phase 2) |
+
+**Not done yet**: encryption (Noise), pairing and the public-key trust list, the status-bar indicator, machine-name addressing, mDNS, a per-source rate limit, choosing an adapter, IPv6.
+
+**Tests**: `lan.rs` has unit tests that play the other machine over `127.0.0.1` inside one process: the RFC 4231 test vector for HMAC, the right key getting in with the source marked, a wrong key refused without reaching the UI, a tampered body and a replay failing, forbidden requests (opening files, install, opening new terminals, …) refused even when sent straight at the protocol layer, and nothing reachable after the server stops; `main.rs` tests the terminal switch and the source prefix. **A trial between two real machines (firewall and so on) has not been done.**
 
 **Testing**:
 

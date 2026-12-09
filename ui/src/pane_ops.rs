@@ -241,6 +241,12 @@ impl App {
         self.set_ref(id).is_some_and(|s| s.terminal_busy(live, i))
     }
 
+    /// 窗格 `id` 的第 `i` 個分頁如果是終端機：（識別編號, 有沒有允許區網傳入）。
+    fn pane_tab_remote(&self, id: PaneId, i: usize) -> Option<(u64, bool)> {
+        let live = (id == self.layout.focus).then_some(&self.doc);
+        self.set_ref(id).and_then(|s| s.terminal_remote(live, i))
+    }
+
     /// 窗格 `id` 的第 `i` 個分頁是不是終端機。
     fn pane_tab_is_terminal(&self, id: PaneId, i: usize) -> bool {
         let live = (id == self.layout.focus).then_some(&self.doc);
@@ -1023,6 +1029,25 @@ impl App {
                 .line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], stroke);
             ui.painter()
                 .line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], stroke);
+        }
+        // 區網訊息開著時，終端機分頁的右鍵選單可以逐一允許遠端把文字送進來（`lan.rs`）
+        if is_terminal
+            && self.settings.lan_enabled
+            && let Some((uid, allowed)) = self.pane_tab_remote(pane, i)
+        {
+            response.context_menu(|ui| {
+                let mut on = allowed;
+                if ui
+                    .checkbox(&mut on, t("允許區網傳入"))
+                    .on_hover_text(t(
+                        "區網上另一台機器用 feditor terminal --host 送來的文字，才送得進這個終端機（重開 FEditor 後要重新允許）",
+                    ))
+                    .changed()
+                {
+                    action = Some(Action::SetRemoteInput(uid, on));
+                    ui.close();
+                }
+            });
         }
         if close_resp.clicked() {
             action = Some(Action::PaneTab(pane, TabCmd::Close(i)));

@@ -21,6 +21,7 @@ mod ime_case;
 #[cfg(windows)]
 mod jump_list;
 mod language;
+mod lan;
 #[cfg(target_os = "macos")]
 mod mac_titlebar;
 #[cfg(target_os = "macos")]
@@ -483,23 +484,26 @@ fn tight_buttons(ui: &mut egui::Ui) {
 }
 
 /// 設定面板左側的標籤（順序與 `settings_page` 的頁碼一致）。
-const SETTINGS_TABS: [&str; 9] = [
+const SETTINGS_TABS: [&str; 10] = [
     "介面",
     "編輯區",
     "檔案類型",
     "預覽",
     "終端機",
     "狀態列",
+    "區網",
     "Skill",
     "快捷鍵",
     "關於",
 ];
+/// 「區網」頁在 [`SETTINGS_TABS`] 裡的索引。
+const LAN_TAB: usize = 6;
 /// 「Skill」頁在 [`SETTINGS_TABS`] 裡的索引。
-const SKILL_TAB: usize = 6;
+const SKILL_TAB: usize = 7;
 /// 「快捷鍵」頁在 [`SETTINGS_TABS`] 裡的索引。
-const SHORTCUTS_TAB: usize = 7;
+const SHORTCUTS_TAB: usize = 8;
 /// 「關於」頁在 [`SETTINGS_TABS`] 裡的索引。
-const ABOUT_TAB: usize = 8;
+const ABOUT_TAB: usize = 9;
 
 /// 巨集說明文件在 GitHub 上的網址（介面是英文就開英文版）。
 fn macro_docs_url(english: bool) -> String {
@@ -928,6 +932,12 @@ enum Action {
     /// 在 `~/.local/bin` 加入或移除 `feditor` 指令。
     SetCliCommand(bool),
     SetDesktopEntry(bool),
+    /// 區網訊息的總開關、埠、重新產生金鑰、某個終端機（識別編號）要不要允許區網傳入（見 `lan.rs`）。
+    SetLanEnabled(bool),
+    SetLanPort(u16),
+    RegenLanSecret,
+    SetLanPrefix(bool),
+    SetRemoteInput(u64, bool),
     /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
     /// （skill 的索引，Agent 的索引或 `None`＝讓使用者挑資料夾，安裝或移除）。
     SkillInstall(usize, Option<usize>, bool),
@@ -1187,6 +1197,9 @@ struct App {
     /// 在 `~/.local/bin` 加入／移除 `feditor` 指令（測試時換成不碰系統的替身）。
     cli_backend: fn(bool) -> Result<(), String>,
     desktop_backend: fn(bool) -> Result<(), String>,
+    /// 區網訊息的監聽（設定開著才有）與它收到的要求。
+    lan_server: Option<lan::NetServer>,
+    lan_rx: Option<std::sync::mpsc::Receiver<single_instance::Request>>,
     /// 讓選到的檔案類別預設用 FEditor 開啟（測試時換成不碰系統的替身）。
     assoc_backend:
         fn(&std::collections::BTreeSet<String>, bool) -> Result<file_assoc::Outcome, String>,
@@ -1291,6 +1304,8 @@ impl App {
             shell_menu_backend: apply_shell_menu,
             cli_backend: cli_command::apply,
             desktop_backend: desktop_entry::apply,
+            lan_server: None,
+            lan_rx: None,
             assoc_backend: file_assoc::apply,
             open_default_apps: file_assoc::open_default_apps_page,
             runtime: runtime_env::Resolver::default(),
@@ -2516,6 +2531,44 @@ impl App {
         }
     }
 
+    /// 讓區網訊息的監聽和設定一致：開著就監聽（沒有金鑰先產生一把），關了或埠改了就停掉重來。
+    /// 開不起來（埠被佔用…）就把設定關回去並顯示錯誤。
+    fn sync_lan(&mut self, ctx: &egui::Context) {
+        let port_changed = self
+            .lan_server
+            .as_ref()
+            .is_some_and(|s| s.port() != self.settings.lan_port);
+        if !self.settings.lan_enabled || port_changed {
+            self.lan_server = None;
+            self.lan_rx = None;
+        }
+        if !self.settings.lan_enabled || self.lan_server.is_some() {
+            return;
+        }
+        if self.settings.lan_secret.is_empty() {
+            self.settings.lan_secret = lan::generate_secret();
+            self.mark_settings_dirty();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = ctx.clone();
+        match lan::listen(
+            self.settings.lan_port,
+            self.settings.lan_secret.clone(),
+            tx,
+            std::sync::Arc::new(move || wake.request_repaint()),
+        ) {
+            Ok(server) => {
+                self.lan_server = Some(server);
+                self.lan_rx = Some(rx);
+            }
+            Err(e) => {
+                self.push(LogKind::Error, e);
+                self.settings.lan_enabled = false;
+                self.mark_settings_dirty();
+            }
+        }
+    }
+
     /// 設定裡有開桌面整合時，把 .desktop 更新成目前的執行檔位置（程式搬了位置也會跟上）。
     fn sync_desktop_entry(&mut self) {
         if self.settings.desktop_entry
@@ -3574,6 +3627,36 @@ impl App {
                         }
                         Err(e) => self.push(LogKind::Error, tf!("無法更新桌面整合：{}", e)),
                     }
+                }
+            }
+            Action::SetLanEnabled(on) => {
+                self.settings.lan_enabled = on;
+                self.mark_settings_dirty();
+                self.sync_lan(ctx);
+            }
+            Action::SetLanPort(port) => {
+                self.settings.lan_port = port.max(1024);
+                self.mark_settings_dirty();
+                self.sync_lan(ctx);
+            }
+            Action::RegenLanSecret => {
+                self.settings.lan_secret = lan::generate_secret();
+                self.mark_settings_dirty();
+                self.lan_server = None; // 舊金鑰立刻失效：重開監聽，用新的
+                self.lan_rx = None;
+                self.sync_lan(ctx);
+            }
+            Action::SetLanPrefix(on) => {
+                self.settings.lan_prefix = on;
+                self.mark_settings_dirty();
+            }
+            Action::SetRemoteInput(uid, on) => {
+                if let Some(terminal) = self
+                    .all_terminals_mut()
+                    .into_iter()
+                    .find(|t| t.uid() == uid)
+                {
+                    terminal.set_remote_input(on);
                 }
             }
             Action::SkillInstall(skill, agent, install) => self.skill_install(skill, agent, install),
@@ -6211,6 +6294,67 @@ impl App {
                 });
             });
         }
+        if tab == LAN_TAB {
+            // ── 區網：讓另一台機器把文字送進這台的終端機（實驗，見 docs/lan-messaging.md）──
+            group_title(ui, t("區網"));
+            settings_grid(ui, "settings_lan", |ui| {
+                // 區網訊息（實驗）：另一台機器可以把文字送進有勾選「允許區網傳入」的終端機；沒有加密
+                form_row_tall(ui, t("區網訊息"), |ui| {
+                    let mut on = self.settings.lan_enabled;
+                    let response = ui
+                        .checkbox(&mut on, t("允許區網訊息（實驗）"))
+                        .on_hover_text(t(
+                            "讓區網上另一台機器用 feditor terminal send --host 把文字送進這台機器的終端機。預設關閉；只有在終端機分頁上按右鍵勾選「允許區網傳入」的終端機才收得到；需要下面的金鑰",
+                        ));
+                    if response.changed() {
+                        action = Some(Action::SetLanEnabled(on));
+                    }
+                    if self.settings.lan_enabled {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("沒有加密：只在信任的區網使用。拿到金鑰的人可以把文字送進你允許的終端機，等於能在那裡執行指令。"),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label(t("埠"));
+                            let mut port = self.settings.lan_port;
+                            if ui
+                                .add(egui::DragValue::new(&mut port).range(1024..=65535))
+                                .changed()
+                            {
+                                action = Some(Action::SetLanPort(port));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(t("金鑰"));
+                            let secret = lan::format_secret(&self.settings.lan_secret);
+                            ui.monospace(&secret);
+                            if ui.button(t("複製")).clicked() {
+                                ui.ctx().copy_text(secret);
+                            }
+                            if ui
+                                .button(t("重新產生"))
+                                .on_hover_text(t("舊金鑰立刻失效，已經用舊金鑰的機器要換新的"))
+                                .clicked()
+                            {
+                                action = Some(Action::RegenLanSecret);
+                            }
+                        });
+                        let mut label = self.settings.lan_prefix;
+                        if ui
+                            .checkbox(&mut label, t("在遠端文字前面加上來源標示"))
+                            .on_hover_text(t(
+                                "遠端送來的文字前面加上 [from @來源位址 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的。要把文字直接當指令送給 shell 時可以關掉，但關掉之後就看不出來源了",
+                            ))
+                            .changed()
+                        {
+                            action = Some(Action::SetLanPrefix(label));
+                        }
+                        ui.label(t("另一台機器："));
+                        ui.monospace("feditor terminal send --host 這台的位址 --secret 金鑰 -t 終端機 \"文字\" -e");
+                    }
+                });
+            });
+        }
         if tab == ABOUT_TAB {
             // ── 關於：視窗標題列不顯示版本，看版本到這裡 ──
             group_title(ui, t("關於"));
@@ -7367,6 +7511,14 @@ impl eframe::App for App {
             if any {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+        // 區網上另一台機器送來的（`lan.rs` 已經驗證過金鑰、只放行 send／list／name）
+        if let Some(rx) = &self.lan_rx {
+            while let Ok(mut req) = rx.try_recv() {
+                if let Some(send) = req.send.take() {
+                    sends.push(send);
+                }
             }
         }
         // `feditor terminal …`：送文字按鍵、開新終端機、查名稱、列清單（不動視窗與焦點），結果回給對方
@@ -11675,6 +11827,95 @@ mod tests {
         assert!(app.terminal_tabs().is_empty());
     }
     #[test]
+    fn remote_send_only_reaches_terminals_that_allow_it_and_is_labelled_with_the_source() {
+        use crate::cli::SendItem::Text;
+        let mut app = App::new(None, Settings::default());
+        app.new_terminal();
+        app.doc.terminal.as_mut().unwrap().set_custom_name("伺服器");
+        app.new_terminal();
+        app.doc.terminal.as_mut().unwrap().set_custom_name("審查");
+        let request = |terminal: Option<&str>, list: bool| {
+            let (reply, _rx) = std::sync::mpsc::channel();
+            single_instance::SendRequest {
+                terminal: terminal.map(str::to_owned),
+                terminal_id: None,
+                items: vec![Text("hi".into())],
+                paste: false,
+                delay_ms: None,
+                new_terminal: None,
+                from_uid: None,
+                lookup: false,
+                list,
+                remote: Some("192.168.1.5".to_owned()),
+                reply,
+            }
+        };
+        let pending = |app: &mut App, name: &str| -> String {
+            app.all_terminals_mut()
+                .into_iter()
+                .find(|t| t.name() == name)
+                .unwrap()
+                .pending_text()
+        };
+        // 預設每個終端機都不允許：看不到、送不進去
+        let err = app.handle_send(&request(Some("審查"), false)).unwrap_err();
+        assert!(err.contains("沒有允許區網傳入"), "{err}");
+        assert_eq!(app.handle_send(&request(None, true)), Ok(String::new()), "list 也看不到");
+        // 只允許「審查」
+        let uid = app
+            .all_terminals_mut()
+            .into_iter()
+            .find(|t| t.name() == "審查")
+            .map(|t| {
+                t.set_remote_input(true);
+                t.uid()
+            })
+            .unwrap();
+        assert_eq!(app.handle_send(&request(Some("審查"), false)), Ok(String::new()));
+        assert_eq!(
+            pending(&mut app, "審查"),
+            format!("[from @192.168.1.5 to 審查 #{uid}] hi"),
+            "要標出來源與收件者"
+        );
+        assert_eq!(pending(&mut app, "伺服器"), "", "沒允許的不能收到");
+        let err = app.handle_send(&request(Some("伺服器"), false)).unwrap_err();
+        assert!(err.contains("找不到") && err.contains("審查"), "{err}");
+        // 沒指定名稱、只有一個允許的就送給它
+        assert_eq!(app.handle_send(&request(None, false)), Ok(String::new()));
+        // list 只列允許的
+        let list = app.handle_send(&request(None, true)).unwrap();
+        assert!(list.contains("審查") && !list.contains("伺服器"), "{list}");
+        // Action 也能切換
+        let ctx = egui::Context::default();
+        // 接收端關掉來源標示：文字原樣送進去，不加前綴
+        app.handle(Action::SetLanPrefix(false), &ctx);
+        assert!(!app.settings.lan_prefix);
+        let before = pending(&mut app, "審查");
+        assert_eq!(app.handle_send(&request(Some("審查"), false)), Ok(String::new()));
+        let after = pending(&mut app, "審查");
+        assert_eq!(after[before.len()..], *"hi", "沒有 [from …] 前綴：{after:?}");
+        app.handle(Action::SetLanPrefix(true), &ctx);
+        app.handle(Action::SetRemoteInput(uid, false), &ctx);
+        assert!(app.handle_send(&request(Some("審查"), false)).is_err());
+    }
+
+    #[test]
+    fn the_lan_switch_starts_and_stops_the_listener_and_a_new_secret_replaces_the_old() {
+        let mut app = App::new(None, Settings::default());
+        let ctx = egui::Context::default();
+        app.settings.lan_port = 50000 + (std::process::id() % 5000) as u16;
+        app.handle(Action::SetLanEnabled(true), &ctx);
+        assert!(app.settings.lan_enabled && app.lan_server.is_some());
+        let first = app.settings.lan_secret.clone();
+        assert_eq!(first.len(), 20, "第一次開啟要產生金鑰");
+        app.handle(Action::RegenLanSecret, &ctx);
+        assert_ne!(app.settings.lan_secret, first);
+        assert!(app.lan_server.is_some(), "換金鑰後重新監聽");
+        app.handle(Action::SetLanEnabled(false), &ctx);
+        assert!(!app.settings.lan_enabled && app.lan_server.is_none() && app.lan_rx.is_none());
+    }
+
+    #[test]
     fn send_goes_to_the_named_terminal_in_any_pane_without_changing_focus() {
         use crate::cli::SendItem::{Key, Text};
         let mut app = App::new(None, Settings::default());
@@ -12118,7 +12359,18 @@ fn main() -> eframe::Result {
                     },
                 )
             })
-            .and_then(|()| single_instance::send(&send));
+            .and_then(|()| match &args.host {
+                // 區網上另一台機器（見 lan.rs）：金鑰來自 --secret 或環境變數 FEDITOR_SECRET
+                Some(host) => {
+                    let secret = args
+                        .secret
+                        .clone()
+                        .or_else(|| std::env::var("FEDITOR_SECRET").ok())
+                        .unwrap_or_default();
+                    lan::send_remote(host, &secret, &send)
+                }
+                None => single_instance::send(&send),
+            });
         match result {
             // 開了新終端機、查名稱、列清單：印出結果（新終端機的名稱讓呼叫的人之後用 -t 指它）
             Ok(name) if !name.is_empty() => cli_print(false, &format!("{name}\n")),
@@ -12219,6 +12471,7 @@ fn main() -> eframe::Result {
             app.sync_shell_menu();
             app.sync_cli_command();
             app.sync_desktop_entry();
+            app.sync_lan(&cc.egui_ctx);
             app.sync_file_assoc();
             app.os_recent_enabled = true;
             app.sync_recent_os();

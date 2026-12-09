@@ -69,6 +69,9 @@ pub struct TerminalPane {
     number: usize,
     /// 使用者自己取的名字；沒有就用「終端機 N」。
     custom_name: Option<String>,
+    /// 允許區網上另一台機器的 `feditor terminal --host` 把文字送進這個終端機（預設關，不存進工作階段：
+    /// 重開 FEditor 要重新允許；見 `lan.rs`）。
+    remote_input: bool,
     /// 還沒開 shell（第一次畫的時候才知道有幾格）。開失敗時是錯誤訊息。
     term: Option<Terminal>,
     error: Option<String>,
@@ -278,6 +281,15 @@ impl TerminalPane {
         }
     }
 
+    /// 是否允許區網上的遠端把文字送進來。
+    pub fn remote_input(&self) -> bool {
+        self.remote_input
+    }
+
+    pub fn set_remote_input(&mut self, on: bool) {
+        self.remote_input = on;
+    }
+
     /// 終端機的名稱（分頁標籤最前面那段）：自己取的名字，沒有就是預設的「終端機 2」。
     pub fn name(&self) -> String {
         self.custom_name
@@ -318,6 +330,7 @@ impl TerminalPane {
             uid: NEXT_UID.fetch_add(1, Ordering::Relaxed),
             number,
             custom_name: None,
+            remote_input: false,
             term: None,
             error: None,
             dir,
@@ -495,6 +508,24 @@ pub(crate) fn with_from_prefix(
             Some(crate::cli::SendItem::Text(text)) => text.insert_str(0, &prefix),
             _ => items.insert(0, crate::cli::SendItem::Text(prefix)),
         }
+    }
+    items
+}
+
+/// 區網來的內容前面加上來源的標示：`[from @192.168.1.5 to 審查 #5] `。來源是這個 FEditor 依連線的位址填的，
+/// 寄件端不能自己指定，所以收的人（常常是 AI 助理）看得出這段文字是從網路上來的。
+/// 接收端可以在設定面板「區網」頁關掉（`Settings::lan_prefix`；要把文字直接送給 shell 當指令時）。
+pub(crate) fn with_remote_prefix(
+    items: &[crate::cli::SendItem],
+    remote: &str,
+    to_name: &str,
+    to_uid: u64,
+) -> Vec<crate::cli::SendItem> {
+    let mut items = items.to_vec();
+    let prefix = format!("[from @{remote} to {to_name} #{to_uid}] ");
+    match items.first_mut() {
+        Some(crate::cli::SendItem::Text(text)) => text.insert_str(0, &prefix),
+        _ => items.insert(0, crate::cli::SendItem::Text(prefix)),
     }
     items
 }
@@ -907,10 +938,93 @@ impl App {
     /// `feditor terminal send|new|name|list` 的處理：需要的話先開新終端機，再把內容送進去（送給誰見 [`App::send_to_terminal`]）。
     /// 成功回傳要告訴對方的資訊（開了新終端機就是它的名稱，否則空字串）。
     /// 開新終端機不把視窗叫到前面，輸入焦點也回到原來的窗格；送出者（`--from`）找不到時整個要求都不執行。
+    /// 區網上另一台機器送來的要求（`lan.rs`）：只看得到、也只送得進有勾選「允許區網傳入」的終端機，
+    /// 內容前面加上來源的標示。不走本機那條路（不開新終端機、不用 `--from`、不改焦點）。
+    fn handle_remote_send(
+        &mut self,
+        request: &crate::single_instance::SendRequest,
+    ) -> Result<String, String> {
+        let remote = request.remote.as_deref().unwrap_or("?").to_owned();
+        let label = self.settings.lan_prefix; // 設定：要不要在內容前面加上來源標示
+        let mut allowed: Vec<&mut TerminalPane> = self
+            .all_terminals_mut()
+            .into_iter()
+            .filter(|t| t.remote_input())
+            .collect();
+        if request.list {
+            let entries: Vec<_> = allowed
+                .iter()
+                .map(|t| (t.uid(), t.name(), t.session_dir()))
+                .collect();
+            return Ok(format_terminal_list(entries));
+        }
+        if request.lookup {
+            let id = request.terminal_id.ok_or("沒有指定終端機的編號")?;
+            return allowed
+                .iter()
+                .find(|t| t.uid() == id)
+                .map(|t| t.name())
+                .ok_or_else(|| format!("找不到編號 #{id} 的終端機（或它沒有允許區網傳入）"));
+        }
+        if allowed.is_empty() {
+            return Err(
+                "這台機器沒有允許區網傳入的終端機（在終端機的分頁上按右鍵，勾選「允許區網傳入」）"
+                    .to_owned(),
+            );
+        }
+        let names: Vec<String> = allowed.iter().map(|t| t.name()).collect();
+        let list = format!("允許區網傳入的終端機：{}", names.join("、"));
+        let index = if let Some(id) = request.terminal_id {
+            allowed
+                .iter()
+                .position(|t| t.uid() == id)
+                .ok_or_else(|| format!("找不到編號 #{id} 的終端機（或它沒有允許區網傳入）。{list}"))?
+        } else {
+            match request.terminal.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                Some(wanted) => {
+                    let number: Option<usize> = wanted.parse().ok();
+                    let matches: Vec<usize> = (0..allowed.len())
+                        .filter(|&i| {
+                            names[i].eq_ignore_ascii_case(wanted)
+                                || allowed[i].title().eq_ignore_ascii_case(wanted)
+                                || (number == Some(allowed[i].number())
+                                    && allowed[i].custom_name().is_none())
+                        })
+                        .collect();
+                    match matches.as_slice() {
+                        [one] => *one,
+                        [] => return Err(format!("找不到終端機「{wanted}」。{list}")),
+                        _ => {
+                            return Err(format!(
+                                "有好幾個終端機叫「{wanted}」，沒辦法決定要送給哪一個。{list}"
+                            ));
+                        }
+                    }
+                }
+                None if allowed.len() == 1 => 0,
+                None => return Err(format!("沒有指定終端機（用 -t 名稱）。{list}")),
+            }
+        };
+        let target = &mut allowed[index];
+        let items = if label {
+            with_remote_prefix(&request.items, &remote, &target.name(), target.uid())
+        } else {
+            request.items.clone()
+        };
+        let delay = request.delay_ms.map(std::time::Duration::from_millis);
+        target
+            .send_input_delayed(&items, request.paste, delay)
+            .map(|()| String::new())
+    }
+
     pub(crate) fn handle_send(
         &mut self,
         request: &crate::single_instance::SendRequest,
     ) -> Result<String, String> {
+        // 區網來的一律走專用的路（`feditor` 本機行程才走下面完整的那條）
+        if request.remote.is_some() {
+            return self.handle_remote_send(request);
+        }
         // `terminal list`：列出現有的終端機，不送任何東西
         if request.list {
             let entries: Vec<_> = self

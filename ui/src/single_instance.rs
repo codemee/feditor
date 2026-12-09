@@ -159,21 +159,24 @@ pub struct SendRequest {
     pub lookup: bool,
     /// 只問現在有哪些終端機（不送內容）：每行一個，`#編號⇥名稱⇥資料夾`。
     pub list: bool,
+    /// 這個要求是從區網上另一台機器送來的（值是對方的位址）：不是本機的 `feditor` 行程。
+    /// 只能送進「允許遠端傳入」的終端機，內容前面會加上來源的標示（見 `TerminalPane::handle_remote_send`）。
+    pub remote: Option<String>,
     /// 成功時回覆附帶的資訊（開了新終端機或 `lookup` 就是名稱，`list` 是清單，沒有就是空字串）。
     pub reply: mpsc::Sender<Result<String, String>>,
 }
 
 /// 文字要拆成不超過這麼多字元一行送出（協定一行有長度上限）。
-const TEXT_CHUNK: usize = 4000;
+pub(crate) const TEXT_CHUNK: usize = 4000;
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('\n', "\\n")
         .replace('\r', "\\r")
         .replace('\t', "\\t")
 }
 
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -203,9 +206,21 @@ pub fn send_at(name: &str, args: &SendArgs) -> Result<String, String> {
         .map_err(|_| "FEditor 沒有在執行，沒辦法送".to_owned())?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let message = format!("{MAGIC_SEND} {}\n{}", user_name(), build_send_body(args));
+    stream
+        .write_all(message.as_bytes())
+        .map_err(|e| format!("送出失敗：{e}"))?;
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .map_err(|_| "FEditor 沒有回應".to_owned())?;
+    parse_reply(&reply)
+}
+
+/// `send` 請求第一行之後的內容（以空行結尾）。本機 socket 與區網連線共用。
+pub(crate) fn build_send_body(args: &SendArgs) -> String {
     let mut message = format!(
-        "{MAGIC_SEND} {}\nsend\t{}\n",
-        user_name(),
+        "send\t{}\n",
         escape(args.terminal.as_deref().unwrap_or(""))
     );
     if args.paste {
@@ -260,13 +275,11 @@ pub fn send_at(name: &str, args: &SendArgs) -> Result<String, String> {
         }
     }
     message.push('\n');
-    stream
-        .write_all(message.as_bytes())
-        .map_err(|e| format!("送出失敗：{e}"))?;
-    let mut reply = String::new();
-    BufReader::new(stream)
-        .read_line(&mut reply)
-        .map_err(|_| "FEditor 沒有回應".to_owned())?;
+    message
+}
+
+/// 伺服器回的那一行（`OK`、`OK⇥資訊`、`ERR⇥原因`）→ 結果。本機 socket 與區網連線共用。
+pub(crate) fn parse_reply(reply: &str) -> Result<String, String> {
     let reply = reply.trim_end_matches(['\r', '\n']);
     if reply == "OK" {
         Ok(String::new())
@@ -542,38 +555,7 @@ pub fn serve(
                 }
                 if let Some(args) = parsed.send {
                     // send：等畫面那邊處理完，把結果（OK 或錯誤）回給對方
-                    let (reply_tx, reply_rx) = mpsc::channel();
-                    let request = Request {
-                        targets: Vec::new(),
-                        done: None,
-                        install: None,
-                        send: Some(SendRequest {
-                            terminal: args.terminal,
-                            terminal_id: args.terminal_id,
-                            items: args.items,
-                            paste: args.paste,
-                            delay_ms: args.delay_ms,
-                            new_terminal: args.new_terminal,
-                            from_uid: args.from_uid,
-                            lookup: args.lookup,
-                            list: args.list,
-                            reply: reply_tx,
-                        }),
-                    };
-                    if tx.send(request).is_err() {
-                        return;
-                    }
-                    notify();
-                    let answer = match reply_rx.recv_timeout(Duration::from_secs(8)) {
-                        Ok(Ok(info)) if info.is_empty() => "OK\n".to_owned(),
-                        Ok(Ok(info)) => format!("OK\t{}\n", escape(&info)),
-                        Ok(Err(message)) => format!("ERR\t{}\n", escape(&message)),
-                        Err(_) => format!(
-                            "ERR\t{}\n",
-                            escape("FEditor 沒有及時處理（可能正在顯示對話框）")
-                        ),
-                    };
-                    let _ = stream.write_all(answer.as_bytes());
+                    dispatch_send(args, None, &tx, &*notify, &mut stream);
                     return;
                 }
                 if targets.is_empty() {
@@ -604,11 +586,55 @@ pub fn serve(
     rx
 }
 
-struct InstallArgs {
-    kind: crate::ext_install::Kind,
-    name: String,
-    content: String,
-    remove: bool,
+/// 把一個 `send` 請求交給畫面執行緒、等它處理完，再把結果（`OK`、`OK⇥資訊` 或 `ERR⇥原因`）寫回連線。
+/// `remote` 是區網上對方的位址（本機 socket 來的是 `None`）。
+pub(crate) fn dispatch_send(
+    args: SendArgs,
+    remote: Option<String>,
+    tx: &mpsc::Sender<Request>,
+    notify: &(dyn Fn() + Send + Sync),
+    stream: &mut impl Write,
+) {
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let request = Request {
+        targets: Vec::new(),
+        done: None,
+        install: None,
+        send: Some(SendRequest {
+            terminal: args.terminal,
+            terminal_id: args.terminal_id,
+            items: args.items,
+            paste: args.paste,
+            delay_ms: args.delay_ms,
+            new_terminal: args.new_terminal,
+            from_uid: args.from_uid,
+            lookup: args.lookup,
+            list: args.list,
+            remote,
+            reply: reply_tx,
+        }),
+    };
+    if tx.send(request).is_err() {
+        return;
+    }
+    notify();
+    let answer = match reply_rx.recv_timeout(Duration::from_secs(8)) {
+        Ok(Ok(info)) if info.is_empty() => "OK\n".to_owned(),
+        Ok(Ok(info)) => format!("OK\t{}\n", escape(&info)),
+        Ok(Err(message)) => format!("ERR\t{}\n", escape(&message)),
+        Err(_) => format!(
+            "ERR\t{}\n",
+            escape("FEditor 沒有及時處理（可能正在顯示對話框）")
+        ),
+    };
+    let _ = stream.write_all(answer.as_bytes());
+}
+
+pub(crate) struct InstallArgs {
+    pub(crate) kind: crate::ext_install::Kind,
+    pub(crate) name: String,
+    pub(crate) content: String,
+    pub(crate) remove: bool,
 }
 
 struct Parsed {
@@ -637,13 +663,38 @@ fn read_request(stream: Stream) -> Option<Parsed> {
     {
         return None;
     }
+    let Body {
+        targets,
+        wait,
+        install,
+        send,
+    } = parse_body(&mut reader)?;
+    Some(Parsed {
+        targets,
+        wait,
+        install,
+        send,
+        stream,
+    })
+}
+
+/// 請求第一行之後的內容（直到空行）解析出來的結果。本機 socket 與區網連線共用。
+pub(crate) struct Body {
+    pub(crate) targets: Vec<Target>,
+    pub(crate) wait: bool,
+    pub(crate) install: Option<InstallArgs>,
+    pub(crate) send: Option<SendArgs>,
+}
+
+/// 讀請求第一行之後的每一行，直到空行；格式不對、太長、行太多、沒有結尾空行都是 `None`。
+pub(crate) fn parse_body<R: BufRead>(reader: &mut R) -> Option<Body> {
     let mut targets = Vec::new();
     let mut wait = false;
     let mut send: Option<SendArgs> = None;
     let mut install: Option<InstallArgs> = None;
     for _ in 0..2000 {
         let mut line = String::new();
-        if std::io::Read::take(&mut reader, 32768)
+        if std::io::Read::take(&mut *reader, 32768)
             .read_line(&mut line)
             .ok()?
             == 0
@@ -663,12 +714,11 @@ fn read_request(stream: Stream) -> Option<Parsed> {
             {
                 return None;
             }
-            return Some(Parsed {
+            return Some(Body {
                 targets,
                 wait,
                 install,
                 send,
-                stream,
             });
         }
         if line == "wait" {

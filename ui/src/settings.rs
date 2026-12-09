@@ -227,6 +227,14 @@ pub struct Settings {
     pub cli_command: bool,
     /// 在應用程式選單加入 FEditor 的 `.desktop` 與圖示（Linux）。
     pub desktop_entry: bool,
+    /// 允許區網上另一台機器把文字送進（有勾選「允許區網傳入」的）終端機（`lan.rs`；預設關，實驗功能，沒有加密）。
+    pub lan_enabled: bool,
+    /// 區網訊息監聽的埠。
+    pub lan_port: u16,
+    /// 區網訊息的共用金鑰（第一次開啟時產生；對方要用它才送得進來）。
+    pub lan_secret: String,
+    /// 區網來的文字前面要不要加上來源標示（`[from @位址 to 名稱 #編號] `；預設開）。
+    pub lan_prefix: bool,
     /// 雙按檔案時，讓選到的類別（[`Settings::file_assoc_groups`]）預設用 FEditor 開啟。
     pub file_assoc: bool,
     /// 要讓 FEditor 接手的檔案類別（`file_assoc::GROUPS` 的 `key`）；預設是程式碼與設定檔。
@@ -290,6 +298,10 @@ impl Default for Settings {
             shell_menu: false,
             cli_command: false,
             desktop_entry: false,
+            lan_enabled: false,
+            lan_port: crate::lan::DEFAULT_PORT,
+            lan_secret: String::new(),
+            lan_prefix: true,
             file_assoc: false,
             file_assoc_groups: crate::file_assoc::default_groups(),
             search_dock_edge: crate::search_dock::DockEdge::Right,
@@ -465,6 +477,29 @@ impl Settings {
                         settings.shell_menu = on;
                     }
                 }
+                "lan_enabled" => {
+                    if let Some(on) = parse_bool(value) {
+                        settings.lan_enabled = on;
+                    }
+                }
+                "lan_port" => {
+                    if let Ok(port) = value.trim().parse::<u16>()
+                        && port >= 1024
+                    {
+                        settings.lan_port = port;
+                    }
+                }
+                "lan_prefix" => {
+                    if let Some(on) = parse_bool(value) {
+                        settings.lan_prefix = on;
+                    }
+                }
+                "lan_secret" => {
+                    let secret = crate::lan::normalize_secret(value);
+                    if !secret.is_empty() {
+                        settings.lan_secret = secret;
+                    }
+                }
                 "desktop_entry" => {
                     if let Some(on) = parse_bool(value) {
                         settings.desktop_entry = on;
@@ -635,6 +670,12 @@ impl Settings {
         text.push_str(&format!("shell_menu = {}\n", self.shell_menu));
         text.push_str(&format!("cli_command = {}\n", self.cli_command));
         text.push_str(&format!("desktop_entry = {}\n", self.desktop_entry));
+        text.push_str(&format!("lan_enabled = {}\n", self.lan_enabled));
+        text.push_str(&format!("lan_port = {}\n", self.lan_port));
+        text.push_str(&format!("lan_prefix = {}\n", self.lan_prefix));
+        if !self.lan_secret.is_empty() {
+            text.push_str(&format!("lan_secret = {}\n", self.lan_secret));
+        }
         text.push_str(&format!("file_assoc = {}\n", self.file_assoc));
         let groups: Vec<&str> = self.file_assoc_groups.iter().map(String::as_str).collect();
         text.push_str(&format!("file_assoc_groups = {}\n", groups.join(",")));
@@ -1209,6 +1250,31 @@ mod tests {
             back.runtime_choices.len() == 1,
             "含等號的資料夾不寫進設定檔"
         );
+    }
+
+    #[test]
+    fn the_lan_settings_are_off_by_default_and_round_trip() {
+        let d = Settings::default();
+        assert!(!d.lan_enabled && d.lan_secret.is_empty());
+        assert!(d.lan_prefix, "來源標示預設要加");
+        assert!(!Settings::parse("lan_prefix = false").lan_prefix);
+        let mut off = Settings::default();
+        off.lan_prefix = false;
+        assert!(!Settings::parse(&off.to_text()).lan_prefix);
+        assert_eq!(d.lan_port, crate::lan::DEFAULT_PORT);
+        let mut s = Settings::default();
+        s.lan_enabled = true;
+        s.lan_port = 50123;
+        s.lan_secret = "ABCDE23456FGHJK23456".to_owned();
+        let back = Settings::parse(&s.to_text());
+        assert!(back.lan_enabled);
+        assert_eq!(back.lan_port, 50123);
+        assert_eq!(back.lan_secret, "ABCDE23456FGHJK23456");
+        // 手寫的設定檔：埠太小或不是數字就維持預設，金鑰可以帶 - 與小寫
+        let parsed = Settings::parse("lan_port = 80\nlan_secret = abcde-23456-fghjk-23456\n");
+        assert_eq!(parsed.lan_port, crate::lan::DEFAULT_PORT);
+        assert_eq!(parsed.lan_secret, "ABCDE23456FGHJK23456");
+        assert_eq!(Settings::parse("lan_port = x").lan_port, crate::lan::DEFAULT_PORT);
     }
 
     #[test]

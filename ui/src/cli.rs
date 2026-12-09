@@ -141,6 +141,10 @@ pub struct Args {
     pub port: Option<u16>,
     /// `--instance`：這次用哪個執行個體名稱和別的 FEditor 溝通（優先於 `--port`）；沒指定用 `FEDITOR_INSTANCE` 或預設。
     pub instance: Option<String>,
+    /// `--host 位址[:埠]`：`terminal send|list|name` 送到區網上另一台機器的 FEditor（見 `lan`），不是本機；沒指定就是本機。
+    pub host: Option<String>,
+    /// `--secret 金鑰`：`--host` 對方的金鑰；沒指定用環境變數 `FEDITOR_SECRET`。
+    pub secret: Option<String>,
     /// 要求某個子命令的說明（`feditor terminal send --help`）：直接是那段說明文字，印出來就結束。
     pub help_for: Option<&'static str>,
     /// `feditor skill …`：列出或印出內建的 Agent skill 就結束。
@@ -339,6 +343,9 @@ pub const SEND_USAGE: &str = "\
   --as 編號             明確指定寄件人（7、id:7 或 \"#7\"），同時等於 --from，不看 FEDITOR_TERMINAL。
                         回覆時用收到的訊息裡「to」那個編號，例如 --as id:5
   --instance 名稱       和其他 FEditor 溝通用的執行個體名稱（--port 埠 是舊的寫法）
+  --host 位址[:埠]      送到區網上另一台機器的 FEditor（預設埠 49800），要搭配 --secret 金鑰（也可以用環境變數
+                        FEDITOR_SECRET）。對方要在設定面板打開「區網訊息」，並在那個終端機的分頁上按右鍵勾選
+                        「允許區網傳入」。只能送文字與按鍵（不能 --new、--from）；內容沒有加密，只適合信任的區網
 
 文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
   feditor terminal send -t 伺服器 \"cargo run\" -e
@@ -431,6 +438,16 @@ fn take_port(
         out.port = Some(parse_port(&value.to_string_lossy())?);
     } else if let Some(value) = text.strip_prefix("--port=") {
         out.port = Some(parse_port(value)?);
+    } else if text == "--host" {
+        let value = args.next().ok_or("--host 後面要接位址")?;
+        out.host = Some(value.to_string_lossy().trim().to_owned());
+    } else if let Some(value) = text.strip_prefix("--host=") {
+        out.host = Some(value.trim().to_owned());
+    } else if text == "--secret" {
+        let value = args.next().ok_or("--secret 後面要接金鑰")?;
+        out.secret = Some(value.to_string_lossy().into_owned());
+    } else if let Some(value) = text.strip_prefix("--secret=") {
+        out.secret = Some(value.to_owned());
     } else {
         return Ok(false);
     }
@@ -463,7 +480,10 @@ fn parse_with(
     // 最前面的 --instance 名稱、--port 埠（或 =值 的寫法）：後面接哪種模式都適用
     while let Some(arg) = args.peek() {
         let text = arg.to_string_lossy().into_owned();
-        if !text.starts_with("--port") && !text.starts_with("--instance") {
+        if !["--port", "--instance", "--host", "--secret"]
+            .iter()
+            .any(|o| text.starts_with(o))
+        {
             break;
         }
         args.next();
@@ -1243,6 +1263,23 @@ mod tests {
             .send
             .unwrap();
         assert_eq!(send.new_terminal.unwrap().name.as_deref(), Some("-x"));
+    }
+
+    #[test]
+    fn host_and_secret_work_in_the_terminal_subcommands_in_any_position() {
+        let a = run(&["terminal", "send", "--host", "192.168.1.20:50000", "--secret", "AB-CD", "-t", "x", "hi"], &[]).unwrap();
+        assert_eq!(a.host.as_deref(), Some("192.168.1.20:50000"));
+        assert_eq!(a.secret.as_deref(), Some("AB-CD"));
+        assert_eq!(a.send.unwrap().terminal.as_deref(), Some("x"));
+        let a = run(&["--host=pc2", "terminal", "list", "--secret=K"], &[]).unwrap();
+        assert_eq!((a.host.as_deref(), a.secret.as_deref()), (Some("pc2"), Some("K")));
+        assert!(a.send.unwrap().list);
+        // 沒指定就是本機
+        let a = run(&["terminal", "list"], &[]).unwrap();
+        assert_eq!((a.host, a.secret), (None, None));
+        // 缺值
+        assert!(run(&["terminal", "list", "--host"], &[]).is_err());
+        assert!(run(&["terminal", "list", "--secret"], &[]).is_err());
     }
 
     #[test]

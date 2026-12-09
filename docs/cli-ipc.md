@@ -94,6 +94,28 @@ macOS 的 Finder 是用 Apple Event 送路徑，程式直接呼叫 `parse_target
 
 **版本相容**：`send` 系列用 `FEDITOR3` 開頭，不認得的舊版會把它當陌生資料丟掉，用戶端就知道對方太舊；新增的行（`to`、`from`、`new`、`lookup`）舊版也會直接忽略，但舊版會**照常送出內容**，所以要求新功能時對方一定要是新版。
 
+### 區網連線（`FEDITOR4`，實驗）
+
+設定面板打開「允許區網訊息」才會有的第二條入口（`ui/src/lan.rs`），**預設關閉**。和本機 socket 不同的地方：
+
+```
+伺服器 → CHALLENGE <32 個十六進位字元的隨機數>      連上來就先送
+用戶端 → FEDITOR4 <HMAC 的十六進位>                  HMAC-SHA256(金鑰, 隨機數 + "\n" + 請求全文)
+用戶端 → send⇥… / text⇥… / key⇥… / list / to⇥…     和本機的 send 系列一樣，到空行結束
+伺服器 → OK / OK⇥資訊 / ERR⇥原因
+```
+
+| 項目 | 做法 |
+|---|---|
+| 認證 | 共用金鑰（20 個英數字）；認證碼綁定隨機數與請求全文，所以不能重放（每個連線的隨機數不同）、內容被改過也驗不過；比對用定時比較，失敗時多等 1 秒再回 |
+| 放行 | 用**允許清單**：只有 `send`（文字、按鍵、`paste`、`delay`、`-t 名稱` 或 `to` 編號）、`list`、`lookup`。`open`、`wait`、`install`、`uninstall`、`new`、`from` 一律回 `ERR` |
+| 來源 | 接收端用連線的位址填 `SendRequest.remote`；預設在內容前面加 `[from @位址 to 名稱 #編號] `，寄件端不能自己指定；接收端的設定 `lan_prefix`（「區網」頁）關掉就不加，文字原樣送進去 |
+| 終端機 | 只有分頁上勾選「允許區網傳入」的終端機看得到、送得進去（`TerminalPane::handle_remote_send`），其餘回「找不到」 |
+| 連線限制 | 只接受私有網段（10/8、172.16/12、192.168/16）、連結本地與本機的位址；同時最多 8 個連線；請求全文最多 1 MB、每行 32 KB、2000 行 |
+| 加密 | **沒有**。階段 2 才會換成 Noise；現在只適合信任的區網 |
+
+用戶端是 `feditor terminal send|list|name --host 位址[:埠] --secret 金鑰`（金鑰也可以放環境變數 `FEDITOR_SECRET`，預設埠 49800），`lan::send_remote`。前面的 `FEDITOR2`／`FEDITOR3` 握手只存在於本機 socket；區網版不看使用者名稱。設計與還沒做的部分見[設計提案](lan-messaging.md)。
+
 ## 4. 一個要求的旅程
 
 以 `feditor terminal send --from -t 審查 "你好" -e` 為例：

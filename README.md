@@ -60,6 +60,24 @@ feditor terminal new 審查                          # 只開終端機
 feditor terminal new 伺服器 -d ~/code/app --text "cargo run" -e   # 開好就執行
 ```
 
+**送到區網上另一台機器的 FEditor（實驗）**：`feditor terminal send|list|name --host 位址` 把內容送進另一台機器上的終端機。**沒有加密，只適合信任的區網**；預設關閉，要兩邊都設定好才能用：
+
+| 步驟 | 在哪裡 | 怎麼做 |
+|---|---|---|
+| 1 | 收訊息的機器 | 設定面板「區網」頁勾選「允許區網訊息（實驗）」，記下顯示的**金鑰**與埠（預設 49800） |
+| 2 | 收訊息的機器 | 在要收訊息的終端機分頁上**按右鍵 → 勾選「允許區網傳入」**（沒勾選的終端機看不到、也送不進去；重開 FEditor 要重新勾選） |
+| 3 | 送訊息的機器 | `feditor terminal send --host 對方位址 --secret 金鑰 -t 終端機名稱 "文字" -e`（金鑰也可以放在環境變數 `FEDITOR_SECRET`） |
+
+```text
+feditor terminal list --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456
+feditor terminal send --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456 -t 審查 "請看 src/main.rs" --paste -e
+                    ↓  對方的「審查」收到：[from @192.168.1.5 to 審查 #5] 請看 src/main.rs
+```
+
+- 只能 `send`（文字與按鍵）、`list`、`name`；不能開檔、安裝、開新終端機，也不能用 `--from`。
+- 收到的文字前面預設會加上來源（`[from @寄件機器的位址 …]`），是接收端依連線位址填的，寄件端不能自己指定。接收端可以在設定面板「區網」頁取消勾選「在遠端文字前面加上來源標示」，文字就原樣送進去（要直接當指令送給 shell 時用；關掉後看不出來源）。
+- 只接受私有網段（10.x、172.16–31.x、192.168.x）與本機的連線；金鑰錯誤會被拒絕。設計與限制見[設計提案](docs/lan-messaging.md)。
+
 **讓終端機互相溝通**：例如終端機 A 裡的 Claude Code 把工作交給終端機 B 裡的另一個 Claude Code，B 做完再回報。
 
 ```text

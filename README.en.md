@@ -71,6 +71,24 @@ feditor terminal new Review                          # just open a terminal
 feditor terminal new Server -d ~/code/app --text "cargo run" -e   # open it and run a command
 ```
 
+**Send to a FEditor on another machine in the LAN (experimental)**: `feditor terminal send|list|name --host ADDRESS` puts content into a terminal on another machine. **It is not encrypted and only suits a trusted LAN**; it is off by default and both sides must be set up:
+
+| Step | Where | How |
+|---|---|---|
+| 1 | The receiving machine | Tick "Allow LAN messages (experimental)" on the "LAN" page of the settings panel and note the **key** and the port (49800 by default) |
+| 2 | The receiving machine | **Right-click the tab** of the terminal that should receive and **tick "Allow LAN input"** (terminals that are not ticked are neither visible nor reachable; tick again after restarting FEditor) |
+| 3 | The sending machine | `feditor terminal send --host ADDRESS --secret KEY -t TERMINAL "text" -e` (the key can also be in the environment variable `FEDITOR_SECRET`) |
+
+```text
+feditor terminal list --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456
+feditor terminal send --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456 -t Review "look at src/main.rs" --paste -e
+                    ↓  "Review" over there receives: [from @192.168.1.5 to Review #5] look at src/main.rs
+```
+
+- Only `send` (text and keys), `list` and `name` work; no opening files, installing, opening new terminals or `--from`.
+- Received text is prefixed with its source by default (`[from @SENDER-ADDRESS …]`), filled in by the receiver from the connection's address; the sender cannot set it. The receiver can untick "Prefix remote text with its source" on the "LAN" page of the settings panel to have the text delivered as is (for sending straight to a shell as commands; the source can no longer be seen).
+- Only private ranges (10.x, 172.16–31.x, 192.168.x) and local connections are accepted; a wrong key is refused. For the design and limits see the [design proposal](docs/lan-messaging.en.md).
+
 **Letting terminals talk to each other**: for example the Claude Code in terminal A hands a job to another Claude Code in terminal B, which reports back when done.
 
 ```text
