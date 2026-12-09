@@ -205,7 +205,7 @@ The release targets are Windows x64, macOS (Apple Silicon), Linux x64 and Linux 
 
 | Phase | Content | Size |
 |---|---|---|
-| **0** | Forward the local socket with SSH to check whether messaging across machines is really needed (section 11) | no code |
+| **0** | Forward the local socket with SSH to check whether messaging across machines is really needed (section 11; the mechanism has been verified on one machine) | no code |
 | **1** | Make `read_request` generic; add a TCP listener that is off by default; first use a pairing code with an HMAC challenge-response (**trusted LANs only, no encryption**; the settings panel must warn clearly); allow only `send` / `list` / `lookup`; a per-terminal remote-input switch; a `--host` option on the client | a few hundred lines |
 | **2** | Switch to Noise encryption and public-key pairing, a trust list, connection and rate limits, a visible status indicator | medium, adds `snow` |
 | **3** | Machine-name addressing (`-t` with `--host MACHINE`), the machine in the prefix, mDNS discovery | medium, adds `mdns-sd` |
@@ -233,8 +233,25 @@ feditor terminal send --instance hostB -t review "hello" -e
 ```
 
 - SSH takes care of authentication and encryption.
-- **Limits**: the server requires the user name on the first line to equal its own, so **the user names on the two machines must be the same**, otherwise the handshake is refused; support for socket forwarding in Windows OpenSSH is not confirmed; a tunnel has to be opened first.
-- We have **not tried this**; it is inferred from the code. Trying it is the first task of phase 0.
+- **Limits**: the server requires the user name on the first line to equal its own, so **the user names on the two machines must be the same**, otherwise the handshake is refused; a tunnel has to be opened first.
+
+**Test results (2026-12-09, Linux aarch64, OpenSSH 9.6, FEditor 0.23.0)**
+
+Setup: a private sshd (port 2222, throw-away keys) on the same machine stands in for the "remote", so this verifies the **forwarding mechanism and the protocol handshake**, not a real network between two machines.
+
+| Item | Result |
+|---|---|
+| Sending locally (control) | works |
+| Forwarding the socket with `ssh -L`, then `--instance hostB` with text plus Enter | **works**, the command runs in the remote terminal |
+| `terminal list` through the tunnel | works, lists the remote terminals |
+| Sending 3000 characters through the tunnel | works, received in full |
+| Sending to a terminal that does not exist | reports "terminal not found", exit code 1; the error message comes back correctly |
+| Sender account differs from the server's account | **fails**: "FEditor did not respond", nothing runs (as predicted) |
+| Sending after the tunnel is gone | "FEditor is not running, cannot send", exit code 1 |
+
+- The local path of the tunnel uses the **sender's** user name (`feditor-<sender user>-<name>.sock`) and the remote path the **server's**; the file names match up even when the names differ, but the user name in the handshake differs and is still refused.
+- After a tunnel dies the local socket file is left behind, so use `-o StreamLocalBindUnlink=yes` to let the next one recreate it; a leftover file never misdelivers, it only yields "not running".
+- **Not verified**: a real network and firewall between two machines, Windows OpenSSH with Unix-socket forwarding, and macOS.
 
 ## 12. Open questions
 
