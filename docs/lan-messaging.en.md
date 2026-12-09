@@ -194,7 +194,7 @@ The differences are in **behavior**, not code:
 
 | Item | Difference | Handling |
 |---|---|---|
-| Firewall | Windows shows a firewall dialog the first time something listens; macOS asks whether to allow incoming connections for a program without notarization (ours is only ad-hoc signed); on Linux `ufw` or `firewalld` silently blocks it with no prompt | Explain it in the settings panel and docs; when listening fails or nothing connects, hint at the firewall |
+| Firewall | **Expected**: Windows shows a firewall dialog the first time something listens; with the system firewall on, macOS may ask whether to allow incoming connections for a program without notarization (ours is only ad-hoc signed); on Linux `ufw` or `firewalld` silently blocks it with no prompt. **Observed**: macOS showed no block or prompt, and this Linux machine did not block either (both firewalls were in their default state, nothing configured); whether the Windows dialog appeared was not recorded | Explain it in the settings panel and docs; when listening fails or nothing connects, hint at the firewall |
 | Discovery (mDNS) | The operating system's `.local` name resolution is not uniform: Linux needs avahi and nss-mdns | Do not rely on the system resolver; use a pure-Rust crate such as `mdns-sd` (check first that it builds on all four release targets) |
 | Several or virtual adapters | VPN, Docker and WSL adapters may get bound | Let the user pick the adapter; bind only private ranges by default |
 | Laptop sleep | The connection drops after waking | Client timeouts and retries (behavior, not platform code) |
@@ -237,13 +237,13 @@ It is implemented in `ui/src/lan.rs`, `single_instance.rs`, `terminal_pane.rs` a
 
 | Item | Detail |
 |---|---|
-| Setup | Sender: Linux aarch64 (`main` after FEditor 0.23.0); receiver: Windows. The two talk over **Tailscale** (`100.x`), not on one private range |
+| Setup | Linux aarch64, Windows and macOS (`main` after FEditor 0.23.0), **tested between each other in both directions**, all correct; the connections included **Tailscale** (`100.x`) and **one private range** (without Tailscale) |
 | Passed | With the right key `terminal list` lists the other side's terminals (the folder is the other side's Windows path); the text and Enter of `terminal send` arrive together with Chinese intact; a wrong key is refused ("authentication failed"); a terminal that has not ticked "Allow LAN input" is neither visible nor reachable |
 | A hole found | The receiver accepted only private ranges at first, so Tailscale's `100.64.0.0/10` was blocked: the connection succeeded but was closed before the challenge was sent, while the client said "the other side is not a FEditor in LAN mode". `100.64.0.0/10` is now accepted and the error improved (it now says "closed the connection at once" and lists the likely causes) |
 | Effect of the source prefix | When on, the text reached PowerShell as is: `[from @100.101.26.11 to Terminal 1 #1] echo …`; PowerShell took the leading `[from` for a type expression and answered `ParserError: Missing ] at end of attribute or type literal`, so the command did not run. **To send text as commands to a shell, "Prefix remote text with its source" must be turned off**; once off, `echo` ran as usual |
 | Not a transport issue | PowerShell's `echo` prints each of three unquoted arguments on its own line; to get one line, quote the content you send |
 
-**Not verified yet**: the reverse direction (Windows to Linux), both machines on one private range (without Tailscale), macOS, and the behavior of a Linux firewall (`ufw`, `firewalld`).
+**Not verified yet**: what happens when a firewall really blocks the port (`ufw`, `firewalld`, macOS's system firewall turned on, a Windows firewall dialog that is declined): the client only times out, and it has to be checked that the error message is enough to tell the user it is the firewall. None of the test environments blocked anything, so this remains an expectation, not an observation.
 
 **Testing**:
 
