@@ -193,7 +193,7 @@ feditor terminal list --host 機器名
 
 | 項目 | 差異 | 處理 |
 |---|---|---|
-| 防火牆 | **預期**：Windows 第一次監聽會跳防火牆對話框；macOS 開了系統防火牆時，對沒有公證的程式（目前只有 ad-hoc 簽章）可能詢問是否允許連入；Linux 的 `ufw`、`firewalld` 會悄悄擋掉，沒有提示。**實測**：macOS 沒有出現阻擋或詢問，這台 Linux 也沒有擋（**`ufw` 是 `inactive`，防火牆根本沒啟用**，所以不是「放行了 49800」，而是沒有任何東西在擋；macOS 的系統防火牆則是預設狀態）；Windows 的對話框有沒有出現沒有記錄 | 設定面板與文件說明；監聽失敗或連不上時提示可能是防火牆 |
+| 防火牆 | **預期**：Windows 第一次監聽會跳防火牆對話框；macOS 開了系統防火牆時，對沒有公證的程式（目前只有 ad-hoc 簽章）可能詢問是否允許連入；Linux 的 `ufw`、`firewalld` 會悄悄擋掉，沒有提示。**實測**：macOS 沒有出現阻擋或詢問，這台 Linux 也沒有擋（**`ufw` 是 `inactive`，防火牆根本沒啟用**，所以不是「放行了 49800」，而是沒有任何東西在擋；macOS 的系統防火牆也是**沒有啟用**）；Windows 的對話框有沒有出現沒有記錄 | 設定面板與文件說明；監聽失敗或連不上時提示可能是防火牆 |
 | 自動發現（mDNS） | 作業系統內建的 `.local` 名稱解析不一致：Linux 要有 avahi 與 nss-mdns | 不依賴系統解析，用 `mdns-sd` 這類純 Rust 套件自己做（先確認它在四個發行目標都能編譯） |
 | 多網卡與虛擬網卡 | VPN、Docker、WSL 的網卡可能被綁到 | 讓使用者選網卡，預設只綁私有網段 |
 | 筆電休眠 | 喚醒後連線斷掉 | 用戶端逾時與重試（行為，不是平台程式碼） |
@@ -242,7 +242,9 @@ feditor terminal list --host 機器名
 | 來源標示的影響 | 開著時，文字原樣到了對方的 PowerShell：`[from @100.101.26.11 to 終端機 1 #1] echo …`，PowerShell 把開頭的 `[from` 當成型別運算式，回 `ParserError: Missing ] at end of attribute or type literal`，指令沒有執行。**要把文字當指令送給 shell 時必須關掉「在遠端文字前面加上來源標示」**，關掉之後 `echo` 照常執行 |
 | 不是傳輸問題的現象 | PowerShell 的 `echo` 把不加引號的三個參數各輸出一行；要一行輸出，送的內容要自己加引號 |
 
-**還沒驗證**：防火牆真的擋住埠時的行為（`ufw`、`firewalld`、開啟的 macOS 系統防火牆、Windows 拒絕防火牆對話框）：用戶端只會連線逾時，要確認錯誤訊息足夠讓使用者判斷是防火牆。這次的測試環境都沒有擋（Linux 的 `ufw` 沒啟用），所以這部分仍是預期，不是實測。要補測的話：`sudo ufw enable`、`sudo ufw default deny incoming`（**先 `sudo ufw allow ssh`**，避免把自己鎖在外面），再從另一台機器連，預期會逾時（`timed out`，不是 `Connection refused`）；測完用 `sudo ufw allow in on tailscale0 to any port 49800 proto tcp` 放行，或 `sudo ufw disable` 還原。
+**防火牆擋住埠（用 `iptables` 模擬）**：在 Linux 接收端執行 `sudo iptables -I INPUT -p tcp --dport 49800 -j DROP`（只丟 49800 的封包，其他連線不受影響；測完用 `-D` 拿掉）後，從另一台機器連過來，用戶端**逾時**，約 3 秒（`connect_timeout`），訊息是「連不上 …（timed out）。對方有開『允許區網訊息』嗎？防火牆有放行嗎？」，已經點出防火牆是可能的原因。這和 `ufw` 的 `deny` 一樣是丟棄封包，所以用戶端看到的行為相同；`Connection refused` 則代表那台有回應但沒有程式在監聽。
+
+**還沒驗證**：真正啟用 `ufw` 的情況（這台啟用 `ufw` 後 Claude Code 連不上 API，與 FEditor 無關，所以改用 `iptables` 只針對 49800 測）、macOS 開啟系統防火牆並把 FEditor 設為「封鎖連入連線」、Windows 拒絕防火牆對話框。
 
 **測試**：
 
