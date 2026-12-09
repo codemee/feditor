@@ -306,6 +306,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - [編輯器內部運作](docs/internals.md)：編輯區繪製、輸入法、檔案監看、工作階段、終端機等設計與實作細節。
 - [開發終端機需要知道的事](docs/terminal-guide.md)：PTY、跳脫序列、輸入輸出、輸入法與 Windows 的坑，附除錯方法。
 - [命令列與單一執行個體的通訊](docs/cli-ipc.md)：`feditor terminal` 各子命令的協定、終端機編號，以及傳輸層的替代方案。
+- [設計提案：區網內送訊息給別台機器的 FEditor](docs/lan-messaging.md)：把 `feditor terminal send` 延伸到區網的可行性、安全要求、配對與加密、分階段做法（尚未實作）。
 - [macOS：工具列兼任標題列](docs/macos-titlebar.md)：透明標題列、紅黃綠按鈕對齊與全螢幕處理，可照著套用到其他 eframe 應用程式。
 - [自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)：標題列併進工具列、視窗邊緣縮放，以及讓貼齊版面選單出現的做法。
 - [排錯紀錄：拖曳視窗邊緣時畫面抖動](docs/troubleshooting-resize-jitter.md)：怎麼確定不是自己的版面在動、各後端的實驗結果，以及改用 OpenGL 的原因。

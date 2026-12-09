@@ -317,6 +317,7 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [How the editor works](docs/internals.en.md): design and implementation details of the editor area, IME, file watching, sessions, the terminal and more.
 - [What you need to know to build a terminal](docs/terminal-guide.en.md): PTY, escape sequences, input and output, IME and the Windows pitfalls, with debugging tips.
 - [Command line and single-instance communication](docs/cli-ipc.en.md): the protocol behind the `feditor terminal` subcommands, terminal ids, and alternative transports.
+- [Design proposal: messaging a FEditor on another machine in the LAN](docs/lan-messaging.en.md): extending `feditor terminal send` to the LAN: feasibility, security requirements, pairing and encryption, phases (not implemented).
 - [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md): transparent title bar, aligning the traffic lights and full screen handling, written so it can be applied to other eframe apps.
 - [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md): folding the title bar into the toolbar, resizing from the window edges, and what it took to make the Snap Layouts flyout appear.
 - [Troubleshooting log: the window shakes while dragging its edge](docs/troubleshooting-resize-jitter.en.md): how we proved it was not our own layout, the per-backend experiments, and why OpenGL is used.

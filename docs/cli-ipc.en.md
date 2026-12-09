@@ -201,6 +201,8 @@ Windows could use a named pipe (`\\.\pipe\feditor-<user>`), but the standard lib
 
 ### Extending this to the LAN: what to watch
 
+The full evaluation and phases are in [Design proposal: messaging a FEditor on another machine in the LAN](lan-messaging.en.md); what follows is a summary.
+
 The current design is **local only**: there is no network listener and no real authentication (the socket file's permissions are the isolation). To message a FEditor on another machine in the LAN, do not expose this socket; add a separate **authenticated network listener** and keep the local socket as it is:
 
 - **Off by default, enabled explicitly by the user**: `send` can put text and Enter into a terminal, which is running commands on that machine.

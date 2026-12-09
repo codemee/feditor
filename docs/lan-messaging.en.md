@@ -1,0 +1,254 @@
+# Design proposal: sending messages to a FEditor on another machine in the LAN
+
+[繁體中文](lan-messaging.md)
+
+[← Back to the README](../README.en.md)
+
+> **Status: a design proposal, not implemented.** This page evaluates whether the current communication design (see [Command line and single-instance communication](cli-ipc.en.md)) can be extended so that `feditor terminal send` on one machine reaches a terminal in a FEditor on another machine in the LAN, and how to do it safely.
+
+## Contents
+
+1. [Goals and non-goals](#1-goals-and-non-goals)
+2. [Today: what can be reused](#2-today-what-can-be-reused)
+3. [Architecture](#3-architecture)
+4. [Security: threats and requirements](#4-security-threats-and-requirements)
+5. [What a remote request may do](#5-what-a-remote-request-may-do)
+6. [Identity and addressing](#6-identity-and-addressing)
+7. [Authentication and encryption](#7-authentication-and-encryption)
+8. [Settings panel and user experience](#8-settings-panel-and-user-experience)
+9. [Platform differences](#9-platform-differences)
+10. [Phases](#10-phases)
+11. [Phase 0: validate the need with SSH forwarding](#11-phase-0-validate-the-need-with-ssh-forwarding)
+12. [Open questions](#12-open-questions)
+
+---
+
+## 1. Goals and non-goals
+
+**Goals**
+
+- On machine A run `feditor terminal send --host B -t review "hello" -e` and the text lands in the terminal named "review" in the FEditor on machine B.
+- Typical use: AI assistants such as Claude Code and Codex on several machines messaging each other and handing off work.
+- Local usage does not change at all.
+
+**Non-goals**
+
+| Not done | Why |
+|---|---|
+| Opening files remotely (`open`) | The path is a local path and means nothing remotely |
+| Remote install / uninstall (`install`, `uninstall`) | They change the config folder and need the user to confirm in the window |
+| Across the internet (NAT traversal, relay servers) | The scope is the LAN; use a VPN or SSH to cross networks |
+| Replacing SSH | This is not a remote shell, only "put text into a terminal that is already open" |
+
+## 2. Today: what can be reused
+
+| Today | What it means for the LAN |
+|---|---|
+| `serve()` parses a request into a `Request`, queues it on an `mpsc` channel, and the UI thread's `handle_send` handles it | Only the "accept a connection and parse" part has to change; the terminal handling is reused as is |
+| The protocol is plain text, one line at a time, with size limits per line and overall (32 KB per line, at most 2000 lines) | There is already basic protection against stray data, usable on a network as well |
+| The client has timeouts, the reply is `OK` / `ERR` | LAN latency is no problem |
+| No network dependencies (standard library only) | No baggage, but encryption needs a new crate |
+
+**What cannot be reused directly**
+
+1. The server requires the first line to be `FEDITOR3 <its own user name>`. If the two machines have different user names it is dropped as stray data; and it is only a filter, not authentication, so it can be forged on a LAN.
+2. `read_request(stream: Stream)` is tied to the Unix socket type; make it generic or abstract. `TcpStream` has the same `try_clone` and `set_read_timeout`, so the change is small.
+3. One thread per connection with no limit: fine locally, must be limited on a network.
+4. A terminal id (uid) is unique only inside its own process; `FEDITOR_TERMINAL` and the `from` / `to` prefix have no notion of a machine.
+5. `new` without a folder uses "the client process's current folder", which has no meaning remotely.
+
+## 3. Architecture
+
+**Keep the local socket exactly as it is and add a separate network listener that is off by default.**
+
+```
+  Machine A                                           Machine B
+ ┌─────────────────────┐                      ┌────────────────────────────────┐
+ │ feditor terminal    │                      │ FEditor                        │
+ │   send --host B …   │                      │                                │
+ │        │            │   TCP (encrypted,    │  ┌───────────────┐             │
+ │        ▼            │ ──authenticated)────▶│  │ network       │ off by      │
+ │  network client     │                      │  │ listener:     │ default     │
+ └─────────────────────┘                      │  │ auth → filter │             │
+                                              │  └──────┬────────┘             │
+                                              │         │ the same Request     │
+                       local socket (unchanged)│         ▼                      │
+   feditor terminal ──────────────────────────▶│  mpsc channel → handle_send    │
+                                              └────────────────────────────────┘
+```
+
+- **Two entrances, one handling path**: the network listener and the local socket both produce the same `Request`, so the terminal logic is not written twice.
+- **An extra filter at the network entrance**: after authentication only the requests allowed in section 5 pass; the rest are refused before they reach the UI thread.
+- **Why not simply expose the local socket**: its isolation comes from file permissions and it has neither authentication nor encryption; the network version must have both.
+
+## 4. Security: threats and requirements
+
+**The most important point: `send` is running commands on the other machine.** Text plus Enter into a terminal lets the shell or AI assistant inside do anything. The target is often an assistant such as Claude Code, and remote text can become a **prompt injection** against the local assistant. Today the `[from SENDER #id to RECIPIENT #id]` prefix only helps parsing; it is not a basis for trust.
+
+| Threat | Requirement |
+|---|---|
+| Anyone on the LAN can connect | **Off by default**, enabled explicitly in the settings panel; authentication required to send |
+| Impersonating another machine | Authentication tied to the machine's key, not to a user-name string |
+| Eavesdropping (the text may be confidential) | Encrypted transport |
+| Replaying an old request | The handshake carries a one-time random value; repeated handshakes are not accepted |
+| Denial of service | Limit concurrent connections, the rate per source and the request size (the existing limits stay) |
+| An assistant misled by remote text | A per-terminal "allow remote input" switch (off by default); messages from remote are labelled with their source machine on screen |
+| The user does not know someone is sending | A visible indicator in the window (for example an icon in the status bar and the latest source) |
+
+## 5. What a remote request may do
+
+| Request | Local | Remote | Note |
+|---|---|---|---|
+| `send` (text, keys) | yes | **yes, per terminal allowed** | the core feature |
+| `list` | yes | yes | lists only terminals that "allow remote input" |
+| `lookup` (name by id) | yes | yes | same |
+| `send` + `new` (open a terminal) | yes | **refused by default** (optional) | opening a terminal is opening a shell, a higher risk; without a folder it cannot use "the client's current folder" |
+| `open` | yes | **refused** | the path is a local path |
+| `install`, `uninstall` | yes | **refused** | they change the config folder |
+| `wait` | yes | refused | tied to opening files |
+
+The network entrance is an **allow list** (only the lines marked "yes" are understood), not a deny list: request kinds added later cannot be triggered remotely by default.
+
+## 6. Identity and addressing
+
+**Machine identity**: the first time the LAN feature is enabled, a machine generates a key pair; the fingerprint of the public part is its identity. There is also a readable **machine name** (the host name by default, editable in the settings panel).
+
+**Addressing**:
+
+```
+feditor terminal send --host MACHINE -t review "hello"
+feditor terminal send --host 192.168.1.20:49800 -t id:5 "hello"
+feditor terminal list --host MACHINE
+```
+
+- `--host` is a machine name (paired beforehand, or found by discovery) or an address with a port.
+- Without `--host` it is local and nothing changes.
+
+**Ids and the prefix must carry the machine**: a uid is unique only inside its own process, and a `#3` on each of A and B would be confused.
+
+| Item | Local (unchanged) | LAN |
+|---|---|---|
+| Prefix | `[from dev #3 to review #5] ` | `[from dev #3@machineA to review #5] ` (the receiver knows who it is, so `to` has no machine) |
+| Reply | `--as id:5` | `--host machineA --as id:5`; the `@machineA` in the prefix gives the value for `--host` |
+| Environment variables | `FEDITOR_TERMINAL`, `FEDITOR_INSTANCE` | unchanged; the prefix is added by the receiving FEditor with the source machine, and the sender cannot claim a machine itself |
+
+**The receiver adds the source**: the machine name is filled in by the receiver from the identity authenticated on that connection; the content sent by the sender cannot name the source, which prevents impersonation.
+
+## 7. Authentication and encryption
+
+**Needs**: mutual identity checks, an encrypted transport, no certificate authority, and a pairing flow users can understand.
+
+| Option | Pros | Cons |
+|---|---|---|
+| **Noise protocol (`snow` crate) + remembering the peer's public key after pairing** | Pure Rust, easy to build on all three platforms; a simple handshake; like SSH's known_hosts | The pairing flow has to be designed |
+| TLS (`rustls`) + self-signed certificates + pinned fingerprints | Standard, lots of tooling | The crypto backend (`ring` or `aws-lc-rs`) must be checked on each platform and on arm64; certificate handling is heavier |
+| A shared secret + HMAC challenge-response (no encryption) | The simplest | **No encryption**, and the text may be confidential; not recommended |
+| Do not build it, use SSH forwarding | No code | A tunnel to open by hand each time; user names must match (see section 11) |
+
+**Recommendation: Noise (`snow`), pinning the public key after pairing.**
+
+**Pairing flow** (like Bluetooth):
+
+```
+ Machine B (receiver)                              Machine A (sender)
+ Settings → LAN → "Add pairing"
+ shows a 6-digit pairing code                      feditor pair B-ADDRESS --code 123456
+        │                                                │
+        │◀──────── Noise handshake carrying the code ────│
+        ▼                                                ▼
+ shows "machine A wants to pair, allow?"            (waiting)
+ the user presses "Allow"
+        │                                                │
+        ▼                                                ▼
+ remembers A's public key and name                 remembers B's public key and name
+```
+
+- Later connections authenticate each other with the remembered public keys; no code is needed, and a key mismatch is refused (the machine may have been replaced or impersonated, and the user is told).
+- The pairing code is valid only for the short time after "Add pairing" is pressed, and the number of attempts is limited.
+- The trust list lives in the config folder, and the settings panel can remove entries one by one.
+
+## 8. Settings panel and user experience
+
+On the "Interface" page (or a new "LAN" page):
+
+| Item | Description |
+|---|---|
+| **Allow LAN messages** (master switch) | Off by default. When off, nothing listens at all |
+| This machine's name | The host name by default |
+| Interface and port to listen on | Only private ranges (10/8, 172.16/12, 192.168/16) by default; selectable with several adapters, a VPN or Docker; a fixed default port, changeable |
+| Paired machines | A list, removable; shows the fingerprint |
+| Add pairing | Shows the pairing code and a countdown |
+| Terminals that accept remote input | A switch on each terminal tab (off by default), and one list showing them all |
+
+**What the user sees**:
+
+- The status bar shows that LAN messaging is on, and the source and time of the latest remote message.
+- Text arriving from remote carries the `[from … @machine]` prefix, so both the user and the assistant can see where it came from.
+- Refused requests (not paired, terminal not allowing) are logged in the output pane.
+
+## 9. Platform differences
+
+**The code can be shared**: the standard library's `TcpListener` / `TcpStream` are the same on all three platforms; `snow` is pure Rust; the settings panel and the protocol logic are fully shared. (Only the local part needs `cfg(unix)` / `cfg(windows)`; the network part does not.)
+
+The differences are in **behavior**, not code:
+
+| Item | Difference | Handling |
+|---|---|---|
+| Firewall | Windows shows a firewall dialog the first time something listens; macOS asks whether to allow incoming connections for a program without notarization (ours is only ad-hoc signed); on Linux `ufw` or `firewalld` silently blocks it with no prompt | Explain it in the settings panel and docs; when listening fails or nothing connects, hint at the firewall |
+| Discovery (mDNS) | The operating system's `.local` name resolution is not uniform: Linux needs avahi and nss-mdns | Do not rely on the system resolver; use a pure-Rust crate such as `mdns-sd` (check first that it builds on all four release targets) |
+| Several or virtual adapters | VPN, Docker and WSL adapters may get bound | Let the user pick the adapter; bind only private ranges by default |
+| Laptop sleep | The connection drops after waking | Client timeouts and retries (behavior, not platform code) |
+
+The release targets are Windows x64, macOS (Apple Silicon), Linux x64 and Linux arm64; a dependency must build on all four.
+
+## 10. Phases
+
+| Phase | Content | Size |
+|---|---|---|
+| **0** | Forward the local socket with SSH to check whether messaging across machines is really needed (section 11) | no code |
+| **1** | Make `read_request` generic; add a TCP listener that is off by default; first use a pairing code with an HMAC challenge-response (**trusted LANs only, no encryption**; the settings panel must warn clearly); allow only `send` / `list` / `lookup`; a per-terminal remote-input switch; a `--host` option on the client | a few hundred lines |
+| **2** | Switch to Noise encryption and public-key pairing, a trust list, connection and rate limits, a visible status indicator | medium, adds `snow` |
+| **3** | Machine-name addressing (`-t` with `--host MACHINE`), the machine in the prefix, mDNS discovery | medium, adds `mdns-sd` |
+
+Phase 1 is only a prototype to get the flow running and **must not be released to ordinary users**; the encryption of phase 2 should be done at least before a release.
+
+**Testing**:
+
+- The protocol and the filter (the allow list, refusing `open` / `install`) can be tested inside one process with a `TcpStream` to `127.0.0.1`; two machines are not needed.
+- The pairing flow and the trust list are unit tests.
+- Two-machine trials (firewall, mDNS) have to be done by hand.
+
+## 11. Phase 0: validate the need with SSH forwarding
+
+OpenSSH can forward a Unix socket. Forward machine B's FEditor socket to machine A and point `--instance` at it, **with no code change** (how it works today: see [cli-ipc](cli-ipc.en.md#7-the-transport)):
+
+```
+# Machine A: turn B's "default" instance into a local "hostB" instance
+ssh -N -o StreamLocalBindUnlink=yes \
+    -L $XDG_RUNTIME_DIR/feditor-<A-user>-hostB.sock:/run/user/<B-uid>/feditor-<B-user>-default.sock \
+    user@B
+
+# In another terminal
+feditor terminal send --instance hostB -t review "hello" -e
+```
+
+- SSH takes care of authentication and encryption.
+- **Limits**: the server requires the user name on the first line to equal its own, so **the user names on the two machines must be the same**, otherwise the handshake is refused; support for socket forwarding in Windows OpenSSH is not confirmed; a tunnel has to be opened first.
+- We have **not tried this**; it is inferred from the code. Trying it is the first task of phase 0.
+
+## 12. Open questions
+
+| Question | Options |
+|---|---|
+| What is the real need? | AI assistants on several machines talking to each other, or a person sending one line from another machine? The latter is already covered by SSH |
+| Strength and flow of the pairing code | 6 digits with an attempt limit, or both sides showing a phrase to compare (like Bluetooth SAS)? |
+| Can a remote open a new terminal | Refuse by default (recommended); offer an option or not |
+| Default of the per-terminal switch | All off (safest), or a master switch "paired machines may send into every terminal" |
+| Port | One fixed default that can be changed; search upwards automatically when it is taken? |
+| IPv6 | IPv4 only in the first version? |
+| Where the machine key lives | A file in the config folder (mode 0600), or the system keychain? |
+| Compatibility with the `from` / `to` prefix | After adding `@machine`, must parsing by older versions (assistants replying from the prefix) keep working? |
+
+---
+
+**Related documents**: [Command line and single-instance communication](cli-ipc.en.md) | [What you need to know to build a terminal](terminal-guide.en.md) | [README](../README.en.md) | [繁體中文版](lan-messaging.md)
