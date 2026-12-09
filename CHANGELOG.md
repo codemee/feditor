@@ -2,6 +2,14 @@
 
 # 更新紀錄
 
+## [未發布]
+
+### 新增
+- **Linux 圖示**：新增 `packaging/linux/install.sh` 與 `feditor.desktop`，安裝後應用程式選單、工作列與檔案管理員（`gio set` 自訂圖示）都會顯示 FEditor 圖示；視窗設定 `app_id` 為 `feditor`，Wayland 工作列才對得上。
+
+### 變更
+- Linux 的 release 壓縮包解開後是 `feditor/` 資料夾（執行檔、`install.sh`、`feditor.desktop`、`icon.png`、README），不再是散在目前目錄的檔案。
+
 ## [0.22.0] - 2026-12-08
 
 ### 新增

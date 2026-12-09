@@ -51,7 +51,12 @@ jobs:
           bash packaging/macos/make-dmg.sh dist/FEditor.app ${{ matrix.asset }}
       - name: 打包（Linux）
         if: runner.os == 'Linux'
-        run: tar -czf ${{ matrix.asset }} -C target/release feditor -C ../.. README.md README.en.md
+        run: |
+          mkdir -p dist/feditor
+          cp target/release/feditor README.md README.en.md dist/feditor/
+          cp packaging/linux/install.sh packaging/linux/feditor.desktop dist/feditor/
+          cp ui/assets/icon.png dist/feditor/icon.png
+          tar -czf ${{ matrix.asset }} -C dist feditor
       - uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.asset }}

@@ -12082,6 +12082,7 @@ fn main() -> eframe::Result {
         // 最小寬度要放得下整條工具列（左邊的功能鈕加上右邊的設定與視窗按鈕），否則左右兩段會疊在一起
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
+            .with_app_id("feditor") // Linux：對應 .desktop 的 StartupWMClass，工作列才找得到圖示
             .with_decorations(!window_chrome::CUSTOM)
             .with_fullsize_content_view(window_chrome::MAC)
             .with_titlebar_shown(!window_chrome::MAC)

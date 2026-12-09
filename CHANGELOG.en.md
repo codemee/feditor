@@ -2,6 +2,14 @@
 
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Linux icon**: new `packaging/linux/install.sh` and `feditor.desktop`; once installed, the FEditor icon shows in the application menu, the taskbar and the file manager (custom icon via `gio set`). The window sets its `app_id` to `feditor` so Wayland taskbars can match it.
+
+### Changed
+- The Linux release archive now unpacks into a `feditor/` folder (executable, `install.sh`, `feditor.desktop`, `icon.png`, README) instead of loose files in the current directory.
+
 ## [0.22.0] - 2026-12-08
 
 ### Added

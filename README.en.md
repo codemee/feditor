@@ -16,7 +16,14 @@ Download the archive for your platform from [Releases](https://github.com/codeme
 
 - **Windows**: download `feditor-windows-x64.exe` and run it (a single file: no installation and nothing to unzip).
 - **macOS** (Apple Silicon): download `feditor-macos.dmg`, open it, and drag `FEditor.app` onto the "Applications" shortcut next to it. It is not notarized, so the first time you open it, right-click it in Finder and choose "Open", or run `xattr -dr com.apple.quarantine FEditor.app`.
-- **Linux**: unpack and run `./feditor`.
+- **Linux**: download `feditor-linux-x64.tar.gz` (`feditor-linux-arm64.tar.gz` on ARM machines) and unpack it into a `feditor/` folder; you can run `./feditor/feditor` right away. To get the icon in the application menu, taskbar and file manager, run `./feditor/install.sh` once:
+
+  | Action | Command |
+  |---|---|
+  | Install (menu entry, icon) | `./feditor/install.sh` (uses the `feditor` in the same folder; or give a path: `./feditor/install.sh ~/.local/bin/feditor`) |
+  | Remove | `./feditor/install.sh --uninstall [path to executable]` |
+
+  An executable (ELF) cannot embed an icon, so the icon comes from `~/.local/share/applications/feditor.desktop` and `~/.local/share/icons/`; the icon of the executable in the file manager is set with `gio` (supported by GNOME Files, Nemo, Caja and similar). After overwriting or rebuilding the executable, run `install.sh` again.
 
 You can also open files from the command line (`feditor path/to/file`; when the file does not exist yet, a blank document opens with the tab named after it and marked unsaved, and the file is created when you save) or drag files from the file manager into the window (several at once, one tab each). Dropping a **folder** shows the "Open file" dialog starting in that folder. Dropping files or folders onto a **terminal** pastes their paths at the cursor instead (several are separated by spaces; a path with spaces or special characters is quoted by that shell's rules) and does not open tabs. See the [changelog](CHANGELOG.en.md) for what changed in each version.
 
