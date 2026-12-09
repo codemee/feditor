@@ -231,7 +231,19 @@ It is implemented in `ui/src/lan.rs`, `single_instance.rs`, `terminal_pane.rs` a
 
 **Not done yet**: encryption (Noise), pairing and the public-key trust list, the status-bar indicator, machine-name addressing, mDNS, a per-source rate limit, choosing an adapter, IPv6.
 
-**Tests**: `lan.rs` has unit tests that play the other machine over `127.0.0.1` inside one process: the RFC 4231 test vector for HMAC, the right key getting in with the source marked, a wrong key refused without reaching the UI, a tampered body and a replay failing, forbidden requests (opening files, install, opening new terminals, …) refused even when sent straight at the protocol layer, and nothing reachable after the server stops; `main.rs` tests the terminal switch and the source prefix. **A trial between two real machines (firewall and so on) has not been done.**
+**Tests**: `lan.rs` has unit tests that play the other machine over `127.0.0.1` inside one process: the RFC 4231 test vector for HMAC, the right key getting in with the source marked, a wrong key refused without reaching the UI, a tampered body and a replay failing, forbidden requests (opening files, install, opening new terminals, …) refused even when sent straight at the protocol layer, and nothing reachable after the server stops; `main.rs` tests the terminal switch and the source prefix. 
+
+### Phase 1 trial between two machines (2026-12-09)
+
+| Item | Detail |
+|---|---|
+| Setup | Sender: Linux aarch64 (`main` after FEditor 0.23.0); receiver: Windows. The two talk over **Tailscale** (`100.x`), not on one private range |
+| Passed | With the right key `terminal list` lists the other side's terminals (the folder is the other side's Windows path); the text and Enter of `terminal send` arrive together with Chinese intact; a wrong key is refused ("authentication failed"); a terminal that has not ticked "Allow LAN input" is neither visible nor reachable |
+| A hole found | The receiver accepted only private ranges at first, so Tailscale's `100.64.0.0/10` was blocked: the connection succeeded but was closed before the challenge was sent, while the client said "the other side is not a FEditor in LAN mode". `100.64.0.0/10` is now accepted and the error improved (it now says "closed the connection at once" and lists the likely causes) |
+| Effect of the source prefix | When on, the text reached PowerShell as is: `[from @100.101.26.11 to Terminal 1 #1] echo …`; PowerShell took the leading `[from` for a type expression and answered `ParserError: Missing ] at end of attribute or type literal`, so the command did not run. **To send text as commands to a shell, "Prefix remote text with its source" must be turned off**; once off, `echo` ran as usual |
+| Not a transport issue | PowerShell's `echo` prints each of three unquoted arguments on its own line; to get one line, quote the content you send |
+
+**Not verified yet**: the reverse direction (Windows to Linux), both machines on one private range (without Tailscale), macOS, and the behavior of a Linux firewall (`ufw`, `firewalld`).
 
 **Testing**:
 

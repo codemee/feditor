@@ -86,7 +86,7 @@ feditor terminal send --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456 -t Re
 ```
 
 - Only `send` (text and keys), `list` and `name` work; no opening files, installing, opening new terminals or `--from`.
-- Received text is prefixed with its source by default (`[from @SENDER-ADDRESS …]`), filled in by the receiver from the connection's address; the sender cannot set it. The receiver can untick "Prefix remote text with its source" on the "LAN" page of the settings panel to have the text delivered as is (for sending straight to a shell as commands; the source can no longer be seen).
+- Received text is prefixed with its source by default (`[from @SENDER-ADDRESS …]`), filled in by the receiver from the connection's address; the sender cannot set it. The receiver can untick "Prefix remote text with its source" on the "LAN" page of the settings panel to have the text delivered as is (for sending straight to a shell as commands; the source can no longer be seen). In PowerShell, for example, the `[from @… ]` prefix makes the command fail with a `ParserError` instead of running, so turn it off to send commands.
 - Only private ranges (10.x, 172.16–31.x, 192.168.x), `100.64.0.0/10` (used by VPNs such as Tailscale) and local connections are accepted; a wrong key is refused. For the design and limits see the [design proposal](docs/lan-messaging.en.md).
 
 **Letting terminals talk to each other**: for example the Claude Code in terminal A hands a job to another Claude Code in terminal B, which reports back when done.
