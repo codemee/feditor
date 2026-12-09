@@ -11,8 +11,8 @@ This page explains how the `feditor` command line talks to a **FEditor that is a
 3. [The protocol](#3-the-protocol)
 4. [The life of one request](#4-the-life-of-one-request)
 5. [Identifying a terminal: id, name, environment variable](#5-identifying-a-terminal)
-6. [Choosing the port, and testing](#6-choosing-the-port-and-testing)
-7. [Alternative transports](#7-alternative-transports)
+6. [Instance names and testing](#6-instance-names-and-testing)
+7. [The transport](#7-the-transport)
 8. [Known limits](#8-known-limits)
 
 ---
@@ -24,20 +24,20 @@ This page explains how the `feditor` command line talks to a **FEditor that is a
  (command-line process,      ┌───────────────────────────────────┐
   exits right away)          │ background threads: one per       │
         │                    │ connection: read → queue → wait   │
-        │  TCP 127.0.0.1:port│            │                      │
+        │  local socket      │            │                      │
         ├───────────────────▶│            ▼                      │
         │   one text line    │ UI thread: handle_send()          │
         │◀───────────────────┤   find / open terminal, send      │
         │   OK or ERR        └───────────────────────────────────┘
 ```
 
-- **Whoever binds the port first is the primary**: a port can be bound by one process only, so no lock file is needed, and the system releases it when the process ends (even on a crash).
-- **Later processes** cannot bind, so they connect and hand the request to the primary. Handing over files ends right away; the `terminal` subcommands wait until the primary has handled it, so that it can report errors and set the exit code.
+- **Whoever takes the lock file first is the primary**: the system releases the lock when the process ends (even on a crash); the primary listens on a local socket, details in [section 7](#7-the-transport).
+- **Later processes** cannot take the lock, so they connect and hand the request to the primary. Handing over files ends right away; the `terminal` subcommands wait until the primary has handled it, so that it can report errors and set the exit code.
 - **The UI is never touched from a background thread**: connection threads only read and write; anything that acts on a terminal goes back to the UI thread (`handle_send` in `terminal_pane.rs`).
 
 ## 2. Command-line modes
 
-The mode is decided by the **first argument** (`--port` is the exception: it may come before it):
+The mode is decided by the **first argument** (`--instance` and `--port` are the exceptions: they may come before it):
 
 | First argument | What it does | Waits for a reply | Content |
 |---|---|---|---|
@@ -52,7 +52,7 @@ Parsing lives in `ui/src/cli.rs`; it touches neither the screen nor the network,
 
 ### Subcommands and file names
 
-As the first word (or right after a leading `--port`), `terminal` is **always the subcommand**, whatever files the current folder contains. If the existence of a file changed the meaning of the same command line, a script could silently break just because some folder happens to hold a file with that name, so it is not decided that way.
+As the first word (or right after a leading `--instance` / `--port`), `terminal` is **always the subcommand**, whatever files the current folder contains. If the existence of a file changed the meaning of the same command line, a script could silently break just because some folder happens to hold a file with that name, so it is not decided that way.
 
 | You type | Result |
 |---|---|
@@ -102,7 +102,7 @@ Take `feditor terminal send --from -t Review "hello" -e`:
 1. cli.rs        parse → SendArgs { terminal: Review, items: [hello, Enter], from: true }
 2. main.rs       resolve_from: read the FEDITOR_TERMINAL variable → from_uid = 3
                  resolve_inputs: turn --stdin / --file into text
-3. single_instance::send   build the protocol text, connect, wait for the reply
+3. single_instance::send   build the protocol text, connect to the socket, wait for the reply
 4. connection thread       read it as a SendRequest, queue it, wake the UI, wait (up to 8 s)
 5. handle_send   a. find the name for from_uid → insert "[from Dev #3 to Review #5] " in front (built once the receiver is found)
                  b. find the destination by -t (a name, or #ID) (or open a new terminal first)
@@ -146,89 +146,93 @@ FEditor sets two environment variables for every terminal it opens (`spawn_with_
 | Variable | Content | Purpose |
 |---|---|---|
 | `FEDITOR_TERMINAL` | This terminal's uid | `--from` recognises the sender |
-| `FEDITOR_PORT` | The port this FEditor uses | `feditor` commands run inside find the same FEditor |
+| `FEDITOR_INSTANCE` | The instance name of this FEditor | `feditor` commands run inside find the same FEditor |
 
 **The prefix format is always `[from SENDER #ID to RECEIVER #ID] `**, whatever the interface language: the receiver is often a program (Claude Code), so a stable format is easier to parse, and it can reply by id. **`to` is included** because agents such as Codex run commands through a background daemon, so `FEDITOR_TERMINAL` may be stale (naming another terminal); the receiver id is decided by FEditor when it delivers the message, so it is always the terminal the receiver really is in. When replying, name the sender explicitly with `--as id:5` (the `to` id) instead of relying on the environment variable. Why it can be stale, and how PowerShell terminals correct it automatically, is covered in [Codex and environment variables](codex-daemon-env.en.md).
 
-## 6. Choosing the port and testing
+## 6. Instance names and testing
 
-Order of precedence:
-
-```
- --port PORT   >   FEDITOR_PORT environment variable   >   default 49731
-```
-
-- The default 49731 is inside IANA's dynamic port range (from 49152): an outgoing connection may occasionally take it. When it happens, FEditor treats it as "cannot connect" and starts normally, only without handing over to the other (tested).
-- On this Windows machine the dynamic range is 1024–15000 (see `netsh int ipv4 show dynamicport tcp`), so it is not affected.
-- `--port` is applied at the very start of `main` with `single_instance::set_port` as a process-wide value; all later communication and newly opened terminals use it.
-
-**Running two FEditors without interference (for example a branch build and the release)**:
+The channel is a **local socket** (see [section 7](#7-the-transport)). Each FEditor has one "instance name", chosen in this order:
 
 ```
-feditor.exe --port 49732              ← the test build, in a "world" of its own
+ --instance NAME   >   FEDITOR_INSTANCE environment variable   >   legacy --port / FEDITOR_PORT   >   default "default"
 ```
 
-A `feditor` command run inside the test build's terminal goes to the test build automatically (`FEDITOR_PORT` is inherited); outside it, add `--port 49732` yourself.
+- A name may use letters, digits, `-` and `_`, 1 to 32 characters (it becomes part of a file name); parsed by `parse_instance` in `cli.rs`.
+- `--instance` is applied at the very start of `main` with `single_instance::set_instance` as a process-wide value; all later communication and newly opened terminals use it.
+- **The old `--port PORT` and `FEDITOR_PORT` still work**: they map to `port-PORT`; the old default port 49731 maps to `default`, because terminals opened by older versions carry `FEDITOR_PORT=49731` and would otherwise not find the current window (tested).
 
-## 7. Alternative transports
-
-Currently it is **TCP on 127.0.0.1 with a fixed port**. Its advantage is one code path for all three platforms; the drawbacks are that the port may be taken and that any local user or program can connect (only the `FEDITOR3 <user name>` header keeps strangers out).
-
-| Option | Platform | Pros | Cons |
-|---|---|---|---|
-| **Fixed TCP port** (current) | all | One code path; binding = being primary, no lock file; fully tested | The port may be taken by another program; every local user can connect; `--port` is needed to run several |
-| **Named pipe** `\\.\pipe\feditor-<user>` | Windows | No port clashes; by default only the same user can connect; no network stack, so no firewall prompt | Not in the standard library: write it with `windows-sys` (already a dependency) or add `interprocess` |
-| **Unix domain socket** `$XDG_RUNTIME_DIR/feditor.sock` | macOS, Linux | Supported directly by the standard library (`UnixListener`); file permissions are the isolation | A crash leaves the socket file behind, so detect a stale one (alive only if connectable; otherwise delete and rebind) |
-| **AF_UNIX on Windows** | Windows 10 1803+ | Same code as on Unix | Not in the standard library, needs a crate such as `uds_windows`; unavailable on older systems |
-| Lock file + polling a file | all | No sockets at all | High latency, polling, and `terminal send` waiting for a reply is hard; not recommended |
-
-**Suggested route** (a separate branch, not mixed with the CLI features):
+**Running two independent FEditors side by side (for example a branch build and the release)**:
 
 ```
-1. Keep the protocol text as is; change only the transport (the TcpListener / TcpStream parts of single_instance.rs)
-2. Windows → named pipe; macOS and Linux → Unix domain socket
-3. Put an "instance name" in the pipe / socket name: --port becomes --instance NAME
-   the default name is "default"; a test build uses --instance dev and no longer has to pick a port
-4. The user-name handshake can go (pipes and sockets are only reachable by the same user anyway)
-5. Transition: the new version also listens on the old TCP port for a while, so old FEditors can still hand over
+feditor.exe --instance dev            ← the test build, in a "world" of its own
 ```
 
-The **smallest change that only lowers the chance of a clash**: move the default port outside the dynamic range (for example below 40000). The cost is that an installed old version cannot reach the new one, so both must be upgraded together.
+A `feditor` command run inside the test build's terminal goes to the test build automatically (`FEDITOR_INSTANCE` is inherited); outside it, add `--instance dev` yourself.
+
+## 7. The transport
+
+**Currently: a local socket, no network port.** One code path for all three platforms (`ui/src/single_instance.rs`):
+
+| Platform | Implementation |
+|---|---|
+| Linux, macOS | Unix domain socket (`UnixListener` / `UnixStream` from the standard library) |
+| Windows | AF_UNIX socket (the `uds_windows` crate, same API as the standard library) |
+
+**Where the files live**: `feditor-<user>-<instance name>.sock` (the socket) and `.lock` (the lock file), in `$XDG_RUNTIME_DIR` on Linux (readable by you only), otherwise (and on Windows and macOS) in the system temporary folder (one per user).
+
+**Who is the primary**: decided by the lock file first.
+
+```
+1. Open the lock file, try_lock       cannot lock → a primary exists; connect to its socket and hand over
+2. Locked: delete the old socket file only the lock holder touches it, so a leftover is from a crash
+3. bind, listen; socket mode 0600     (Unix)
+```
+
+The system releases the lock when the process ends (even on a crash), so there are no stale locks, and there is no need to test whether a socket is a zombie by trying to connect.
+
+**Isolation**: the socket file is in the user's own folder with mode 0600, so other users on the machine cannot connect; the `FEDITOR2 / FEDITOR3 <user name>` first line only filters out stray data from other programs and is **not authentication**.
+
+**History**: versions before 0.14.2 used `TCP 127.0.0.1:49731`; the drawbacks were that another program could take the port and that every local user and program could connect. With a local socket there are no port clashes, and `--port` was replaced by `--instance` (the old spelling still maps onto it, see section 6).
+
+### Why not a named pipe
+
+Windows could use a named pipe (`\\.\pipe\feditor-<user>`), but the standard library has none, so it needs `windows-sys` by hand or the `interprocess` crate. AF_UNIX lets all three platforms share one way of writing it, so it was chosen; the cost is that it needs Windows 10 1803 or later.
+
+### Extending this to the LAN: what to watch
+
+The current design is **local only**: there is no network listener and no real authentication (the socket file's permissions are the isolation). To message a FEditor on another machine in the LAN, do not expose this socket; add a separate **authenticated network listener** and keep the local socket as it is:
+
+- **Off by default, enabled explicitly by the user**: `send` can put text and Enter into a terminal, which is running commands on that machine.
+- **Allow only the safe subcommands**: `send`, `list` and `name` are fine; `open` (the path is a local path), `install` and `uninstall` (they change the config folder) must be refused outright.
+- **Real authentication and encryption** (a pairing code or shared key, TLS or Noise); the user-name handshake can be forged on a LAN.
+- **Addressing needs the machine**: `-t MACHINE/NAME`, and the `[from SENDER #id to …]` prefix must carry the machine name too.
 
 ### A working example: repdf
 
-[repdf](https://github.com/codemee/repdf), a PDF tool by the same author (Python + PySide6), already uses a named pipe / Unix socket for its single instance instead of a port. The code is in its `src/repdf/desktop_open.py` and `early_open.py`.
+[repdf](https://github.com/codemee/repdf), a PDF tool by the same author (Python + PySide6), also uses a local socket for its single instance. The code is in its `src/repdf/desktop_open.py` and `early_open.py`.
 
-| Aspect | What repdf does |
+| Item | How repdf does it |
 |---|---|
-| **Channel** | Qt's `QLocalServer` / `QLocalSocket`: a named pipe on Windows underneath, a Unix domain socket on macOS and Linux |
-| **Isolation** | `UserAccessOption`: only the same user can connect, so no user-name handshake is needed |
+| **Channel** | Qt's `QLocalServer` / `QLocalSocket`: a named pipe underneath on Windows, a Unix domain socket on macOS and Linux |
+| **Isolation** | `UserAccessOption`: only the same user can connect, no user-name handshake needed |
 | **Name** | `io.github.codemee.repdf-<first 20 hex digits of the sha256 of the home folder path>`: different per user, so no port to pick |
-| **Who is primary** | A lock file in the temp folder (`QLockFile`). Only the lock owner may listen; a process that cannot get the lock connects, hands over and exits (retrying for up to 5 seconds) |
-| **Stale sockets** | Only after getting the lock does it call `QLocalServer.removeServer(name)` to clear an old file and then listen, so there is no need to test whether it is "connectable" |
-| **Protocol** | One line of UTF-8 JSON (an array of absolute paths), at most 1 MB; it is only acted on if every entry is an absolute path |
-| **Fast path** | On Windows, before Qt is loaded, it uses ctypes to call the native API (`CreateFileW` on `\\.\pipe\<name>`, `WriteFile` to write, `CancelIoEx` to cancel on a timeout); on success it exits right away, otherwise it falls back to the full startup |
+| **Who is primary** | A lock file in the temporary folder (`QLockFile`). Only the lock holder may listen; the others connect, hand over and exit (retrying for up to 5 seconds) |
+| **Zombie sockets** | Only after taking the lock does it call `QLocalServer.removeServer(name)` to clear the old file, then listens |
+| **Protocol** | One line of UTF-8 JSON (an array of absolute paths), at most 1 MB; it checks that all are absolute before acting |
+| **Fast path** | On Windows, before loading Qt, it calls the native API through ctypes (`CreateFileW` on `\\.\pipe\<name>`, `WriteFile`, `CancelIoEx` on timeout); on success it exits right away, otherwise it goes through the full startup |
 
 **Compared with FEditor**
 
-| | FEditor today | repdf |
+| | FEditor | repdf |
 |---|---|---|
-| Transport | TCP 127.0.0.1, fixed port | Named pipe / Unix socket |
-| Running several | `--port` | The name comes from a hash of the home folder |
-| Other users on the machine | Kept out by the `FEDITOR3 <user name>` header | System permissions |
-| Who is primary | Whoever binds the port first | Lock file, then listen |
-| Reply | Yes (`OK` / `ERR`; `terminal` waits for the result and exit code) | No, a one-way hand-over of file names |
+| Transport | Unix domain socket / AF_UNIX | Named pipe / Unix socket (wrapped by Qt) |
+| Running several | `--instance NAME` | The name comes from a hash of the home folder |
+| Other users on the machine | Socket file in the user's own folder, mode 0600 | System permissions |
+| Who is primary | Lock file, then listen (same as repdf) | Lock file, then listen |
+| Reply | Yes (`OK` / `ERR`; `terminal` waits for the result and the exit code) | None, one-way file names |
 
-**What can be borrowed**
-
-- **Lock file plus `removeServer`**: solves the "a crash leaves the socket file behind" row above, and is simpler than "alive only if connectable".
-- **The naming rule**: a hash of the home folder separates users; FEditor would also put the `--instance NAME` into the hash, which replaces `--port`.
-- **The native Windows pipe code**: the `CreateFileW`, `WriteFile`, `CancelIoEx` flow maps onto the `windows-sys` crate the project already has.
-
-**Differences to watch for**
-
-- **repdf is one-way**: it sends and leaves without waiting for a reply. `terminal send` in FEditor needs two-way traffic (reporting an unknown terminal, the exit code), so "write once and exit" cannot simply be copied; the pipe has to be read for a reply too.
-- **Different language**: repdf relies on ready-made Qt classes; FEditor is Rust, whose standard library has no named pipes, so on Windows it has to be written with `windows-sys` or use the `interprocess` crate.
+Both use a lock file and clear the old socket only after taking the lock. repdf is one-way: it sends and leaves. `terminal send` in FEditor needs two-way traffic (reporting an unknown terminal, the exit code), so after connecting it also reads a reply.
 
 ## 8. Known limits
 
@@ -237,7 +241,7 @@ The **smallest change that only lowers the chance of a clash**: move the default
 | A terminal that was already open has no `FEDITOR_TERMINAL` | The variable is only set when the shell is started | Restart that terminal |
 | Terminals restored with the session | They are brand-new shells with new uids | Nothing to do: the variable uses the new uid |
 | ssh and WSL may not carry the variable | Depends on how the remote side accepts environment variables | `export` it by hand on the remote side, or use `-t NAME` |
-| With several FEditor windows (`-n`) only one receives commands | Only the one holding the port listens | Separate them with `--port`; or `--instance` later |
+| With several FEditor windows (`-n`) only one receives commands | Only the one holding the lock file listens | Separate them with `--instance NAME` |
 | The `--from` terminal is in another FEditor window | A uid is unique only inside its own process | Reported as "sender not found"; nothing is sent |
 | The `terminal` subcommands wait for the reply for at most 8 seconds | The UI thread does not handle requests while FEditor shows a dialog | Close the dialog and retry |
 

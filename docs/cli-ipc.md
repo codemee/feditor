@@ -11,8 +11,8 @@
 3. [協定](#3-協定)
 4. [一個要求的旅程](#4-一個要求的旅程)
 5. [終端機的識別：編號、名稱、環境變數](#5-終端機的識別)
-6. [埠的決定與測試](#6-埠的決定與測試)
-7. [傳輸層的替代方案](#7-傳輸層的替代方案)
+6. [執行個體名稱與測試](#6-執行個體名稱與測試)
+7. [傳輸層](#7-傳輸層)
 8. [已知限制](#8-已知限制)
 
 ---
@@ -23,7 +23,7 @@
  feditor terminal send …    執行中的 FEditor
  （命令列行程，馬上結束）      ┌──────────────────────────────┐
         │                    │ 背景執行緒：每個連線一條       │
-        │  TCP 127.0.0.1:埠   │   讀請求 → 丟進通道 → 等回覆   │
+        │  本機 socket        │   讀請求 → 丟進通道 → 等回覆   │
         ├───────────────────▶│            │                  │
         │   一行一筆文字       │            ▼                  │
         │                    │ 畫面執行緒：handle_send()      │
@@ -31,13 +31,13 @@
         │   OK 或 ERR        └──────────────────────────────┘
 ```
 
-- **誰先綁到埠誰就是主角**：埠只能被一個行程綁住，所以不需要鎖檔，行程結束（含當掉）系統自動放掉。
-- **後來的行程**綁不到，就連上去把要求交給主角；開檔交出去就結束，`terminal` 子命令等主角處理完才結束，才拿得到錯誤與結束碼。
+- **誰先搶到鎖檔誰就是主角**：鎖由系統在行程結束（含當掉）時放掉；主角在本機 socket 上監聽，細節見[第 7 節](#7-傳輸層)。
+- **後來的行程**搶不到鎖，就連上去把要求交給主角；開檔交出去就結束，`terminal` 子命令等主角處理完才結束，才拿得到錯誤與結束碼。
 - **UI 不在背景執行緒操作**：連線執行緒只負責收發，真正動終端機一律回到畫面執行緒（`terminal_pane.rs` 的 `handle_send`）。
 
 ## 2. 命令列模式
 
-模式由**第一個參數**決定（`--port` 例外，可以放在它前面）：
+模式由**第一個參數**決定（`--instance`、`--port` 例外，可以放在它前面）：
 
 | 第一個參數 | 做什麼 | 要等回覆 | 內容 |
 |---|---|---|---|
@@ -52,7 +52,7 @@
 
 ### 子命令與檔名
 
-`terminal` 放在第一個字（或只在最前面的 `--port` 之後）時**一律是子命令**，和目前資料夾裡有沒有同名的檔案無關。檔案存在與否會讓同一行指令的意思改變，腳本會因為某個資料夾剛好有同名檔案而悄悄壞掉，所以不這樣判斷。
+`terminal` 放在第一個字（或只在最前面的 `--instance`、`--port` 之後）時**一律是子命令**，和目前資料夾裡有沒有同名的檔案無關。檔案存在與否會讓同一行指令的意思改變，腳本會因為某個資料夾剛好有同名檔案而悄悄壞掉，所以不這樣判斷。
 
 | 你打的 | 結果 |
 |---|---|
@@ -102,7 +102,7 @@ macOS 的 Finder 是用 Apple Event 送路徑，程式直接呼叫 `parse_target
 1. cli.rs        解析 → SendArgs { terminal: 審查, items: [你好, Enter], from: true }
 2. main.rs       resolve_from：讀環境變數 FEDITOR_TERMINAL → from_uid = 3
                  resolve_inputs：--stdin／--file 換成文字
-3. single_instance::send   組成協定文字，連到埠，等回覆
+3. single_instance::send   組成協定文字，連到 socket，等回覆
 4. 連線執行緒    讀成 SendRequest，丟進通道，喚醒畫面，等回覆（最多 8 秒）
 5. handle_send   a. from_uid 找到名稱 → 在內容最前面插入 "[from 開發 #3 to 審查 #5] "（收件者找到之後才組得出來）
                  b. 依 -t（名稱，或 #編號）找到目的地（或先開新終端機）
@@ -146,58 +146,71 @@ FEditor 開每個終端機時設定兩個環境變數（`terminal.rs` 的 `spawn
 | 變數 | 內容 | 用途 |
 |---|---|---|
 | `FEDITOR_TERMINAL` | 這個終端機的 uid | `--from` 認出送出者 |
-| `FEDITOR_PORT` | 這個 FEditor 用的埠 | 裡面下的 `feditor` 指令找到同一個 FEditor |
+| `FEDITOR_INSTANCE` | 這個 FEditor 的執行個體名稱 | 裡面下的 `feditor` 指令找到同一個 FEditor |
 
 **前綴格式固定是 `[from 寄件人 #編號 to 收件者 #編號] `**，不隨介面語言變：收的一方常常是程式（Claude Code），格式穩定才好解析，也方便它用編號回覆。**帶上 `to`** 是因為 Codex 這類 Agent 的指令由背景常駐程序執行，環境變數 `FEDITOR_TERMINAL` 可能是舊值（例如別的終端機）；收件者那個編號是 FEditor 在送進去時才決定的，一定是對方真正所在的終端機。回覆時用 `--as id:5`（`to` 那個編號）明確指定寄件人，不再依賴環境變數。為什麼會是舊值、PowerShell 終端機怎麼自動修正，見 [Codex 與環境變數](codex-daemon-env.md)。
 
-## 6. 埠的決定與測試
+## 6. 執行個體名稱與測試
 
-優先順序：
+通訊管道是**本機 socket**（見[第 7 節](#7-傳輸層)），一個 FEditor 對應一個「執行個體名稱」，優先順序：
 
 ```
- --port 埠   >   環境變數 FEDITOR_PORT   >   預設 49731
+ --instance 名稱   >   環境變數 FEDITOR_INSTANCE   >   舊的 --port／FEDITOR_PORT   >   預設 default
 ```
 
-- 預設埠 49731 在 IANA 的動態埠範圍（49152 起）內：連外連線偶爾可能剛好佔到。佔到時 FEditor 當成「連不上」，照常自己啟動，只是不會互相轉交（有測試）。
-- 這台 Windows 的動態埠範圍是 1024–15000（`netsh int ipv4 show dynamicport tcp` 查得到），不受影響。
-- `--port` 在 `main` 一開始就用 `single_instance::set_port` 設成全域值，之後所有溝通與新開的終端機都用它。
+- 名稱只能用英數、`-`、`_`，1 到 32 個字元（它會變成檔名的一部分），解析在 `cli.rs` 的 `parse_instance`。
+- `--instance` 在 `main` 一開始就用 `single_instance::set_instance` 設成全域值，之後所有溝通與新開的終端機都用它。
+- **舊的 `--port 埠`、`FEDITOR_PORT` 還能用**：對應成 `port-埠`；舊的預設埠 49731 對應到 `default`，因為舊版開的終端機帶著 `FEDITOR_PORT=49731`，對到別的名稱的話，裡面的 `feditor` 就找不到現在的視窗（有測試）。
 
 **同時跑兩個互不干擾的 FEditor（例如分支版與正式版）**：
 
 ```
-feditor.exe --port 49732              ← 測試版，另起一個「世界」
+feditor.exe --instance dev            ← 測試版，另起一個「世界」
 ```
 
-在測試版的終端機裡下 `feditor` 指令會自動送到測試版（`FEDITOR_PORT` 被繼承）；不在裡面時要自己加 `--port 49732`。
+在測試版的終端機裡下 `feditor` 指令會自動送到測試版（`FEDITOR_INSTANCE` 被繼承）；不在裡面時要自己加 `--instance dev`。
 
-## 7. 傳輸層的替代方案
+## 7. 傳輸層
 
-目前用 **TCP 127.0.0.1 固定埠**。它的好處是一套程式碼三個平台通用，缺點是埠可能被佔、本機任何使用者和程式都連得到（只靠 `FEDITOR3 <使用者名稱>` 開頭擋）。
+**現況：本機 socket，不佔網路埠。** 三個平台共用同一套程式（`ui/src/single_instance.rs`）：
 
-| 方式 | 平台 | 優點 | 缺點 |
-|---|---|---|---|
-| **TCP 固定埠**（現況） | 全部 | 一套程式碼；綁得到就是主角，沒有鎖檔；已有完整測試 | 埠可能被別的程式佔走；本機所有使用者都連得到；`--port` 才能多開 |
-| **具名管道** `\\.\pipe\feditor-<使用者>` | Windows | 沒有埠衝突；預設只有同一使用者連得到；不經網路堆疊，防火牆不會詢問 | 標準庫沒有：要用 `windows-sys`（專案已有）自己寫，或加 `interprocess` |
-| **Unix domain socket** `$XDG_RUNTIME_DIR/feditor.sock` | macOS、Linux | 標準庫直接支援（`UnixListener`）；檔案權限就是隔離 | 當掉會留下 socket 檔，要判斷是不是殭屍（連得上才算活著，否則刪掉重綁） |
-| **Windows 的 AF_UNIX** | Windows 10 1803+ | 可和 Unix 共用同一套寫法 | 標準庫不支援，要靠 `uds_windows` 之類的套件；舊系統不能用 |
-| 鎖檔＋輪詢檔案 | 全部 | 不需要任何 socket | 延遲高、要輪詢、`terminal send` 要等回覆很難做，不建議 |
+| 平台 | 實作 |
+|---|---|
+| Linux、macOS | Unix domain socket（標準庫的 `UnixListener`／`UnixStream`） |
+| Windows | AF_UNIX socket（`uds_windows` 套件，API 與標準庫相同） |
 
-**建議的路線**（另開分支做，不和 CLI 功能混在一起）：
+**檔案放在哪裡**：`feditor-<使用者>-<執行個體名稱>.sock`（socket）與 `.lock`（鎖檔），放在 Linux 的 `$XDG_RUNTIME_DIR`（只有自己讀得到），沒有的話（以及 Windows、macOS）放系統的暫存資料夾（每個使用者各自一個）。
+
+**誰是主角**：先用鎖檔決定。
 
 ```
-1. 協定文字原樣保留，只換傳輸層（single_instance.rs 裡 TcpListener／TcpStream 的部分）
-2. Windows → 具名管道；macOS、Linux → Unix domain socket
-3. 管道名／socket 檔名帶「執行個體名稱」：--port 變成 --instance 名稱
-   預設名稱 default；測試版用 --instance dev，不再需要挑埠
-4. 使用者名稱的握手可以拿掉（管道與 socket 本來就只有同一使用者連得到）
-5. 過渡期：新版同時監聽舊的 TCP 埠一陣子，舊版 FEditor 還能轉交進來
+1. 開鎖檔，try_lock                搶不到 → 已經有主角，連它的 socket 轉交
+2. 搶到：刪掉舊的 socket 檔        有鎖才動 socket 檔，留著的一定是上次當掉的殘骸
+3. bind、listen；socket 權限 0600   （Unix）
 ```
 
-只想**降低撞埠機率**的最小改法：把預設埠換到動態範圍之外（例如 4 萬以下）。代價是已安裝的舊版連不上新版，兩邊要同時升級。
+鎖由系統在行程結束（含當掉）時放掉，所以不會有殘留的鎖，也不需要判斷「連不連得上」才知道 socket 是不是殭屍。
+
+**隔離**：socket 檔在使用者自己的資料夾、權限 0600，同一台機器的其他使用者連不到；協定第一行的 `FEDITOR2／FEDITOR3 <使用者名稱>` 只是再擋一層別的程式亂送的資料，**不是認證**。
+
+**歷史**：舊版（0.14.2 以前）用 `TCP 127.0.0.1:49731`，缺點是埠可能被別的程式佔走、本機任何使用者與程式都連得到。改成本機 socket 之後沒有埠衝突，`--port` 也被 `--instance` 取代（保留舊寫法的對應，見第 6 節）。
+
+### 為什麼不是具名管道
+
+Windows 也可以用具名管道（`\\.\pipe\feditor-<使用者>`），但標準庫沒有，要用 `windows-sys` 自己寫或加 `interprocess`。AF_UNIX 讓三個平台共用同一套寫法，所以選它；缺點是需要 Windows 10 1803 以上。
+
+### 往區網延伸要注意什麼
+
+現在的設計**只在本機**：沒有網路監聽，也沒有真正的認證（socket 檔的權限才是隔離）。要送訊息到區網內別台機器的 FEditor，不能把這個 socket 直接對外，要另外加一個**帶認證的網路監聽**，本機的 socket 原樣保留：
+
+- **預設關閉、使用者明確開啟**：`send` 能把文字與 Enter 送進終端機，等於在那台機器上執行指令。
+- **只開放安全的子命令**：`send`、`list`、`name` 可以；`open`（路徑是本機路徑）、`install`、`uninstall`（會改設定資料夾）要直接拒絕。
+- **要真正的認證與加密**（配對碼或共用金鑰、TLS 或 Noise）；現在的使用者名稱握手在區網上可以偽造。
+- **定址要加機器**：`-t 機器名/名稱`，`[from 寄件人 #編號 to …]` 前綴也要帶機器名。
 
 ### 實際案例：repdf
 
-同一位作者的 [repdf](https://github.com/codemee/repdf)（Python＋PySide6 的 PDF 工具）已經用「具名管道／Unix socket」做單一執行個體，沒有用埠。程式在它的 `src/repdf/desktop_open.py` 與 `early_open.py`。
+同一位作者的 [repdf](https://github.com/codemee/repdf)（Python＋PySide6 的 PDF 工具）也用本機 socket 做單一執行個體。程式在它的 `src/repdf/desktop_open.py` 與 `early_open.py`。
 
 | 項目 | repdf 的做法 |
 |---|---|
@@ -205,30 +218,21 @@ feditor.exe --port 49732              ← 測試版，另起一個「世界」
 | **隔離** | `UserAccessOption`：只有同一使用者連得到，不需要使用者名稱的握手 |
 | **名稱** | `io.github.codemee.repdf-<家目錄路徑 sha256 的前 20 碼>`：不同使用者名稱不同，沒有埠要挑 |
 | **誰是主角** | 暫存資料夾裡的鎖檔（`QLockFile`）。搶到鎖的才能 listen；搶不到的連上去交付後結束（最多重試 5 秒） |
-| **殭屍 socket** | 搶到鎖之後才呼叫 `QLocalServer.removeServer(名稱)` 清掉舊檔再 listen，不需要判斷「連不連得上」 |
+| **殭屍 socket** | 搶到鎖之後才呼叫 `QLocalServer.removeServer(名稱)` 清掉舊檔再 listen |
 | **協定** | 一行 UTF-8 JSON（絕對路徑的陣列），上限 1 MB，收到後驗證都是絕對路徑才處理 |
 | **快速路徑** | Windows 在載入 Qt 之前先用 ctypes 呼叫原生 API（`CreateFileW` 開 `\\.\pipe\<名稱>`、`WriteFile` 寫入，逾時用 `CancelIoEx` 取消）；成功就直接結束，失敗才走完整啟動 |
 
 **和 FEditor 比較**
 
-| | FEditor 現況 | repdf |
+| | FEditor | repdf |
 |---|---|---|
-| 傳輸 | TCP 127.0.0.1 固定埠 | 具名管道／Unix socket |
-| 多開隔離 | `--port` | 名稱由家目錄雜湊決定 |
-| 同機其他使用者 | 靠 `FEDITOR3 <使用者名稱>` 開頭擋 | 系統權限 |
-| 誰是主角 | 誰先綁到埠 | 鎖檔，再 listen |
+| 傳輸 | Unix domain socket／AF_UNIX | 具名管道／Unix socket（Qt 包好） |
+| 多開隔離 | `--instance 名稱` | 名稱由家目錄雜湊決定 |
+| 同機其他使用者 | socket 檔放自己的資料夾、權限 0600 | 系統權限 |
+| 誰是主角 | 鎖檔，再 listen（同 repdf） | 鎖檔，再 listen |
 | 回覆 | 有（`OK`／`ERR`，`terminal` 要等結果與結束碼） | 沒有，單向傳檔名 |
 
-**可以借用的**
-
-- **鎖檔加 `removeServer`**：解決上表「當掉會留下 socket 檔」的問題，比「連得上才算活著」簡單。
-- **名稱規則**：用家目錄雜湊分開不同使用者；FEditor 再把 `--instance 名稱` 放進雜湊，就取代 `--port`。
-- **Windows 原生管道的寫法**：`CreateFileW`、`WriteFile`、`CancelIoEx` 的流程，可以用專案已有的 `windows-sys` 在 Rust 對應寫出來。
-
-**要注意的差異**
-
-- **repdf 是單向的**：送完就走，不等回覆。FEditor 的 `terminal send` 需要雙向（回報找不到終端機、結束碼），所以不能只照抄「寫完就結束」，管道上還要讀回覆。
-- **語言不同**：repdf 靠 Qt 現成的類別；FEditor 是 Rust，標準庫沒有具名管道，Windows 要自己用 `windows-sys` 寫，或加 `interprocess` 套件。
+兩邊的鎖檔加「搶到鎖才清舊 socket」做法相同。repdf 是單向的，送完就走；FEditor 的 `terminal send` 需要雙向（回報找不到終端機、結束碼），所以連上去之後還要讀回覆。
 
 ## 8. 已知限制
 
@@ -237,7 +241,7 @@ feditor.exe --port 49732              ← 測試版，另起一個「世界」
 | 已經開著的終端機沒有 `FEDITOR_TERMINAL` | 環境變數只在開 shell 的當下設定 | 重開那個終端機 |
 | 工作階段還原的終端機 | 是全新的 shell，也拿到新的 uid | 不用處理：環境變數用的是新 uid |
 | ssh、WSL 裡不一定帶得到環境變數 | 要看遠端怎麼接收環境變數 | 在遠端手動 `export`，或改用名稱 `-t` |
-| 多個 FEditor 視窗（`-n`）只有一個收得到 | 只有佔住埠的那個在聽 | 用 `--port` 分開；或之後做 `--instance` |
+| 多個 FEditor 視窗（`-n`）只有一個收得到 | 只有搶到鎖檔的那個在聽 | 用 `--instance 名稱` 分開 |
 | `--from` 的終端機在另一個 FEditor 視窗 | uid 只在各自的行程內唯一 | 回報「找不到送出者」，不會送出 |
 | `terminal` 子命令等回覆最多 8 秒 | FEditor 正在顯示對話框時畫面執行緒不處理 | 關掉對話框再試 |
 
