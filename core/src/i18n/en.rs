@@ -544,12 +544,12 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("區網訊息", "LAN messages"),
     ("允許區網訊息（實驗）", "Allow LAN messages (experimental)"),
     (
-        "讓區網上另一台機器用 feditor terminal send --host 把文字送進這台機器的終端機。預設關閉；只有在終端機分頁上按右鍵勾選「允許區網傳入」的終端機才收得到；需要下面的金鑰",
-        "Lets another machine on the LAN put text into this machine's terminals with feditor terminal send --host. Off by default; only terminals that you ticked \"Allow LAN input\" in the tab's right-click menu receive it; the key below is required",
+        "讓區網上另一台機器用 feditor terminal send --host 把文字送進這台機器的終端機。預設關閉；開啟後，拿到下面金鑰的人可以送進這台所有的終端機",
+        "Lets another machine on the LAN put text into this machine's terminals with feditor terminal send --host. Off by default; once on, anyone with the key below can put text into all of this machine's terminals",
     ),
     (
-        "沒有加密：只在信任的區網使用。拿到金鑰的人可以把文字送進你允許的終端機，等於能在那裡執行指令。",
-        "Not encrypted: use it only on a trusted LAN. Anyone with the key can put text into the terminals you allow, which is running commands there.",
+        "沒有加密：只在信任的區網使用。拿到金鑰的人可以把文字送進這台所有的終端機，等於能在這裡執行指令；金鑰要像密碼一樣保管。",
+        "Not encrypted: use it only on a trusted LAN. Anyone with the key can put text into all of this machine's terminals, which is running commands here; keep the key like a password.",
     ),
     ("埠", "Port"),
     ("金鑰", "Key"),
@@ -565,11 +565,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Text sent from remote gets [from @SOURCE-ADDRESS to TERMINAL #id] in front, so whoever receives it (an AI assistant in particular) can tell it came over the network. You can turn it off to send text straight to a shell as commands, but then the source can no longer be seen",
     ),
     ("另一台機器：", "On the other machine:"),
-    ("允許區網傳入", "Allow LAN input"),
-    (
-        "區網上另一台機器用 feditor terminal --host 送來的文字，才送得進這個終端機（重開 FEditor 後要重新允許）",
-        "Only then can text sent from another machine on the LAN with feditor terminal --host get into this terminal (allow it again after restarting FEditor)",
-    ),
     ("介面語言", "Language"),
     (
         "介面語言：{}（點擊切換為「{}」）",

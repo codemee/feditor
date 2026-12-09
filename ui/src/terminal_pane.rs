@@ -69,9 +69,6 @@ pub struct TerminalPane {
     number: usize,
     /// 使用者自己取的名字；沒有就用「終端機 N」。
     custom_name: Option<String>,
-    /// 允許區網上另一台機器的 `feditor terminal --host` 把文字送進這個終端機（預設關，不存進工作階段：
-    /// 重開 FEditor 要重新允許；見 `lan.rs`）。
-    remote_input: bool,
     /// 還沒開 shell（第一次畫的時候才知道有幾格）。開失敗時是錯誤訊息。
     term: Option<Terminal>,
     error: Option<String>,
@@ -281,15 +278,6 @@ impl TerminalPane {
         }
     }
 
-    /// 是否允許區網上的遠端把文字送進來。
-    pub fn remote_input(&self) -> bool {
-        self.remote_input
-    }
-
-    pub fn set_remote_input(&mut self, on: bool) {
-        self.remote_input = on;
-    }
-
     /// 終端機的名稱（分頁標籤最前面那段）：自己取的名字，沒有就是預設的「終端機 2」。
     pub fn name(&self) -> String {
         self.custom_name
@@ -330,7 +318,6 @@ impl TerminalPane {
             uid: NEXT_UID.fetch_add(1, Ordering::Relaxed),
             number,
             custom_name: None,
-            remote_input: false,
             term: None,
             error: None,
             dir,
@@ -938,19 +925,15 @@ impl App {
     /// `feditor terminal send|new|name|list` 的處理：需要的話先開新終端機，再把內容送進去（送給誰見 [`App::send_to_terminal`]）。
     /// 成功回傳要告訴對方的資訊（開了新終端機就是它的名稱，否則空字串）。
     /// 開新終端機不把視窗叫到前面，輸入焦點也回到原來的窗格；送出者（`--from`）找不到時整個要求都不執行。
-    /// 區網上另一台機器送來的要求（`lan.rs`）：只看得到、也只送得進有勾選「允許區網傳入」的終端機，
-    /// 內容前面加上來源的標示。不走本機那條路（不開新終端機、不用 `--from`、不改焦點）。
+    /// 區網上另一台機器送來的要求（`lan.rs`）：可以看到、也送得進這台所有的終端機（區網訊息的總開關開著就是使用者允許了），
+    /// 內容前面預設加上來源的標示（設定 `lan_prefix`）。不走本機那條路（不開新終端機、不用 `--from`、不改焦點）。
     fn handle_remote_send(
         &mut self,
         request: &crate::single_instance::SendRequest,
     ) -> Result<String, String> {
         let remote = request.remote.as_deref().unwrap_or("?").to_owned();
         let label = self.settings.lan_prefix; // 設定：要不要在內容前面加上來源標示
-        let mut allowed: Vec<&mut TerminalPane> = self
-            .all_terminals_mut()
-            .into_iter()
-            .filter(|t| t.remote_input())
-            .collect();
+        let mut allowed: Vec<&mut TerminalPane> = self.all_terminals_mut();
         if request.list {
             let entries: Vec<_> = allowed
                 .iter()
@@ -964,21 +947,18 @@ impl App {
                 .iter()
                 .find(|t| t.uid() == id)
                 .map(|t| t.name())
-                .ok_or_else(|| format!("找不到編號 #{id} 的終端機（或它沒有允許區網傳入）"));
+                .ok_or_else(|| format!("找不到編號 #{id} 的終端機（可能已經關掉）"));
         }
         if allowed.is_empty() {
-            return Err(
-                "這台機器沒有允許區網傳入的終端機（在終端機的分頁上按右鍵，勾選「允許區網傳入」）"
-                    .to_owned(),
-            );
+            return Err("這台機器目前沒有終端機".to_owned());
         }
         let names: Vec<String> = allowed.iter().map(|t| t.name()).collect();
-        let list = format!("允許區網傳入的終端機：{}", names.join("、"));
+        let list = format!("現有的終端機：{}", names.join("、"));
         let index = if let Some(id) = request.terminal_id {
             allowed
                 .iter()
                 .position(|t| t.uid() == id)
-                .ok_or_else(|| format!("找不到編號 #{id} 的終端機（或它沒有允許區網傳入）。{list}"))?
+                .ok_or_else(|| format!("找不到編號 #{id} 的終端機（可能已經關掉）。{list}"))?
         } else {
             match request.terminal.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
                 Some(wanted) => {

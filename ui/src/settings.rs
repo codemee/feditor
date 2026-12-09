@@ -227,7 +227,7 @@ pub struct Settings {
     pub cli_command: bool,
     /// 在應用程式選單加入 FEditor 的 `.desktop` 與圖示（Linux）。
     pub desktop_entry: bool,
-    /// 允許區網上另一台機器把文字送進（有勾選「允許區網傳入」的）終端機（`lan.rs`；預設關，實驗功能，沒有加密）。
+    /// 允許區網上另一台機器把文字送進這台所有的終端機（`lan.rs`；預設關，實驗功能，沒有加密）。
     pub lan_enabled: bool,
     /// 區網訊息監聽的埠。
     pub lan_port: u16,

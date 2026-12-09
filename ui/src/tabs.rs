@@ -370,14 +370,6 @@ impl TabSet {
             .is_some_and(|t| t.is_busy())
     }
 
-    /// 第 `i` 個分頁如果是終端機：（它的識別編號, 有沒有允許區網傳入）（`live` 同 [`TabSet::doc_in`]）。
-    pub fn terminal_remote(&self, live: Option<&Document>, i: usize) -> Option<(u64, bool)> {
-        self.doc_in(live, i)
-            .terminal
-            .as_ref()
-            .map(|t| (t.uid(), t.remote_input()))
-    }
-
     /// 終端機分頁的編號（`live` 同 [`TabSet::doc_in`]）。
     pub fn terminal_tabs(&self, live: Option<&Document>) -> Vec<usize> {
         (0..self.slots.len())

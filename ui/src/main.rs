@@ -932,12 +932,11 @@ enum Action {
     /// 在 `~/.local/bin` 加入或移除 `feditor` 指令。
     SetCliCommand(bool),
     SetDesktopEntry(bool),
-    /// 區網訊息的總開關、埠、重新產生金鑰、某個終端機（識別編號）要不要允許區網傳入（見 `lan.rs`）。
+    /// 區網訊息的總開關、埠、重新產生金鑰、要不要加來源標示（見 `lan.rs`）。
     SetLanEnabled(bool),
     SetLanPort(u16),
     RegenLanSecret,
     SetLanPrefix(bool),
-    SetRemoteInput(u64, bool),
     /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
     /// （skill 的索引，Agent 的索引或 `None`＝讓使用者挑資料夾，安裝或移除）。
     SkillInstall(usize, Option<usize>, bool),
@@ -3650,15 +3649,6 @@ impl App {
                 self.settings.lan_prefix = on;
                 self.mark_settings_dirty();
             }
-            Action::SetRemoteInput(uid, on) => {
-                if let Some(terminal) = self
-                    .all_terminals_mut()
-                    .into_iter()
-                    .find(|t| t.uid() == uid)
-                {
-                    terminal.set_remote_input(on);
-                }
-            }
             Action::SkillInstall(skill, agent, install) => self.skill_install(skill, agent, install),
             Action::SetShellMenu(on) => {
                 if on != self.settings.shell_menu {
@@ -6298,13 +6288,13 @@ impl App {
             // ── 區網：讓另一台機器把文字送進這台的終端機（實驗，見 docs/lan-messaging.md）──
             group_title(ui, t("區網"));
             settings_grid(ui, "settings_lan", |ui| {
-                // 區網訊息（實驗）：另一台機器可以把文字送進有勾選「允許區網傳入」的終端機；沒有加密
+                // 區網訊息（實驗）：另一台機器可以把文字送進這台所有的終端機；沒有加密
                 form_row_tall(ui, t("區網訊息"), |ui| {
                     let mut on = self.settings.lan_enabled;
                     let response = ui
                         .checkbox(&mut on, t("允許區網訊息（實驗）"))
                         .on_hover_text(t(
-                            "讓區網上另一台機器用 feditor terminal send --host 把文字送進這台機器的終端機。預設關閉；只有在終端機分頁上按右鍵勾選「允許區網傳入」的終端機才收得到；需要下面的金鑰",
+                            "讓區網上另一台機器用 feditor terminal send --host 把文字送進這台機器的終端機。預設關閉；開啟後，拿到下面金鑰的人可以送進這台所有的終端機",
                         ));
                     if response.changed() {
                         action = Some(Action::SetLanEnabled(on));
@@ -6312,7 +6302,7 @@ impl App {
                     if self.settings.lan_enabled {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
-                            t("沒有加密：只在信任的區網使用。拿到金鑰的人可以把文字送進你允許的終端機，等於能在那裡執行指令。"),
+                            t("沒有加密：只在信任的區網使用。拿到金鑰的人可以把文字送進這台所有的終端機，等於能在這裡執行指令；金鑰要像密碼一樣保管。"),
                         );
                         ui.horizontal(|ui| {
                             ui.label(t("埠"));
@@ -11827,7 +11817,7 @@ mod tests {
         assert!(app.terminal_tabs().is_empty());
     }
     #[test]
-    fn remote_send_only_reaches_terminals_that_allow_it_and_is_labelled_with_the_source() {
+    fn remote_send_reaches_any_terminal_and_is_labelled_with_the_source() {
         use crate::cli::SendItem::Text;
         let mut app = App::new(None, Settings::default());
         app.new_terminal();
@@ -11857,19 +11847,12 @@ mod tests {
                 .unwrap()
                 .pending_text()
         };
-        // 預設每個終端機都不允許：看不到、送不進去
-        let err = app.handle_send(&request(Some("審查"), false)).unwrap_err();
-        assert!(err.contains("沒有允許區網傳入"), "{err}");
-        assert_eq!(app.handle_send(&request(None, true)), Ok(String::new()), "list 也看不到");
-        // 只允許「審查」
+        // 區網訊息開著時，所有終端機都看得到、送得進去（不用逐一允許）
         let uid = app
             .all_terminals_mut()
             .into_iter()
             .find(|t| t.name() == "審查")
-            .map(|t| {
-                t.set_remote_input(true);
-                t.uid()
-            })
+            .map(|t| t.uid())
             .unwrap();
         assert_eq!(app.handle_send(&request(Some("審查"), false)), Ok(String::new()));
         assert_eq!(
@@ -11877,15 +11860,22 @@ mod tests {
             format!("[from @192.168.1.5 to 審查 #{uid}] hi"),
             "要標出來源與收件者"
         );
-        assert_eq!(pending(&mut app, "伺服器"), "", "沒允許的不能收到");
-        let err = app.handle_send(&request(Some("伺服器"), false)).unwrap_err();
-        assert!(err.contains("找不到") && err.contains("審查"), "{err}");
-        // 沒指定名稱、只有一個允許的就送給它
-        assert_eq!(app.handle_send(&request(None, false)), Ok(String::new()));
-        // list 只列允許的
+        assert_eq!(pending(&mut app, "伺服器"), "", "沒指定的不會收到");
+        assert_eq!(app.handle_send(&request(Some("伺服器"), false)), Ok(String::new()));
+        assert_eq!(
+            pending(&mut app, "伺服器"),
+            format!(
+                "[from @192.168.1.5 to 伺服器 #{}] hi",
+                app.all_terminals_mut().into_iter().find(|t| t.name() == "伺服器").unwrap().uid()
+            )
+        );
+        let err = app.handle_send(&request(Some("不存在"), false)).unwrap_err();
+        assert!(err.contains("找不到") && err.contains("審查") && err.contains("伺服器"), "{err}");
+        // 有好幾個終端機又沒指定名稱：要求指定
+        assert!(app.handle_send(&request(None, false)).unwrap_err().contains("-t"));
+        // list 列出所有終端機
         let list = app.handle_send(&request(None, true)).unwrap();
-        assert!(list.contains("審查") && !list.contains("伺服器"), "{list}");
-        // Action 也能切換
+        assert!(list.contains("審查") && list.contains("伺服器"), "{list}");
         let ctx = egui::Context::default();
         // 接收端關掉來源標示：文字原樣送進去，不加前綴
         app.handle(Action::SetLanPrefix(false), &ctx);
@@ -11895,8 +11885,6 @@ mod tests {
         let after = pending(&mut app, "審查");
         assert_eq!(after[before.len()..], *"hi", "沒有 [from …] 前綴：{after:?}");
         app.handle(Action::SetLanPrefix(true), &ctx);
-        app.handle(Action::SetRemoteInput(uid, false), &ctx);
-        assert!(app.handle_send(&request(Some("審查"), false)).is_err());
     }
 
     #[test]

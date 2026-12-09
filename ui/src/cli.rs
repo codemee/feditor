@@ -344,8 +344,8 @@ pub const SEND_USAGE: &str = "\
                         回覆時用收到的訊息裡「to」那個編號，例如 --as id:5
   --instance 名稱       和其他 FEditor 溝通用的執行個體名稱（--port 埠 是舊的寫法）
   --host 位址[:埠]      送到區網上另一台機器的 FEditor（預設埠 49800），要搭配 --secret 金鑰（也可以用環境變數
-                        FEDITOR_SECRET）。對方要在設定面板打開「區網訊息」，並在那個終端機的分頁上按右鍵勾選
-                        「允許區網傳入」。只能送文字與按鍵（不能 --new、--from）；內容沒有加密，只適合信任的區網
+                        FEDITOR_SECRET）。對方要在設定面板「區網」頁打開「允許區網訊息」，開著就能送進它所有的
+                        終端機。只能送文字與按鍵（不能 --new、--from）；內容沒有加密，只適合信任的區網
 
 文字、按鍵依命令列上的順序送，文字不會自動補 Enter。例如：
   feditor terminal send -t 伺服器 \"cargo run\" -e

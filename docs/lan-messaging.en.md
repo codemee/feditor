@@ -99,7 +99,7 @@
 
 | Request | Local | Remote | Note |
 |---|---|---|---|
-| `send` (text, keys) | yes | **yes, per terminal allowed** | the core feature |
+| `send` (text, keys) | yes | **yes, per terminal allowed** (the design; the phase 1 implementation removed it and the master switch decides) | the core feature |
 | `list` | yes | yes | lists only terminals that "allow remote input" |
 | `lookup` (name by id) | yes | yes | same |
 | `send` + `new` (open a terminal) | yes | **refused by default** (optional) | opening a terminal is opening a shell, a higher risk; without a folder it cannot use "the client's current folder" |
@@ -221,7 +221,7 @@ It is implemented in `ui/src/lan.rs`, `single_instance.rs`, `terminal_pane.rs` a
 | Authentication | An HMAC challenge-response with a (6-digit) pairing code | An HMAC-SHA256 challenge-response with a **shared key** (20 letters and digits, about 100 bits). Without encryption a captured challenge-response can be guessed offline, which 6 digits cannot withstand, so the key has to be long; there is no pairing flow or trust list (phase 2) |
 | Replay and tampering | The handshake carries a one-time random value | The MAC is bound to the random value and the **whole request**, so both a replay and a modified body fail |
 | What passes | An allow list | As designed: `send`, `list`, `lookup`; `open`, `wait`, `install`, `uninstall`, `new`, `from` are refused |
-| Per-terminal switch | A switch on the tab, off by default | "Allow LAN input" in the terminal tab's **right-click menu**, off by default and not saved in the session (tick again after a restart) |
+| Per-terminal switch | A switch on the tab, off by default | Phase 1 once had "Allow LAN input" in the terminal tab's right-click menu (off by default, not saved in the session) and it was **later removed**: the project has a single user for now, and ticking every terminal again after each restart was a nuisance, so the master switch of LAN messaging now decides: while it is on, **all** terminals of this machine can be written to. The cost is that a leaked key reaches every terminal on the machine, so keep the key like a password; the per-terminal switch of sections 4 and 5 does not exist in this implementation |
 | Source label | The prefix carries the machine name (phase 3) | The prefix `[from @SOURCE-ADDRESS to NAME #id] `, the address filled in by the receiver from the connection; machine names wait for phase 3. **The receiver can turn it off** on the "LAN" page (the `lan_prefix` setting, on by default); then the text goes in as is, for sending straight to a shell as commands; the cost is that the source can no longer be seen, which is why it is on by default |
 | Adapter | Choose it in the settings panel; private ranges only by default | Binds `0.0.0.0`, but a connection whose **peer address** is not private, in `100.64.0.0/10` (VPNs such as Tailscale; missing at first and found in the first trial between two machines), link-local or local is closed at once; there is no adapter setting |
 | Connection limits | Connections and rate | At most 8 concurrent connections and a one-second wait after a failed authentication; no per-source rate limit |
@@ -238,7 +238,7 @@ It is implemented in `ui/src/lan.rs`, `single_instance.rs`, `terminal_pane.rs` a
 | Item | Detail |
 |---|---|
 | Setup | Linux aarch64, Windows and macOS (`main` after FEditor 0.23.0), **tested between each other in both directions**, all correct; the connections included **Tailscale** (`100.x`) and **one private range** (without Tailscale) |
-| Passed | With the right key `terminal list` lists the other side's terminals (the folder is the other side's Windows path); the text and Enter of `terminal send` arrive together with Chinese intact; a wrong key is refused ("authentication failed"); a terminal that has not ticked "Allow LAN input" is neither visible nor reachable |
+| Passed | With the right key `terminal list` lists the other side's terminals (the folder is the other side's Windows path); the text and Enter of `terminal send` arrive together with Chinese intact; a wrong key is refused ("authentication failed"); (at the time there was a per-terminal switch: a terminal that was not ticked was neither visible nor reachable; it has since been removed) |
 | A hole found | The receiver accepted only private ranges at first, so Tailscale's `100.64.0.0/10` was blocked: the connection succeeded but was closed before the challenge was sent, while the client said "the other side is not a FEditor in LAN mode". `100.64.0.0/10` is now accepted and the error improved (it now says "closed the connection at once" and lists the likely causes) |
 | Effect of the source prefix | When on, the text reached PowerShell as is: `[from @100.101.26.11 to Terminal 1 #1] echo …`; PowerShell took the leading `[from` for a type expression and answered `ParserError: Missing ] at end of attribute or type literal`, so the command did not run. **To send text as commands to a shell, "Prefix remote text with its source" must be turned off**; once off, `echo` ran as usual |
 | Not a transport issue | PowerShell's `echo` prints each of three unquoted arguments on its own line; to get one line, quote the content you send |

@@ -76,8 +76,7 @@ feditor terminal new Server -d ~/code/app --text "cargo run" -e   # open it and 
 | Step | Where | How |
 |---|---|---|
 | 1 | The receiving machine | Tick "Allow LAN messages (experimental)" on the "LAN" page of the settings panel and note the **key** and the port (49800 by default) |
-| 2 | The receiving machine | **Right-click the tab** of the terminal that should receive and **tick "Allow LAN input"** (terminals that are not ticked are neither visible nor reachable; tick again after restarting FEditor) |
-| 3 | The sending machine | `feditor terminal send --host ADDRESS --secret KEY -t TERMINAL "text" -e` (the key can also be in the environment variable `FEDITOR_SECRET`) |
+| 2 | The sending machine | `feditor terminal send --host ADDRESS --secret KEY -t TERMINAL "text" -e` (the key can also be in the environment variable `FEDITOR_SECRET`) |
 
 ```text
 feditor terminal list --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456
@@ -85,6 +84,7 @@ feditor terminal send --host 192.168.1.20 --secret ABCDE-23456-FGHJK-23456 -t Re
                     ↓  "Review" over there receives: [from @192.168.1.5 to Review #5] look at src/main.rs
 ```
 
+- While "Allow LAN messages" is on, anyone with the key can put text into **all** of this machine's terminals (there is no per-terminal switch), so keep the key like a password.
 - Only `send` (text and keys), `list` and `name` work; no opening files, installing, opening new terminals or `--from`.
 - Received text is prefixed with its source by default (`[from @SENDER-ADDRESS …]`), filled in by the receiver from the connection's address; the sender cannot set it. The receiver can untick "Prefix remote text with its source" on the "LAN" page of the settings panel to have the text delivered as is (for sending straight to a shell as commands; the source can no longer be seen). In PowerShell, for example, the `[from @… ]` prefix makes the command fail with a `ParserError` instead of running, so turn it off to send commands.
 - Only private ranges (10.x, 172.16–31.x, 192.168.x), `100.64.0.0/10` (used by VPNs such as Tailscale) and local connections are accepted; a wrong key is refused. For the design and limits see the [design proposal](docs/lan-messaging.en.md).

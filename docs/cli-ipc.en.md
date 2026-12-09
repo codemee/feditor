@@ -110,7 +110,7 @@ server → OK / OK⇥info / ERR⇥reason
 | Authentication | A shared key (20 letters and digits); the MAC is bound to the random value and the whole request, so it cannot be replayed (every connection gets a new value) and a modified body fails; compared in constant time, and a failure waits one second before replying |
 | What passes | An **allow list**: only `send` (text, keys, `paste`, `delay`, `-t NAME` or a `to` id), `list` and `lookup`. `open`, `wait`, `install`, `uninstall`, `new` and `from` get `ERR` |
 | Source | The receiver fills `SendRequest.remote` from the connection's address and by default prefixes the content with `[from @ADDRESS to NAME #id] `; the sender cannot set it; the receiver's `lan_prefix` setting ("LAN" page) turns the prefix off and the text goes in as is |
-| Terminals | Only terminals whose tab has "Allow LAN input" ticked are visible and reachable (`TerminalPane::handle_remote_send`); the rest answer "not found" |
+| Terminals | While the master switch is on, all of this machine's terminals are visible and reachable (`App::handle_remote_send`); there is no per-terminal switch |
 | Connection limits | Only private ranges (10/8, 172.16/12, 192.168/16), `100.64.0.0/10` (VPNs such as Tailscale), link-local and local addresses; at most 8 concurrent connections; at most 1 MB per request, 32 KB per line, 2000 lines |
 | Encryption | **None.** Noise comes in phase 2; for now it only suits a trusted LAN |
 
