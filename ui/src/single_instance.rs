@@ -1241,9 +1241,8 @@ mod tests {
         let raw = |lines: &str| {
             let mut stream = Stream::connect(endpoint(name).0).unwrap();
             let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-            stream
-                .write_all(format!("{MAGIC_SEND} {}\n{lines}\n", user_name()).as_bytes())
-                .unwrap();
+            // 伺服器丟掉請求時會提早關線，這邊還在寫就可能收到 Broken pipe（macOS 常見）：那正是預期的，不算失敗
+            let _ = stream.write_all(format!("{MAGIC_SEND} {}\n{lines}\n", user_name()).as_bytes());
             let mut answer = String::new();
             let _ = stream.read_to_string(&mut answer);
             answer
