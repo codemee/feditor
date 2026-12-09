@@ -753,11 +753,86 @@ fn read_request(stream: Stream) -> Option<Parsed> {
 mod tests {
     use super::*;
 
+    /// 測試用的 socket 與鎖檔的檔名前綴（`feditor-<使用者>-test-`）。
+    fn test_prefix() -> String {
+        format!("feditor-{}-test-", user_tag())
+    }
+
+    /// 刪掉 `runtime_dir()` 裡測試留下的 socket 與鎖檔。`only_mine` 為真時只刪這個行程的（結束時用）；
+    /// 否則刪別的行程留下的：鎖得到鎖檔就表示那個行程已經結束（當掉、被殺掉也一樣），沒有人在用。
+    fn remove_test_files(only_mine: bool) {
+        let prefix = test_prefix();
+        let mine = format!("{prefix}{}-", std::process::id());
+        let Ok(entries) = std::fs::read_dir(runtime_dir()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = file.strip_suffix(".lock") else {
+                continue;
+            };
+            if !stem.starts_with(&prefix) || stem.starts_with(&mine) != only_mine {
+                continue;
+            }
+            let free = only_mine
+                || std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(entry.path())
+                    .is_ok_and(|f| f.try_lock().is_ok());
+            if free {
+                let _ = std::fs::remove_file(runtime_dir().join(format!("{stem}.sock")));
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// 測試行程結束時（正常結束，`exit` 會呼叫）刪掉自己留下的檔案。
+    extern "C" fn cleanup_at_exit() {
+        remove_test_files(true);
+    }
+
+    unsafe extern "C" {
+        fn atexit(callback: extern "C" fn()) -> i32;
+    }
+
     /// 每個測試各用一個沒人用的執行個體名稱（行程編號加流水號；洩漏字串讓它可以複製進執行緒）。
+    ///
+    /// 第一次呼叫時順便清掉以前當掉的測試行程留下的檔案，並登記結束時清掉這一次的：
+    /// 不然 `/run/user/<uid>` 裡的 `feditor-*-test-*.sock` 會越積越多。
     fn free_name() -> &'static str {
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        static SETUP: std::sync::Once = std::sync::Once::new();
+        SETUP.call_once(|| {
+            remove_test_files(false);
+            // SAFETY: atexit 只是登記一個沒有參數的回呼；回呼只做刪檔，不碰其他狀態
+            unsafe { atexit(cleanup_at_exit) };
+        });
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::leak(format!("test-{}-{n}", std::process::id()).into_boxed_str())
+    }
+
+    #[test]
+    fn leftover_test_files_of_dead_processes_are_swept_and_live_ones_kept() {
+        // 假裝是別的（已結束）行程留下的，與正在執行（鎖著）的
+        let dead = format!("{}999999991-0", test_prefix());
+        let live = format!("{}999999992-0", test_prefix());
+        let dir = runtime_dir();
+        for stem in [&dead, &live] {
+            std::fs::write(dir.join(format!("{stem}.sock")), "").unwrap();
+            std::fs::write(dir.join(format!("{stem}.lock")), "").unwrap();
+        }
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(format!("{live}.lock")))
+            .unwrap();
+        held.lock().unwrap();
+        remove_test_files(false);
+        assert!(!dir.join(format!("{dead}.sock")).exists());
+        assert!(!dir.join(format!("{dead}.lock")).exists());
+        assert!(dir.join(format!("{live}.sock")).exists(), "有人鎖著的不能刪");
+        drop(held);
+        remove_test_files(false);
+        assert!(!dir.join(format!("{live}.lock")).exists());
     }
 
     fn sock(name: &str) -> PathBuf {
