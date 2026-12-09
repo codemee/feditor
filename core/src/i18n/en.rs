@@ -557,6 +557,15 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("等另一台來配對", "Wait for another machine to pair"),
     ("連到另一台配對", "Pair with another machine"),
     ("來源標示", "Source label"),
+    ("重試", "Retry"),
+    (
+        "埠 {} 已經被別的程式使用（常常是另一個 FEditor 視窗），這個視窗沒有在接收區網訊息。把那個視窗關掉再按「重試」，或改用別的埠",
+        "Port {} is already used by another program (often another FEditor window), so this window is not receiving LAN messages. Close that window and press \"Retry\", or use another port",
+    ),
+    (
+        "這個視窗沒有在接收區網訊息（原因在上面），所以不能產生配對碼",
+        "This window is not receiving LAN messages (the reason is above), so it cannot make a pairing code",
+    ),
     (
         "在這台按「新增配對」產生配對碼，再到另一台輸入這台的位址和配對碼",
         "Press \"Add pairing\" here to make a pairing code, then enter this machine's address and the code on the other machine",

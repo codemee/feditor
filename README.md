@@ -107,7 +107,7 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 
 | Skill | 讓助理學會 |
 |---|---|
-| `feditor-terminal` | 用 `feditor terminal` 操作終端機：對它說「在終端機 1 執行 codex」就知道怎麼做 |
+| `feditor-terminal` | 用 `feditor terminal` 操作終端機：對它說「在終端機 1 執行 codex」就知道怎麼做；也會用 `--host` 傳訊息給另一台機器的終端機（區網訊息，實驗） |
 | `feditor-extend` | 客製 FEditor：寫巨集、預覽外掛、自訂語法與配色，並用 `feditor install` 裝進來。附參考文件與範例 |
 
 | 項目 | 說明 |

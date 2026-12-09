@@ -471,18 +471,36 @@ impl Drop for NetServer {
     }
 }
 
+/// [`listen`] 失敗的原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListenError {
+    /// 埠已經被別的程式（常常是同一台機器上的另一個 FEditor 視窗）佔用。
+    pub in_use: bool,
+    /// 給使用者看的訊息。
+    pub message: String,
+}
+
+impl std::fmt::Display for ListenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// 開始監聽 `port`（所有網卡，連進來的位址再用 [`is_lan_peer`] 擋）。收到的請求丟進 `tx`，並呼叫 `notify` 喚醒畫面。
 pub fn listen(
     port: u16,
     state: Arc<ServerState>,
     tx: mpsc::Sender<Request>,
     notify: Arc<dyn Fn() + Send + Sync>,
-) -> Result<NetServer, String> {
-    let listener = TcpListener::bind(("0.0.0.0", port))
-        .map_err(|e| format!("無法在埠 {port} 監聽：{e}"))?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| e.to_string())?;
+) -> Result<NetServer, ListenError> {
+    let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| ListenError {
+        in_use: e.kind() == std::io::ErrorKind::AddrInUse,
+        message: format!("無法在埠 {port} 監聽：{e}"),
+    })?;
+    listener.set_nonblocking(true).map_err(|e| ListenError {
+        in_use: false,
+        message: e.to_string(),
+    })?;
     // port 是 0 時由系統挑一個（測試用），所以要問實際綁到哪個埠
     let port = listener.local_addr().map_or(port, |a| a.port());
     let stop = Arc::new(AtomicBool::new(false));

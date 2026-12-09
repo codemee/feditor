@@ -118,7 +118,7 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 
 | Skill | Teaches the agent to |
 |---|---|
-| `feditor-terminal` | Drive terminals with `feditor terminal`: tell it "run codex in terminal 1" and it knows how |
+| `feditor-terminal` | Drive terminals with `feditor terminal`: tell it "run codex in terminal 1" and it knows how; it also messages terminals on another machine with `--host` (LAN messages, experimental) |
 | `feditor-extend` | Customize FEditor: write macros, preview plugins, syntax files and color schemes and install them with `feditor install`. Ships reference docs and examples |
 
 | Item | Description |

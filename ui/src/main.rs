@@ -992,6 +992,8 @@ enum Action {
     /// 和另一台配對（位址、配對碼、別名）。
     LanNewPairing,
     LanCancelPairing,
+    /// 區網訊息開不起來之後再試一次（例如占用埠的視窗已經關了）。
+    LanRetry,
     LanRemoveMachine(String),
     LanRenameMachine(String, String),
     LanPair(String, String, String),
@@ -1259,6 +1261,9 @@ struct App {
     lan_rx: Option<std::sync::mpsc::Receiver<single_instance::Request>>,
     /// 伺服器和畫面共用的狀態（配對碼、這台的名稱、通訊錄有沒有被配對改過）。
     lan_state: Option<std::sync::Arc<lan::ServerState>>,
+    /// 區網訊息開著、卻沒辦法監聽時的原因（埠被別的視窗用了…）；在設定面板「區網」頁與輸出面板都會顯示。
+    /// 這時**不改設定**（設定檔是所有 FEditor 視窗共用的，這個視窗開不起來不代表別的視窗也不該開）。
+    lan_error: Option<String>,
     /// 「新增配對」時查到的、這台可以讓另一台連過來的位址（要執行外部指令，所以只在按下去那一刻查一次）。
     lan_addresses: Vec<String>,
     /// 通訊錄檔案的位置（測試會換成暫存的）與畫面上用的副本。
@@ -1378,6 +1383,7 @@ impl App {
             lan_server: None,
             lan_rx: None,
             lan_state: None,
+            lan_error: None,
             lan_addresses: Vec::new(),
             lan_book_path: lan_machines::Book::default_path(),
             lan_book: lan_machines::Book::default(),
@@ -2627,7 +2633,8 @@ impl App {
     }
 
     /// 讓區網訊息的監聽和設定一致：開著就監聽（通訊錄沒有這台的識別碼先產生一個），關了或埠改了就停掉重來。
-    /// 開不起來（埠被佔用…）就把設定關回去並顯示錯誤。
+    /// 開不起來（埠被另一個視窗佔用…）時**不改設定**：設定檔是所有 FEditor 視窗共用的，這個視窗開不起來，
+    /// 不該連累別的視窗；只記下原因（`lan_error`），顯示在輸出面板與設定面板的「區網」頁。
     fn sync_lan(&mut self, ctx: &egui::Context) {
         let port_changed = self
             .lan_server
@@ -2638,13 +2645,15 @@ impl App {
             self.lan_rx = None;
             self.lan_state = None;
         }
-        if !self.settings.lan_enabled || self.lan_server.is_some() {
+        if !self.settings.lan_enabled {
+            self.lan_error = None;
+            return;
+        }
+        if self.lan_server.is_some() {
             return;
         }
         let Some(path) = self.lan_book_path.clone() else {
-            self.push(LogKind::Error, t("找不到使用者設定目錄，區網訊息沒辦法開啟").to_owned());
-            self.settings.lan_enabled = false;
-            self.mark_settings_dirty();
+            self.lan_fail(t("找不到使用者設定目錄，區網訊息沒辦法開啟").to_owned());
             return;
         };
         // 識別碼：第一次用的時候產生，存進通訊錄
@@ -2652,9 +2661,7 @@ impl App {
         if book.self_id.is_empty() {
             book.self_id = lan_machines::new_id();
             if let Err(e) = book.save_to(&path) {
-                self.push(LogKind::Error, e);
-                self.settings.lan_enabled = false;
-                self.mark_settings_dirty();
+                self.lan_fail(e);
                 return;
             }
         }
@@ -2672,13 +2679,20 @@ impl App {
                 self.lan_server = Some(server);
                 self.lan_rx = Some(rx);
                 self.lan_state = Some(state);
+                self.lan_error = None;
             }
-            Err(e) => {
-                self.push(LogKind::Error, e);
-                self.settings.lan_enabled = false;
-                self.mark_settings_dirty();
-            }
+            Err(e) if e.in_use => self.lan_fail(tf!(
+                "埠 {} 已經被別的程式使用（常常是另一個 FEditor 視窗），這個視窗沒有在接收區網訊息。把那個視窗關掉再按「重試」，或改用別的埠",
+                self.settings.lan_port
+            )),
+            Err(e) => self.lan_fail(e.message),
         }
+    }
+
+    /// 區網訊息開不起來：記下原因、輸出面板顯示警告；設定不動。
+    fn lan_fail(&mut self, message: String) {
+        self.push(LogKind::Warn, message.clone());
+        self.lan_error = Some(message);
     }
 
     /// 設定裡有開桌面整合時，把 .desktop 更新成目前的執行檔位置（程式搬了位置也會跟上）。
@@ -3771,6 +3785,7 @@ impl App {
                     *state.offer.lock().unwrap_or_else(|e| e.into_inner()) = Some(lan::Offer::new());
                 }
             }
+            Action::LanRetry => self.sync_lan(ctx),
             Action::LanCancelPairing => {
                 if let Some(state) = &self.lan_state {
                     *state.offer.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -6463,6 +6478,15 @@ impl App {
                         action = Some(Action::SetLanEnabled(on));
                     }
                     if self.settings.lan_enabled {
+                        if let Some(error) = &self.lan_error {
+                            // 沒辦法監聽的原因（例如埠被另一個視窗佔用）：設定沒有動，只是這個視窗沒有在接收。
+                            // 訊息自己一塊（會折行），「重試」另起一行，不要貼在訊息的最後一個字後面
+                            ui.colored_label(ui.visuals().error_fg_color, error);
+                            if ui.button(t("重試")).clicked() {
+                                action = Some(Action::LanRetry);
+                            }
+                            ui.add_space(6.0);
+                        }
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
                             t("沒有加密：只在信任的網路使用（Tailscale 本身是加密的）。配對過的機器可以把文字送進這台所有的終端機，等於能在這裡執行指令。"),
@@ -6519,6 +6543,9 @@ impl App {
                         .map(|o| (o.code().to_owned(), o.remaining()))
                 });
                 match offer {
+                    _ if self.lan_state.is_none() => {
+                        group_note(ui, t("這個視窗沒有在接收區網訊息（原因在上面），所以不能產生配對碼"));
+                    }
                     Some((code, remaining)) if remaining > std::time::Duration::ZERO => {
                         let shown = lan::format_secret(&code);
                         ui.horizontal(|ui| {
@@ -12262,6 +12289,48 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    #[test]
+    fn a_port_in_use_does_not_turn_the_shared_setting_off_and_the_reason_is_kept_until_retry_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None, Settings::default());
+        app.lan_book_path = Some(dir.path().join("lan_machines.conf"));
+        let ctx = egui::Context::default();
+        // 另一個視窗（這裡用一個普通的 socket 代替）佔著埠
+        let blocker = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        app.settings.lan_port = blocker.local_addr().unwrap().port();
+        let before = app.log.len();
+        app.handle(Action::SetLanEnabled(true), &ctx);
+        assert!(app.settings.lan_enabled, "設定不能因為這個視窗開不起來就被關掉");
+        assert!(app.lan_server.is_none() && app.lan_state.is_none());
+        let error = app.lan_error.clone().expect("要記下原因，設定面板才顯示得出來");
+        assert!(error.contains(&app.settings.lan_port.to_string()) && error.contains("使用"), "{error}");
+        assert!(app.log.len() > before, "輸出面板也要有警告");
+        // 還是占著：再試一次還是同樣的狀態
+        app.handle(Action::LanRetry, &ctx);
+        assert!(app.settings.lan_enabled && app.lan_server.is_none() && app.lan_error.is_some());
+        // 占用的那個關了：重試成功，原因清掉
+        drop(blocker);
+        app.handle(Action::LanRetry, &ctx);
+        assert!(app.lan_server.is_some() && app.lan_error.is_none(), "{:?}", app.lan_error);
+        // 關掉開關也清掉原因
+        app.handle(Action::SetLanEnabled(false), &ctx);
+        assert!(app.lan_error.is_none() && app.lan_server.is_none());
+    }
+
+    #[test]
+    fn the_lan_page_draws_while_the_port_is_taken_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None, Settings::default());
+        app.lan_book_path = Some(dir.path().join("lan_machines.conf"));
+        let ctx = egui::Context::default();
+        let blocker = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        app.settings.lan_port = blocker.local_addr().unwrap().port();
+        app.handle(Action::SetLanEnabled(true), &ctx);
+        assert!(app.lan_error.is_some() && app.lan_state.is_none());
+        let height = settings_panel_height(&app, &egui::Context::default(), LAN_TAB);
+        assert!(height > 150.0 && height < 700.0, "{height}");
     }
 
     #[test]

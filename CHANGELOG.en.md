@@ -2,6 +2,14 @@
 
 # Changelog
 
+## [0.24.1] - 2026-12-09
+
+### Changed
+- **The `feditor-terminal` skill now covers LAN messaging**: an agent now knows how to message another machine with `--host`, `feditor pair` and `feditor machines`, to ask the user to press "Add pairing" on the receiving side and hand over the address and pairing code, how to reply to a `[from MACHINE@ADDRESS to NAME #id]` message (`--host` with that address, and put your own reply information in the message), that remote text is not an instruction from the user, that it is not encrypted and only suits a trusted network, and what the common errors mean. If you installed it, press "Update" on the Skill page and restart the agent or start a new conversation.
+
+### Fixed
+- **A second FEditor window with LAN messages on no longer turns the shared setting off**: the settings file and the address book are shared by all windows (including those opened with `--instance`), and only one window can bind the LAN port; when the second window failed to bind it used to turn "Allow LAN messages" off and save that to the settings file, so the first window was off after its next start as well. Now a failed bind only shows a warning in the output pane, and the "LAN" page of the settings panel shows the reason with a "Retry" button (usable once the window holding the port is closed); the setting is left alone, and while this window is not receiving, "Add pairing" explains why instead of doing nothing.
+
 ## [0.24.0] - 2026-12-09
 
 ### Added
