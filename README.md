@@ -336,7 +336,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - [設計提案：區網內送訊息給別台機器的 FEditor](docs/lan-messaging.md)：把 `feditor terminal send` 延伸到區網的可行性、安全要求、配對與加密、分階段做法（尚未實作）。
 - [macOS：工具列兼任標題列](docs/macos-titlebar.md)：透明標題列、紅黃綠按鈕對齊與全螢幕處理，可照著套用到其他 eframe 應用程式。
 - [自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)：標題列併進工具列、視窗邊緣縮放，以及讓貼齊版面選單出現的做法。
-- [排錯紀錄：拖曳視窗邊緣時畫面抖動](docs/troubleshooting-resize-jitter.md)：怎麼確定不是自己的版面在動、各後端的實驗結果，以及改用 OpenGL 的原因。
+- [排錯紀錄：拖曳視窗邊緣時畫面抖動](docs/troubleshooting-resize-jitter.md)：各後端的實驗結果，以及改用 DX12／DirectComposition、移除 OpenGL 與最大化 1 像素例外的驗證。
 - [排錯紀錄：數學公式出現隨機色塊](docs/troubleshooting-math-color-blocks.md)：顯示卡讀錯全透明貼圖區塊的診斷過程與繞法。
 - [開發指南](docs/development.md)：專案結構、設計決策、建置、測試、發佈。
 - [更新紀錄](CHANGELOG.md)。

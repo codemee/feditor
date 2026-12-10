@@ -347,7 +347,7 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [Design proposal: messaging a FEditor on another machine in the LAN](docs/lan-messaging.en.md): extending `feditor terminal send` to the LAN: feasibility, security requirements, pairing and encryption, phases (not implemented).
 - [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md): transparent title bar, aligning the traffic lights and full screen handling, written so it can be applied to other eframe apps.
 - [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md): folding the title bar into the toolbar, resizing from the window edges, and what it took to make the Snap Layouts flyout appear.
-- [Troubleshooting log: the window shakes while dragging its edge](docs/troubleshooting-resize-jitter.en.md): how we proved it was not our own layout, the per-backend experiments, and why OpenGL is used.
+- [Troubleshooting log: the window shakes while dragging its edge](docs/troubleshooting-resize-jitter.en.md): backend comparisons and validation of DX12/DirectComposition, replacing OpenGL and removing the one-pixel maximization exception.
 - [Troubleshooting log: random color blocks on math formulas](docs/troubleshooting-math-color-blocks.en.md): diagnosing the GPU misreading fully transparent texture tiles, and the workaround.
 - [Development guide](docs/development.en.md): project layout, design decisions, building, testing, releasing.
 - [Changelog](CHANGELOG.en.md).

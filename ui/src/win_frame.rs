@@ -158,19 +158,10 @@ fn over_max_button(hwnd: HWND, x: i32, y: i32) -> bool {
     point.x >= left && point.x < right && point.y >= top && point.y < bottom
 }
 
-/// 最大化視窗該佔的區域：螢幕的工作區。工作列自動隱藏時工作區等於整個螢幕，
-/// 視窗剛好蓋滿螢幕會被顯示卡驅動當成全螢幕、幾秒後被還原，所以底部少 1 像素
-/// （原生視窗在自動隱藏的工作列下也是留一條邊讓工作列能叫出來）。
+/// 最大化視窗使用螢幕工作區，不再為先前 OpenGL 的症狀扣掉底部 1 像素。
+/// 自動隱藏工作列時，工作區可以等於整個螢幕；由 DX12／DirectComposition 呈現。
 fn maximized_area(info: &MONITORINFO) -> RECT {
-    let mut area = info.rcWork;
-    if area.left == info.rcMonitor.left
-        && area.top == info.rcMonitor.top
-        && area.right == info.rcMonitor.right
-        && area.bottom == info.rcMonitor.bottom
-    {
-        area.bottom -= 1;
-    }
-    area
+    info.rcWork
 }
 
 unsafe extern "system" fn frame_proc(

@@ -43,8 +43,6 @@ getrandom = "0.4.4"
 tempfile = "3.27.0"
 
 [target."cfg(windows)".dependencies]
-# 啟動時試一下 OpenGL 後端能不能用（見 main.rs 的 wgpu_options）
-pollster = "1.0"
 # 單一執行個體與終端機指令的本機通訊：Windows 的 AF_UNIX，API 和標準庫的 UnixListener／UnixStream 一樣
 uds_windows = "1"
 # 工作列的跳躍清單（ICustomDestinationList）要用 COM；windows-sys 沒有 COM 介面的包裝

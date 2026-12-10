@@ -78,7 +78,7 @@ Linux 也自繪（macOS 用另一種做法，不自繪）：沒有系統標題�
 先交給 winit 填好最小尺寸，再把 `ptMaxPosition`、`ptMaxSize` 改成螢幕的工作區。
 
 > **為什麼要改**：winit 對無框視窗給的最大化尺寸是整個螢幕，視窗會蓋住工作列。OpenGL 後端（見[拖曳邊緣抖動](troubleshooting-resize-jitter.md)）的視窗蓋滿螢幕時，顯示卡驅動會把它當成全螢幕（同時收到 `WM_DISPLAYCHANGE`），約 3～5 秒後系統就把視窗還原，看起來像「最大化撐不住」。換成 DX12 後端不會發生。
-> 工作列設成自動隱藏時，工作區等於整個螢幕，視窗仍會剛好蓋滿，所以這種情況（`maximized_area`）底部再少 1 像素。雙按標題列（走 winit 的 `set_maximized`）與按最大化鈕（`SC_MAXIMIZE`）兩條路都要測。
+> 原先在工作列自動隱藏、工作區等於整個螢幕時，`maximized_area` 會將底部減少 1 像素。`experiment/dx12-resize` 分支改用 DX12／DirectComposition 後，已單獨移除此例外；完整高度下兩條最大化／還原路徑的自動 UI 驗證通過，使用者也確認工作列浮出／隱藏、Snap、跨螢幕及不同 DPI 均正常，詳見 [實驗紀錄](dx12-resize-experiment.md)。雙按標題列（走 winit 的 `set_maximized`）與按最大化鈕（`SC_MAXIMIZE`）兩條路都要測。
 > 重現與驗證：用 `ShowWindow(hwnd, SW_MAXIMIZE)` 最大化後，每 0.5 秒查 `IsZoomed`，修正前約 3～5 秒變 `False`，修正後 20 秒以上維持 `True`。
 
 「持續保留原生邊框」是重點：不能只在啟動時初始化一次，之後又把整個非客戶區清空。

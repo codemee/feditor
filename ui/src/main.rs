@@ -12702,42 +12702,28 @@ fn cli_print(to_stderr: bool, text: &str) {
 
 /// 繪圖設定。
 ///
-/// - 呈現：不等垂直同步、最多排一幀。預設的垂直同步在拖曳調整視窗大小時，畫面會比視窗的大小慢一拍。
-///   egui 只在有變化時才重畫，所以不會多耗電。
-/// - 後端：Windows 優先用 OpenGL。wgpu 預設的 DX12／Vulkan 在拖曳調整視窗大小時，舊畫面會被拉伸再換成新的，
-///   整個內容一直抖；OpenGL 不會。這台機器的 Vulkan 甚至一開就當掉。試不出 OpenGL 才退回預設。
-///   想指定後端時設環境變數 `WGPU_BACKEND`（`dx12`、`vulkan`、`gl`），程式就不去改。
+/// Windows 使用 DX12 + DirectComposition；本機對照實驗中 Hwnd 會抖、Visual 不會。
+/// 使用官方 wgpu，不回移 RESTART 修正。保留 AutoNoVsync／最多一幀。
+/// `WGPU_BACKEND`、`WGPU_DX12_PRESENTATION_SYSTEM` 仍可覆寫預設值。
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
-    // 沒指定後端時：先試 OpenGL；不行就退回 DX12（這台機器的 Vulkan 會崩潰）
-    #[cfg(windows)]
-    let use_gl = std::env::var_os("WGPU_BACKEND").is_none() && {
-        let ok = gl_backend_available();
-        if !ok {
-            // SAFETY: 在啟動任何執行緒之前、建立視窗設定時設定環境變數
-            unsafe { std::env::set_var("WGPU_BACKEND", "dx12") };
-        }
-        ok
-    };
     let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
     options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     options.surface.desired_maximum_frame_latency = Some(1);
     #[cfg(windows)]
-    if use_gl {
+    {
         let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-        setup.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+        }
+        if std::env::var_os("WGPU_DX12_PRESENTATION_SYSTEM").is_none() {
+            setup.instance_descriptor.backend_options.dx12.presentation_system =
+                eframe::wgpu::Dx12SwapchainKind::DxgiFromVisual;
+        }
         options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::CreateNew(setup);
     }
     options
 }
 
-/// OpenGL 後端有沒有可用的顯示卡（沒有支援的 OpenGL，例如部分虛擬機，就不能用）。
-#[cfg(windows)]
-fn gl_backend_available() -> bool {
-    let mut descriptor = eframe::wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = eframe::wgpu::Backends::GL;
-    let instance = eframe::wgpu::Instance::new(descriptor);
-    pollster::block_on(instance.request_adapter(&eframe::wgpu::RequestAdapterOptions::default())).is_ok()
-}
 fn main() -> eframe::Result {
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(a) => a,
@@ -12975,6 +12961,16 @@ fn main() -> eframe::Result {
         "FEditor",
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            if std::env::var_os("FEDITOR_RENDER_DIAGNOSTICS").is_some()
+                && let Some(state) = &cc.wgpu_render_state
+            {
+                cli_print(true, &format!(
+                    "FEditor rendering: adapter={:?}; dx12_presentation={}\n",
+                    state.adapter.get_info(),
+                    std::env::var("WGPU_DX12_PRESENTATION_SYSTEM").unwrap_or_else(|_| "Visual".into()),
+                ));
+            }
             install_fonts(&cc.egui_ctx, &settings);
             egui_extras::install_image_loaders(&cc.egui_ctx); // 預覽 SVG 與 Markdown 圖片用
             // Linux：winit 查不到系統配色，自己問桌面環境，「跟隨系統」才會對

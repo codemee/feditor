@@ -2,6 +2,11 @@
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Windows window-resize jitter**: default to DX12/DirectComposition, replacing the OpenGL preference and removing the one-pixel maximization exception. Uses stock wgpu without a backport; backend and presentation environment overrides remain available. Validated maximize/restore, math and diagrams, auto-hide taskbar, Snap, multiple monitors and different DPI; see the [comparison record](docs/dx12-resize-experiment.md) (Chinese).
+
 ## [0.25.0] - 2026-12-09
 
 ### Added
