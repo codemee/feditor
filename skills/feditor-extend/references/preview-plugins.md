@@ -29,7 +29,9 @@ A plugin with a bad header is skipped, and the reason goes to the output panel.
 Define a global function `preview(text, info)`:
 
 - `text`: the whole file as a string.
-- `info`: `{ path, name, ext }`; the fields are empty if the file was never saved.
+- `info`: an object with optional `path`, `name` and lowercase `ext` fields. Missing fields are **undefined**, not
+  empty strings; for example a file without an extension has no `ext`. Use `(info.ext ?? "")` or
+  `(info.name ?? "Untitled")` rather than calling string methods on a field that may be absent.
 
 The return value depends on `@output`:
 
@@ -41,9 +43,14 @@ The return value depends on `@output`:
 | `svg` | An SVG string | A drawing |
 | `text` | A string | Monospaced text |
 
+Return a synchronous JSON-serializable result, not a Promise or `undefined`; the host serializes it with
+`JSON.stringify`. For tables, every row must be an array. Cells may be strings or other JSON values (numbers and
+booleans become text, `null` becomes an empty cell). Only the first 5000 rows are displayed; input over 5 MiB is
+rejected before the plugin runs. These are preview limits, separate from the extension file's 256 KB install limit.
+
 ## Sandbox
 
-- Time and memory limits apply; endless loops are aborted.
+- The same default limits as macros apply: 5 seconds and 64 MiB; endless loops are aborted.
 - No file or network access, no running programs, and no `editor` object.
 - Only the five output kinds above exist; a plugin cannot add its own widgets or call external programs.
 - Errors (no `preview` function, a thrown exception, timeout, wrong return shape) are shown in the preview

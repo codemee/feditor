@@ -1,6 +1,6 @@
 ---
 name: feditor-extend
-description: Extend the FEditor text editor by writing plain files into its config folder — JavaScript macros (automate edits), preview plugins (preview a file type as a table, tree, Markdown, SVG or text), custom syntax-highlighting languages, and custom color schemes. Use when the user wants to automate an edit in FEditor, add a preview for a file type, get syntax coloring for a language FEditor lacks, or make a color theme, or mentions FEditor macros, previews, `syntax/*.conf` or `themes/*.conf`.
+description: Create JavaScript macros, preview plugins, syntax definitions, and color schemes for FEditor, and install them with the feditor CLI. Use for edit automation, previews for unsupported file types, syntax coloring, custom themes, or FEditor extension files.
 metadata:
   version: "0.25.0"
 ---
@@ -26,6 +26,8 @@ installed FEditor (`feditor skill show feditor-extend references/macros.md` prin
 If two fit (for example "show a CSV nicely"), prefer the one that needs no code: CSV/TSV, JSON, TOML, YAML,
 Markdown and SVG already have built-in previews, so do not write a plugin for them.
 
+Markdown already renders LaTeX math and Mermaid/DOT code fences; these do not need a preview plugin either.
+
 ## 2. Install with `feditor install`
 
 Write the file **outside** the config folder (a scratch or temp folder, or the project), then:
@@ -40,16 +42,21 @@ feditor install theme   midnight.conf --name Midnight
 What happens:
 
 - FEditor must already be running (the command talks to the open window; add `--instance NAME` if the user runs a
-  named instance). If it is not running the command fails: ask the user to open FEditor and run it again.
+  named instance, or inherit `FEDITOR_INSTANCE` from a FEditor terminal). If it is not running, open it through an
+  available authorized app-launch tool or ask the user to open it before retrying.
 - The window shows a **confirmation dialog** with the kind, the destination, the header and the first lines of the
   file; the default button is **Cancel**. The command **waits** (up to 2 minutes) until the user answers, so tell the
   user to look at the FEditor window. Exit status is 0 only when the file was installed.
 - If the user cancels, do not retry; ask what they want changed.
 - FEditor checks the file first with its own parsers (syntax and theme files, a preview plugin's header, a macro's
   `@shortcut`) and refuses broken ones; the error says why, so fix the file and run the command again.
+- For JavaScript, installation checks the header/shortcut, not execution of the script. A successful install does
+  not validate a macro's behavior or a preview function's JavaScript syntax and return value.
 - The destination is fixed by the kind (`macros/`, `previews/`, `syntax/`, `themes/` in the config folder) and the
   file name is `--name` (or the source file's name) plus the right extension. The name may only contain letters,
   digits, spaces, `-`, `_` and `.`; no paths. Size limit 256 KB, UTF-8 text.
+- Names are limited to 64 characters; no leading/trailing dot or space, consecutive dots, or Windows reserved names
+  such as `CON`. Choose a descriptive plain file stem.
 - An existing file with the same name is overwritten only after the user agrees (the dialog says so). Installing
   identical content again is a no-op that reports "already installed".
 
@@ -85,17 +92,19 @@ of it.
 | Syntax file | **Immediately** after `feditor install syntax` (files that are already open pick it up); no restart needed. A file copied into `syntax/` by hand is only loaded after **restarting** FEditor | Output panel |
 | Color scheme | **Immediately** after `feditor install theme` (no restart) | Pick it in the dark/light scheme list; output panel for errors |
 
-You cannot run a macro or look at a preview for the user. Say plainly what you installed, where, and the one step
-they need to take. Do not claim it works until they have tried it.
+The CLI installs extensions but cannot execute a macro or inspect a preview. If authorized UI tools are available,
+use them to verify a small sample; otherwise give the user the exact action and expected result. Distinguish
+installation success from observed behavior, and do not claim behavior you have not verified.
 
 ## 5. Workflow
 
-1. Clarify the input and the expected result in one or two sentences (use a sample line from the user's file).
+1. Use the user's input and expected result, preferably with a sample line; ask only for missing details that matter.
 2. Start from the closest file in the Examples table below and change it; they are known to load.
 3. Write the file in a scratch location with a descriptive name (for example `wrap-quotes.js`).
 4. Run `feditor install KIND FILE`, and tell the user to confirm in the FEditor window.
 5. Give the user the step from section 4, plus how to undo (macros: Ctrl+Z once; to remove an installed file use
    `feditor uninstall KIND NAME`, see below).
+6. If it misbehaves, inspect the preview error or output-panel message and fix the reported cause.
 
 ## 6. Removing with `feditor uninstall`
 
@@ -110,7 +119,7 @@ feditor uninstall theme   Midnight
 **Cancel**) and the command waits for the answer; only that one file in the kind's fixed folder can be deleted, and
 a missing file is an error. Removal takes effect immediately, no restart: syntax falls back to its previous coloring, a
 theme in use falls back to the default scheme, a plugin is unloaded, the macro disappears from the macro panel.
-6. If it misbehaves, ask for the message from the output panel and fix that, rather than guessing.
+
 ## Examples
 
 | File | Shows |

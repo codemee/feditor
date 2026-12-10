@@ -1,7 +1,8 @@
 # Syntax file reference
 
 A syntax file defines one language: coloring, comment toggling and (optionally) auto-indent. It is a `*.conf`
-file in `syntax/`, **loaded when FEditor starts** (ask the user to restart). A custom language wins over a
+file in `syntax/`. **`feditor install syntax` reloads it immediately**, including open documents; no restart is
+needed. Files copied into the folder by hand are loaded at the next FEditor start. A custom language wins over a
 built-in one with the same extension, so this can also fix a built-in keyword list.
 
 Format: `key = value`, one per line; a line starting with `#` is a comment. A broken file is skipped and the
