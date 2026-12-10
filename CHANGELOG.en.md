@@ -4,7 +4,18 @@
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-10
+
+### Added
+- **In-document links work in the preview**: `[text](#heading)` in the Markdown preview scrolls to the heading (GitHub-style anchors: lowercase, spaces to `-`, punctuation dropped; duplicates are `name`, `name-1`…; headings inside quotes and lists are found too).
+- **Links inside table cells are clickable**: URLs, local files and in-document links behave like those in paragraphs.
+
+### Changed
+- **Markdown table headers have their own background** and no separator line below; zebra stripes start at the second data row so the header can't be mistaken for a regular row; rows get side padding so the shading doesn't touch the text.
+
 ### Fixed
+- **Bullets and numbers sat too high in preview lists**: the marker now uses the same line height as the text.
+- **Uneven link underlines in the preview**: links mixing Chinese and Latin text (paragraphs, tables of contents, table cells) had underlines at different heights because the fonts have different baselines; underlines are now drawn at one height per line.
 - **Windows window-resize jitter**: default to DX12/DirectComposition, replacing the OpenGL preference and removing the one-pixel maximization exception. Uses stock wgpu without a backport; backend and presentation environment overrides remain available. Validated maximize/restore, math and diagrams, auto-hide taskbar, Snap, multiple monitors and different DPI; see the [comparison record](docs/dx12-resize-experiment.md) (Chinese).
 
 ## [0.25.0] - 2026-12-09

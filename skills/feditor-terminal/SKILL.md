@@ -2,7 +2,7 @@
 name: feditor-terminal
 description: Control the terminals inside a running FEditor window with the `feditor terminal` CLI — list terminals, open a new one, type text or keys into another terminal (for example another coding agent), reply to a terminal that messaged you, and (experimental) message terminals of a FEditor on another machine in the LAN after pairing. Use when the user asks you to run something in, send something to, or talk to another FEditor terminal (on this machine or another one), or when your input starts with "[from NAME #ID to NAME #ID]" or "[from MACHINE@ADDRESS to NAME #ID]".
 metadata:
-  version: "0.25.0"
+  version: "0.25.1"
 ---
 
 # FEditor terminal control
@@ -13,7 +13,7 @@ FEditor is a text editor with built-in terminals. The `feditor terminal` command
 Check it is available: `feditor --version`. If the command is missing, tell the user to turn on
 *Settings → Interface → Terminal command → Add feditor command*.
 
-This skill is version 0.25.0 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
+This skill is version 0.25.1 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
 here does not work as described, run `feditor skill show feditor-terminal` to read the skill that matches the installed FEditor.
 
 ## Commands

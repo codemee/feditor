@@ -19,6 +19,8 @@ const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 pub struct ScrollSync {
     /// 要求這一幀把預覽捲到這個位置（像素，從內容頂端算起）；畫面讀走之後清掉。
     pub set_offset: Option<f32>,
+    /// 點了文件內的連結（#標題）之後，要捲到的位置；畫面讀走之後清掉，優先於同步捲動。
+    pub anchor_jump: Option<f32>,
     /// 預覽目前的捲動位置（像素）。只有可以同步的預覽（原文的 Markdown）才會更新。
     pub offset: f32,
     /// 預覽可視區的高度（像素）。
@@ -45,8 +47,11 @@ pub fn show(
                 area = area.vertical_scroll_offset(y);
             }
             let mut tops = Vec::new();
+            ui.ctx().data_mut(|d| d.insert_temp(heading_anchors_id(), HeadingAnchors::default()));
             let out = area.show(ui, |ui| {
                 let origin = ui.cursor().top();
+                ui.ctx().data_mut(|d| d.insert_temp(heading_anchors_id(), HeadingAnchors(Vec::new())));
+                ui.ctx().data_mut(|d| d.insert_temp(content_top_id(), origin));
                 ui.add_space(4.0);
                 markdown(ui, blocks, base_dir, 0, Some((&mut tops, origin)));
                 tops.push(ui.cursor().top() - origin); // 最後一個：整份內容的高度
@@ -54,6 +59,15 @@ pub fn show(
             sync.offset = out.state.offset().y;
             sync.viewport_h = out.inner_rect.height();
             sync.tops = tops;
+            // 點了文件內的連結：找到對應的標題，下一幀捲過去
+            if let Some(url) = ui.ctx().data_mut(|d| d.remove_temp::<String>(anchor_click_id())) {
+                let anchors = ui.ctx().data(|d| d.get_temp::<HeadingAnchors>(heading_anchors_id())).unwrap_or_default();
+                let top = ui.ctx().data(|d| d.get_temp::<f32>(content_top_id())).unwrap_or(0.0);
+                if let Some(y) = find_heading(&anchors.0, &url) {
+                    sync.anchor_jump = Some((y - top).max(0.0));
+                    ui.ctx().request_repaint();
+                }
+            }
         }
         Rendered::Table {
             header,
@@ -105,6 +119,7 @@ fn markdown(
             Block::Heading(level, spans) => {
                 let scale = [1.9, 1.6, 1.35, 1.2, 1.05, 1.0][usize::from(level.clamp(&1, &6) - 1)];
                 // 標題前後都要留足空間：前面和上一段分開，後面不要黏著內容
+                note_heading(ui, spans, ui.cursor().top());
                 ui.add_space(if i == 0 { 4.0 } else { 14.0 });
                 inline(ui, spans, Some(body * scale), true, base_dir);
                 ui.add_space(4.0);
@@ -201,7 +216,8 @@ fn markdown(
                             None => "•".to_owned(),
                         };
                         ui.add_space(8.0 + 8.0 * depth.min(3) as f32);
-                        ui.label(marker);
+                        // 符號的行高要和內文一樣（內文放寬了行距），不然兩者的位置會差一截
+                        ui.label(RichText::new(marker).line_height(Some(body * LINE_SPACING)));
                         ui.vertical(|ui| markdown(ui, item, base_dir, depth + 1, None));
                     });
                     ui.add_space(2.0);
@@ -304,30 +320,10 @@ fn inline(
                 continue;
             }
             match &s.link {
-                Some(url) => match classify_link(url, base_dir) {
-                    // 網址、信箱：交給預設的瀏覽器（或對應的程式）
-                    LinkTarget::Browser => {
-                        ui.add(egui::Hyperlink::from_label_and_url(rich, url));
-                    }
-                    // 本機的檔案：在編輯器開新分頁（由預覽窗格處理，見 `take_clicked_link`）
-                    LinkTarget::File(path) => {
-                        let link = ui.add(
-                            egui::Label::new(rich.color(ui.visuals().hyperlink_color).underline())
-                                .sense(egui::Sense::click()),
-                        );
-                        let link = link
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(path.display().to_string());
-                        if link.clicked() {
-                            ui.ctx()
-                                .data_mut(|d| d.insert_temp(link_click_id(), url.clone()));
-                        }
-                    }
-                    // 同一份文件裡的段落連結（#標題）：只畫成連結的顏色
-                    LinkTarget::Anchor => {
-                        ui.label(rich.color(ui.visuals().hyperlink_color).underline());
-                    }
-                },
+                Some(url) => {
+                    let link = link_label(ui, rich);
+                    handle_link(ui, link, url, base_dir);
+                }
                 None if s.code => {
                     let fill = ui.visuals().code_bg_color;
                     let color = ui.visuals().text_color();
@@ -348,6 +344,88 @@ fn inline(
     });
 }
 
+/// 畫一段連結文字（連結色加底線，可點）。底線自己畫：egui 的底線跟著每個字的字型基線走，
+/// 中英文夾雜時（英文與備用的中文字型基線不同）底線會高低不齊，這裡每一列統一用同一個高度。
+fn link_label(ui: &mut egui::Ui, rich: RichText) -> egui::Response {
+    let color = ui.visuals().hyperlink_color;
+    let (pos, galley, response) = egui::Label::new(rich.color(color))
+        .sense(egui::Sense::click())
+        .layout_in_ui(ui);
+    if ui.is_rect_visible(response.rect) {
+        let stroke = egui::Stroke::new(1.0, color);
+        for row in &galley.rows {
+            let (Some(first), Some(last)) = (row.glyphs.first(), row.glyphs.last()) else {
+                continue;
+            };
+            let base = row.glyphs.iter().map(|g| g.pos.y).fold(f32::MIN, f32::max);
+            let y = pos.y + row.pos.y + base + 1.0;
+            let x0 = pos.x + row.pos.x + first.pos.x;
+            let x1 = pos.x + row.pos.x + last.max_x();
+            ui.painter().hline(x0..=x1, y, stroke);
+        }
+        ui.painter().galley(pos, galley, color);
+    }
+    response
+}
+
+/// 在排好的文字裡替連結的字畫底線：每一列統一高度，連續的同一個連結畫成一條。
+/// 回傳每一段連結的範圍與它是第幾個 `Span`（`cell_job` 一個 `Span` 一段文字），讓呼叫的人放上可以點的區域。
+fn paint_link_underlines(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    galley: &egui::Galley,
+    link_color: egui::Color32,
+    spans: &[Span],
+) -> Vec<(egui::Rect, usize)> {
+    let stroke = egui::Stroke::new(1.0, link_color);
+    // 每個字元屬於哪個連結（儲存格的文字沒有換行字元，字元順序與排好的字一一對應）
+    let mut owner: Vec<Option<usize>> = Vec::new();
+    for (k, section) in galley.job.sections.iter().enumerate() {
+        let n = galley.job.text[section.byte_range.start.0..section.byte_range.end.0].chars().count();
+        let is_link = spans.get(k).is_some_and(|s| s.link.is_some());
+        owner.extend(std::iter::repeat(is_link.then_some(k)).take(n));
+    }
+    let mut runs = Vec::new();
+    let mut index = 0;
+    for row in &galley.rows {
+        let start = index;
+        index += row.glyphs.len();
+        let link_of = |i: usize| owner.get(i).copied().flatten();
+        let base = row
+            .glyphs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| link_of(start + i).is_some())
+            .map(|(_, g)| g.pos.y)
+            .fold(f32::MIN, f32::max);
+        let y = origin.y + row.pos.y + base + 1.0;
+        let shift = origin.to_vec2() + row.pos.to_vec2();
+        let mut run: Option<(usize, egui::Rect)> = None;
+        let mut flush = |run: &mut Option<(usize, egui::Rect)>| {
+            if let Some((k, r)) = run.take() {
+                painter.hline(r.left()..=r.right(), y, stroke);
+                runs.push((r, k));
+            }
+        };
+        for (i, g) in row.glyphs.iter().enumerate() {
+            match link_of(start + i) {
+                Some(k) => {
+                    let r = g.logical_rect().translate(shift);
+                    match run {
+                        Some((cur, ref mut rect)) if cur == k => *rect = rect.union(r),
+                        _ => {
+                            flush(&mut run);
+                            run = Some((k, r));
+                        }
+                    }
+                }
+                None => flush(&mut run),
+            }
+        }
+        flush(&mut run);
+    }
+    runs
+}
 /// 數學式的圖畫在這個大小的字級上：獨立公式比內文略大。
 const DISPLAY_MATH_SCALE: f32 = 1.2;
 
@@ -849,8 +927,8 @@ fn cell_job(ui: &egui::Ui, spans: &[Span], bold: bool, width: f32) -> egui::text
             format.strikethrough = egui::Stroke::new(1.0, format.color);
         }
         if s.link.is_some() {
+            // 底線由 `paint_link_underlines` 畫（egui 的底線在中英夾雜時會高低不齊）
             format.color = link_color;
-            format.underline = egui::Stroke::new(1.0, link_color);
         }
         if s.math {
             job.append(&format!("${}$", s.text), 0.0, format);
@@ -951,6 +1029,8 @@ fn md_table(
     let row_width = cell_widths.iter().sum::<f32>() + spacing * (columns as f32 - 1.0);
     // 斑馬紋要和行內程式碼的灰底分得出來：用強調色（連結色）加很淡的透明度，帶一點色調而不是灰
     let stripe = tint(ui.visuals().hyperlink_color, 22);
+    // 表頭用明顯較深的底色，和下面的斑馬紋分得出來（斑馬紋從第二列開始，表頭下面的第一列不上色）
+    let header_fill = tint(ui.visuals().hyperlink_color, 70);
     let code_bg = ui.visuals().code_bg_color;
     egui::ScrollArea::horizontal()
         .id_salt(ui.scope_id().with(("md_table_scroll", depth, index)))
@@ -958,15 +1038,17 @@ fn md_table(
         .show(ui, |ui| {
             // 一列：每個儲存格放在固定的位置、固定的寬度、頂端對齊，列高就是最高的那一格；
             // 底色（斑馬紋）等排完才知道高度，事後補畫
-            let draw_row = |ui: &mut egui::Ui, cells: &[&[Span]], bold: bool, shaded: bool| {
+            let draw_row = |ui: &mut egui::Ui, cells: &[&[Span]], row_id: usize, bold: bool, fill: Option<egui::Color32>| {
                 let origin = ui.cursor().min;
                 let background = ui.painter().add(egui::Shape::Noop);
                 let mut height = 18.0_f32;
                 // 儲存格內容上下留白：格線不會貼著字
                 const CELL_PAD_Y: f32 = 4.0;
+                // 左右留白：底色塊的邊緣不貼著文字
+                const SIDE_PAD: f32 = 8.0;
                 for (c, cw) in cell_widths.iter().enumerate() {
                     let cell = cells.get(c).copied().unwrap_or(&[]);
-                    let top_left = egui::pos2(origin.x + cell_x[c], origin.y + CELL_PAD_Y);
+                    let top_left = egui::pos2(origin.x + SIDE_PAD + cell_x[c], origin.y + CELL_PAD_Y);
                     if cell.iter().any(|s| s.image.is_some() || s.math) {
                         // 有圖片的儲存格：用行內的排法（圖與字接在一起、放不下就換行），寬度固定
                         let rect = egui::Rect::from_min_size(top_left, egui::vec2(*cw, 10_000.0));
@@ -984,38 +1066,46 @@ fn md_table(
                         let body_size = egui::TextStyle::Body.resolve(ui.style()).size;
                         let chip_h = chip_height(&mono_font(ui, 0.9));
                         paint_chips(ui.painter(), top_left, &galley, cell_marker_lh(body_size), chip_h, code_bg);
+                        let runs = paint_link_underlines(ui.painter(), top_left, &galley, ui.visuals().hyperlink_color, cell);
+                        for (k, (rect, span)) in runs.into_iter().enumerate() {
+                            if let Some(url) = &cell[span].link {
+                                let id = ui.id().with(("md_cell_link", depth, index, row_id, c, k));
+                                let response = ui.interact(rect, id, egui::Sense::click());
+                                handle_link(ui, response, url, base_dir);
+                            }
+                        }
                         ui.painter().galley(top_left, galley, egui::Color32::WHITE);
                     }
                 }
                 let (row_rect, _) = ui.allocate_exact_size(
-                    egui::vec2(row_width, height + 2.0 * CELL_PAD_Y),
+                    egui::vec2(row_width + 2.0 * SIDE_PAD, height + 2.0 * CELL_PAD_Y),
                     egui::Sense::hover(),
                 );
                 // 欄與欄之間的短直線：每一列各畫各的、上下不相連（橫向已經有斑馬紋區分）
                 let line = ui.visuals().widgets.noninteractive.bg_stroke.color.gamma_multiply(0.7);
                 for x in cell_x.iter().skip(1) {
-                    let x = row_rect.left() + x - spacing / 2.0;
+                    let x = row_rect.left() + SIDE_PAD + x - spacing / 2.0;
                     ui.painter().line_segment(
                         [egui::pos2(x, row_rect.top() + 3.0), egui::pos2(x, row_rect.bottom() - 3.0)],
                         egui::Stroke::new(1.0, line),
                     );
-                }                if shaded {
+                }
+                if let Some(fill) = fill {
                     ui.painter().set(
                         background,
                         egui::Shape::rect_filled(
-                            row_rect.expand2(egui::vec2(4.0, 2.0)),
+                            row_rect.expand2(egui::vec2(0.0, 2.0)),
                             3.0,
-                            stripe,
+                            fill,
                         ),
                     );
                 }
             };
             let head: Vec<&[Span]> = header.iter().map(Vec::as_slice).collect();
-            draw_row(ui, &head, true, false);
-            ui.separator();
+            draw_row(ui, &head, 0, true, Some(header_fill));
             for (n, row) in rows.iter().enumerate() {
                 let cells: Vec<&[Span]> = row.iter().map(Vec::as_slice).collect();
-                draw_row(ui, &cells, false, n % 2 == 0);
+                draw_row(ui, &cells, n + 1, false, (n % 2 == 1).then_some(stripe));
             }
         });
 }
@@ -1031,6 +1121,87 @@ pub enum LinkTarget {
     Anchor,
 }
 
+fn anchor_click_id() -> egui::Id {
+    egui::Id::new("preview_anchor_click")
+}
+
+/// 標題的錨點名稱（比照 GitHub）：轉小寫，空白變成 -，只留文字、數字、-、_。
+/// 連續的 - 併成一個、頭尾的去掉，所以 1.-標題 與 1--標題 都對得上。
+fn heading_slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.to_lowercase().chars() {
+        if c.is_alphanumeric() || c == '_' {
+            out.push(c);
+        } else if c == '-' || c.is_whitespace() {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+fn content_top_id() -> egui::Id {
+    egui::Id::new("preview_md_content_top")
+}
+
+fn heading_anchors_id() -> egui::Id {
+    egui::Id::new("preview_heading_anchors")
+}
+
+/// 這一幀畫出來的標題：（錨點名稱, 位置）。位置是畫面座標的 y，`show` 再換成從內容頂端算起的距離。
+#[derive(Clone, Default)]
+struct HeadingAnchors(Vec<(String, f32)>);
+
+/// 記下一個標題的位置（引用、清單裡的標題也算）。
+fn note_heading(ui: &egui::Ui, spans: &[Span], y: f32) {
+    let text: String = spans.iter().filter(|s| s.image.is_none()).map(|s| s.text.as_str()).collect();
+    let slug = heading_slug(&text);
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<HeadingAnchors>(heading_anchors_id()).0.push((slug, y)));
+}
+
+/// 連結（`#錨點`）指到的標題位置；同名的標題依序是 `名稱`、`名稱-1`、`名稱-2`…
+fn find_heading(anchors: &[(String, f32)], url: &str) -> Option<f32> {
+    let wanted = heading_slug(&percent_decode(url.trim().trim_start_matches('#')));
+    let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (slug, y) in anchors {
+        let n = seen.entry(slug.as_str()).or_insert(0);
+        let unique = if *n == 0 { slug.clone() } else { format!("{slug}-{n}") };
+        *n += 1;
+        if unique == wanted {
+            return Some(*y);
+        }
+    }
+    None
+}
+
+/// 連結的互動：游標、提示，以及點下去要做什麼（網址交給瀏覽器、本機檔案與文件內的連結交給預覽窗格處理）。
+fn handle_link(ui: &egui::Ui, link: egui::Response, url: &str, base_dir: Option<&Path>) {
+    let target = classify_link(url, base_dir);
+    let link = link.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let link = match &target {
+        LinkTarget::Browser => link.on_hover_text(url),
+        LinkTarget::File(path) => link.on_hover_text(path.display().to_string()),
+        LinkTarget::Anchor => link,
+    };
+    match target {
+        LinkTarget::Browser => {
+            if link.clicked() || link.middle_clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+        LinkTarget::File(_) => {
+            if link.clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(link_click_id(), url.to_owned()));
+            }
+        }
+        LinkTarget::Anchor => {
+            if link.clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(anchor_click_id(), url.to_owned()));
+            }
+        }
+    }
+}
 fn link_click_id() -> egui::Id {
     egui::Id::unique("preview_link_click")
 }

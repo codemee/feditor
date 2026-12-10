@@ -2,7 +2,7 @@
 name: feditor-extend
 description: Create JavaScript macros, preview plugins, syntax definitions, and color schemes for FEditor, and install them with the feditor CLI. Use for edit automation, previews for unsupported file types, syntax coloring, custom themes, or FEditor extension files.
 metadata:
-  version: "0.25.0"
+  version: "0.25.1"
 ---
 
 # Extending FEditor
@@ -10,7 +10,7 @@ metadata:
 FEditor is extended by **plain text files** that live in its config folder. There is nothing to compile and no
 API key. Pick the mechanism, write one file, install it with `feditor install`, tell the user how to use it.
 
-This skill is version 0.25.0 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
+This skill is version 0.25.1 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
 here does not work as described, run `feditor skill show feditor-extend` to read the skill that matches the
 installed FEditor (`feditor skill show feditor-extend references/macros.md` prints one of its reference files).
 

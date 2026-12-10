@@ -475,7 +475,7 @@ impl App {
                             editor_view_rows: self.editor.view_rows,
                             preview_hovered,
                         });
-                        last.set_offset = jump.or(plan.preview_offset);
+                        last.set_offset = jump.or(last.anchor_jump.take()).or(plan.preview_offset);
                         editor_request = plan.editor_line;
                         sync = std::mem::take(last);
                     }
