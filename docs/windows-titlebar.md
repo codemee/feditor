@@ -70,8 +70,16 @@ Linux 也自繪（macOS 用另一種做法，不自繪）：沒有系統標題�
 1. `wParam` 為 0 時直接回傳 0。
 2. 否則先記下系統原本給的客戶區**上緣**，再呼叫 `DefWindowProcW`，讓 Windows 照常算出原生邊框。
 3. 保留系統算出的**左、右、下**邊框，只把客戶區上緣改回原本的上緣：標題列的位置收回客戶區，交給 egui 畫。
-4. 最大化時，原生縮放邊框會落在螢幕外，上緣要再加上 `GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)`，不然內容頂端會被裁掉。
+4. 最大化時，客戶區直接設成該螢幕的**工作區**（`MonitorFromRect` + `GetMonitorInfoW` 的 `rcWork`）；查不到螢幕資訊才退回「上緣加 `SM_CYSIZEFRAME + SM_CXPADDEDBORDER`」的舊做法。
 5. 裝好視窗程序後立刻 `SetWindowPos(SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)`，強迫系統重算一次邊框。
+
+### `WM_GETMINMAXINFO`：最大化只佔工作區
+
+先交給 winit 填好最小尺寸，再把 `ptMaxPosition`、`ptMaxSize` 改成螢幕的工作區。
+
+> **為什麼要改**：winit 對無框視窗給的最大化尺寸是整個螢幕，視窗會蓋住工作列。OpenGL 後端（見[拖曳邊緣抖動](troubleshooting-resize-jitter.md)）的視窗蓋滿螢幕時，顯示卡驅動會把它當成全螢幕（同時收到 `WM_DISPLAYCHANGE`），約 3～5 秒後系統就把視窗還原，看起來像「最大化撐不住」。換成 DX12 後端不會發生。
+> 工作列設成自動隱藏時，工作區等於整個螢幕，視窗仍會剛好蓋滿，所以這種情況（`maximized_area`）底部再少 1 像素。雙按標題列（走 winit 的 `set_maximized`）與按最大化鈕（`SC_MAXIMIZE`）兩條路都要測。
+> 重現與驗證：用 `ShowWindow(hwnd, SW_MAXIMIZE)` 最大化後，每 0.5 秒查 `IsZoomed`，修正前約 3～5 秒變 `False`，修正後 20 秒以上維持 `True`。
 
 「持續保留原生邊框」是重點：不能只在啟動時初始化一次，之後又把整個非客戶區清空。
 

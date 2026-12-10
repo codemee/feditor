@@ -13,14 +13,17 @@ use eframe::egui;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+    ScreenToClient,
+};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetCursorPos, GetWindowRect, HTBOTTOM,
     HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, SC_MAXIMIZE, SC_RESTORE,
+    HTTOPRIGHT, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, PostMessageW, SC_MAXIMIZE, SC_RESTORE,
     SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST,
+    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST,
     WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
 };
 
@@ -155,6 +158,21 @@ fn over_max_button(hwnd: HWND, x: i32, y: i32) -> bool {
     point.x >= left && point.x < right && point.y >= top && point.y < bottom
 }
 
+/// 最大化視窗該佔的區域：螢幕的工作區。工作列自動隱藏時工作區等於整個螢幕，
+/// 視窗剛好蓋滿螢幕會被顯示卡驅動當成全螢幕、幾秒後被還原，所以底部少 1 像素
+/// （原生視窗在自動隱藏的工作列下也是留一條邊讓工作列能叫出來）。
+fn maximized_area(info: &MONITORINFO) -> RECT {
+    let mut area = info.rcWork;
+    if area.left == info.rcMonitor.left
+        && area.top == info.rcMonitor.top
+        && area.right == info.rcMonitor.right
+        && area.bottom == info.rcMonitor.bottom
+    {
+        area.bottom -= 1;
+    }
+    area
+}
+
 unsafe extern "system" fn frame_proc(
     hwnd: HWND,
     msg: u32,
@@ -178,16 +196,46 @@ unsafe extern "system" fn frame_proc(
                 if result != 0 {
                     return result;
                 }
-                let border = if IsZoomed(hwnd) != 0 {
-                    // 最大化時原生縮放邊框會落在螢幕外，頂部也要扣掉，避免內容被裁切。
-                    let dpi = GetDpiForWindow(hwnd);
-                    GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
-                        + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+                if IsZoomed(hwnd) != 0 {
+                    // 最大化時客戶區只佔螢幕的工作區（和 winit 對無框視窗的做法一樣）。
+                    // 之前是整個螢幕：OpenGL 後端的視窗蓋滿螢幕，顯示卡驅動會當成全螢幕，
+                    // 約 3～5 秒後視窗就被系統還原，無法維持最大化。
+                    let monitor = MonitorFromRect(&(*params).rgrc[0], MONITOR_DEFAULTTONEAREST);
+                    let mut info: MONITORINFO = std::mem::zeroed();
+                    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                    if GetMonitorInfoW(monitor, &mut info) != 0 {
+                        (*params).rgrc[0] = maximized_area(&info);
+                    } else {
+                        // 查不到螢幕資訊：退回舊做法，原生縮放邊框落在螢幕外，頂部扣掉避免內容被裁切
+                        let dpi = GetDpiForWindow(hwnd);
+                        (*params).rgrc[0].top = top
+                            + GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
+                            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    }
                 } else {
-                    0
-                };
-                (*params).rgrc[0].top = top + border;
+                    (*params).rgrc[0].top = top;
+                }
                 return 0;
+            }
+            WM_GETMINMAXINFO => {
+                // 先讓 winit 填好最小尺寸等限制，再把最大化的位置與大小改成工作區：
+                // winit 對無框視窗給的是整個螢幕，視窗蓋住工作列就會被驅動當成全螢幕。
+                let original: isize = ORIGINAL.load(Ordering::Relaxed);
+                let original: windows_sys::Win32::UI::WindowsAndMessaging::WNDPROC =
+                    std::mem::transmute(original);
+                let result = CallWindowProcW(original, hwnd, msg, wparam, lparam);
+                let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut info: MONITORINFO = std::mem::zeroed();
+                info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(monitor, &mut info) != 0 {
+                    let mmi = &mut *(lparam as *mut MINMAXINFO);
+                    let area = maximized_area(&info);
+                    mmi.ptMaxPosition.x = area.left - info.rcMonitor.left;
+                    mmi.ptMaxPosition.y = area.top - info.rcMonitor.top;
+                    mmi.ptMaxSize.x = area.right - area.left;
+                    mmi.ptMaxSize.y = area.bottom - area.top;
+                }
+                return result;
             }
             WM_NCHITTEST => {
                 // lParam 低 16 位是 x、高 16 位是 y（有號：多螢幕時座標可能是負的）

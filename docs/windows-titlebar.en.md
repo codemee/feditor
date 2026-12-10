@@ -70,8 +70,16 @@ This is the key to getting Snap Layouts to appear.
 1. When `wParam` is 0, return 0 right away.
 2. Otherwise, remember the **top** of the client area the system proposed, then call `DefWindowProcW` so Windows computes the native frame as usual.
 3. Keep the **left, right and bottom** borders the system computed, and put only the top of the client area back to the original top: the title bar area goes back to the client area for egui to draw.
-4. When maximized, the native resize border lies off-screen, so add `GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)` to the top; otherwise the top of the content is clipped.
+4. When maximized, set the client area to the monitor's **work area** (`rcWork` from `MonitorFromRect` + `GetMonitorInfoW`); only if the monitor info cannot be read, fall back to the old approach of adding `SM_CYSIZEFRAME + SM_CXPADDEDBORDER` to the top.
 5. Right after installing the window procedure, call `SetWindowPos(SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)` to force the system to recompute the frame once.
+
+### `WM_GETMINMAXINFO`: maximize only fills the work area
+
+Let winit fill in the minimum size first, then change `ptMaxPosition` and `ptMaxSize` to the monitor's work area.
+
+> **Why**: for a borderless window winit gives the whole monitor as the maximized size, so the window covers the taskbar. When an OpenGL-backend window covers the whole screen, the graphics driver treats it as fullscreen (a `WM_DISPLAYCHANGE` arrives at the same time) and about 3–5 seconds later the system restores the window, which looks like "maximize doesn't stick". The DX12 backend does not show it.
+> With an auto-hide taskbar the work area equals the whole monitor and the window would still fill it exactly, so in that case (`maximized_area`) the bottom is 1 px shorter. Test both paths: double-clicking the title bar (winit's `set_maximized`) and the maximize button (`SC_MAXIMIZE`).
+> Reproduce and verify: maximize with `ShowWindow(hwnd, SW_MAXIMIZE)` and poll `IsZoomed` every 0.5 s; before the fix it turned `False` after about 3–5 s, after the fix it stays `True` for 20 s or more.
 
 The point is to **keep the native frame continuously**: you can't initialize it once at startup and then empty the whole non-client area afterwards.
 
