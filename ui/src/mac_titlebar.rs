@@ -16,15 +16,23 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 /// 已經掛上工具列。
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-/// 第一次呼叫時掛上空的工具列，回傳目前是否為全螢幕。
+/// 非全螢幕時掛著空的工具列（第一次呼叫時掛上，離開全螢幕後重新掛上），回傳目前是否為全螢幕。
 pub fn sync(handle: &impl HasWindowHandle) -> bool {
     let Some(window) = window_of(handle) else {
         return false;
     };
-    if !INSTALLED.swap(true, Ordering::Relaxed) {
+    let fullscreen = window.styleMask().contains(NSWindowStyleMask::FullScreen);
+    let installed = INSTALLED.load(Ordering::Relaxed);
+    if fullscreen && installed {
+        // 全螢幕時系統會把這條工具列當成自動隱藏的覆蓋層，滑鼠靠近上緣就滑出來，
+        // 蓋住我們自繪的工具列、讓按鈕按不到；沒有紅黃綠按鈕要對齊，所以先拿掉
+        window.setToolbar(None);
+        INSTALLED.store(false, Ordering::Relaxed);
+    } else if !fullscreen && !installed {
         install(&window);
+        INSTALLED.store(true, Ordering::Relaxed);
     }
-    window.styleMask().contains(NSWindowStyleMask::FullScreen)
+    fullscreen
 }
 
 fn install(window: &NSWindow) {
