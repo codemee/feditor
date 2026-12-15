@@ -24,6 +24,13 @@ use feditor_core::tf;
 use std::collections::HashMap;
 use std::ops::Range;
 
+/// 這個位置最上面是不是浮在窗格上的東西（面板、功能表、下拉清單、視窗）：
+/// 窗格與工具列、狀態列都畫在最底層，只有浮出來的才在它上面。
+pub(crate) fn pointer_on_overlay(ctx: &egui::Context, pos: egui::Pos2) -> bool {
+    ctx.layer_id_at(pos)
+        .is_some_and(|l| l.order != egui::Order::Background)
+}
+
 /// 窗格卡片的圓角半徑，以及編輯畫面離卡片邊緣的距離（要夠大，編輯區的角才不會超出卡片的圓角）。
 const CARD_RADIUS: u8 = 8;
 pub(crate) const CARD_INSET: f32 = 4.0;
@@ -1102,14 +1109,10 @@ impl App {
                     None
                 }
             });
-            // 巨集面板浮在窗格上面：按面板上的按鈕（例如「執行」）不能把焦點切到面板底下的窗格，
-            // 不然巨集會跑在滑鼠底下的窗格，而不是按之前有輸入焦點的窗格
-            let over_macro_panel = self.macro_open
-                && pressed.is_some_and(|pos| {
-                    ctx.layer_id_at(pos)
-                        .is_some_and(|l| l.order != egui::Order::Background)
-                });
-            if let Some(pos) = pressed.filter(|_| !over_macro_panel) {
+            // 浮在窗格上面的東西（巨集面板、設定面板、狀態列的功能表與下拉清單、右鍵選單、配色視窗…）：
+            // 按上面的按鈕不能把焦點切到底下的窗格，不然動作（例如執行巨集、換編碼）
+            // 會作用在滑鼠底下的窗格，而不是按之前有輸入焦點的窗格
+            if let Some(pos) = pressed.filter(|&p| !pointer_on_overlay(&ctx, p)) {
                 if let Some(&(id, _)) = arranged.panes.iter().find(|(_, r)| r.contains(pos)) {
                     if self.is_preview(id) {
                         // 預覽窗格也能取得輸入焦點：編輯區放掉鍵盤焦點，縮放快捷鍵改調預覽的字級

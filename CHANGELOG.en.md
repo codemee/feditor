@@ -7,7 +7,7 @@
 ## [0.25.2] - 2026-12-15
 
 ### Fixed
-- **Macros ran in the wrong pane when pressing Run in the macro panel**: the panel floats over the panes, and pressing its button moved focus to the pane under the mouse; clicks on the panel no longer change pane focus, so the macro runs in the pane that had input focus before.
+- **Buttons on floating UI acted on the wrong pane**: the macro panel's Run, the settings panel, the status bar menus and dropdowns (encoding, line ending, language, runtime, reload), context menus and other things floating over the panes moved focus to the pane under the mouse, so the action ran there; clicks on these floating layers no longer change pane focus, so the action runs in the pane that had input focus before. A terminal scrollbar covered by a floating layer is no longer dragged by mistake.
 
 ## [0.25.1] - 2026-12-10
 

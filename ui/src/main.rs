@@ -8866,6 +8866,87 @@ mod tests {
         );
     }
 
+    /// 巨集面板的「執行」、狀態列的功能表與下拉清單、設定面板等浮在窗格上面的東西：
+    /// 按下去時底下是別的窗格，焦點不能被切過去，不然動作會作用在錯的窗格。
+    #[test]
+    fn pressing_a_floating_panel_over_another_pane_does_not_move_the_focus() {
+        let (mut app, dir) = app_with_two_files();
+        app.open_path(&dir.path().join("c.txt"));
+        let first = app.layout.focus;
+        app.move_tab(first, 2, Target::Split(first, Side::Right));
+        let second = app.layout.focus;
+        app.focus_pane(first);
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        ));
+        let frame = |app: &mut App, events: Vec<egui::Event>, floating: Option<egui::Pos2>| {
+            let mut r = raw.clone();
+            r.events = events;
+            let mut output = ctx.run_ui(r, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    app.panes_ui(ui);
+                });
+                if let Some(at) = floating {
+                    // 各種浮動層：Foreground（面板、下拉）、Middle（視窗）
+                    for (i, order) in [egui::Order::Foreground, egui::Order::Middle]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        egui::Area::new(egui::Id::new(("floating_test", i)))
+                            .order(order)
+                            .fixed_pos(at + egui::vec2(i as f32 * 300.0, 0.0))
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                    ui.add_space(60.0);
+                                    ui.label("執行            ");
+                                });
+                            });
+                    }
+                }
+            });
+            output.textures_delta.clear();
+        };
+        let press = |pos: egui::Pos2, pressed: bool| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]
+        };
+        frame(&mut app, vec![], None);
+        frame(&mut app, vec![], None);
+        let second_rect = app
+            .pane_rects
+            .iter()
+            .find(|(id, _)| *id == second)
+            .map(|(_, r)| *r)
+            .unwrap();
+        let at = second_rect.center() - egui::vec2(100.0, 30.0);
+        // 浮動層先出現幾個畫面（等 egui 登記好圖層），再按在它上面
+        frame(&mut app, vec![], Some(at));
+        frame(&mut app, vec![], Some(at));
+        for dx in [20.0, 320.0] {
+            let on_panel = at + egui::vec2(dx, 30.0);
+            frame(&mut app, press(on_panel, true), Some(at));
+            assert_eq!(
+                app.layout.focus, first,
+                "按在浮動層上（dx={dx}），不換窗格焦點"
+            );
+            frame(&mut app, press(on_panel, false), Some(at));
+        }
+        // 浮動層不在了：同一個位置照常換焦點
+        frame(&mut app, vec![], None);
+        frame(&mut app, press(second_rect.center(), true), None);
+        assert_eq!(app.layout.focus, second);
+    }
+
     /// 回報的問題（有遇到）：按「不儲存」之後對話框又出現、窗格關不掉，「全部不儲存」才關得掉。
     /// 原因：按對話框按鈕時，按下的位置底下是別的窗格，那個窗格搶走焦點，「不儲存」就記在錯的分頁上。
     #[test]

@@ -1869,7 +1869,9 @@ pub(crate) fn draw_body(
         });
         let bar =
             egui::Rect::from_min_max(egui::pos2(content.max.x - 14.0, content.min.y), content.max);
-        if pressed && pos.is_some_and(|p| bar.contains(p)) {
+        if pressed
+            && pos.is_some_and(|p| bar.contains(p) && !crate::pane_ops::pointer_on_overlay(&ctx, p))
+        {
             pane.scrollbar_drag = true;
         }
         if !down {
