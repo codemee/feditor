@@ -6550,9 +6550,9 @@ impl App {
                     form_row(ui, t("來源標示"), |ui| {
                         let mut label = self.settings.lan_prefix;
                         if ui
-                            .checkbox(&mut label, t("在遠端文字前面加上來源標示"))
+                            .checkbox(&mut label, t("替用了 --from 的遠端文字加上來源標示"))
                             .on_hover_text(t(
-                                "遠端送來的文字前面加上 [from 機器名@來源位址 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的、要回到哪裡。要把文字直接當指令送給 shell 時可以關掉，但關掉之後就看不出來源了",
+                                "對方用 --from 送來的文字，前面加上 [from 機器名@來源位址 #對方的終端機編號 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的、要回覆給誰。沒用 --from 的文字和本機互傳一樣，原樣送進去，可以直接當指令送給 shell。關掉的話，用了 --from 的也不加",
                             ))
                             .changed()
                         {
@@ -12324,14 +12324,14 @@ mod tests {
         assert!(app.terminal_tabs().is_empty());
     }
     #[test]
-    fn remote_send_reaches_any_terminal_and_is_labelled_with_the_source() {
+    fn remote_send_reaches_any_terminal_and_is_labelled_only_when_sent_with_from() {
         use crate::cli::SendItem::Text;
         let mut app = App::new(None, Settings::default());
         app.new_terminal();
         app.doc.terminal.as_mut().unwrap().set_custom_name("伺服器");
         app.new_terminal();
         app.doc.terminal.as_mut().unwrap().set_custom_name("審查");
-        let request = |terminal: Option<&str>, list: bool| {
+        let request = |terminal: Option<&str>, list: bool, from: Option<u64>| {
             let (reply, _rx) = std::sync::mpsc::channel();
             single_instance::SendRequest {
                 terminal: terminal.map(str::to_owned),
@@ -12340,7 +12340,7 @@ mod tests {
                 paste: false,
                 delay_ms: None,
                 new_terminal: None,
-                from_uid: None,
+                from_uid: from,
                 lookup: false,
                 list,
                 remote: Some("機器B@192.168.1.5".to_owned()),
@@ -12354,41 +12354,40 @@ mod tests {
                 .unwrap()
                 .pending_text()
         };
+        let uid_of = |app: &mut App, name: &str| -> u64 {
+            app.all_terminals_mut()
+                .into_iter()
+                .find(|t| t.name() == name)
+                .map(|t| t.uid())
+                .unwrap()
+        };
         // 區網訊息開著時，所有終端機都看得到、送得進去（不用逐一允許）
-        let uid = app
-            .all_terminals_mut()
-            .into_iter()
-            .find(|t| t.name() == "審查")
-            .map(|t| t.uid())
-            .unwrap();
-        assert_eq!(app.handle_send(&request(Some("審查"), false)), Ok(String::new()));
+        let uid = uid_of(&mut app, "審查");
+        // 沒用 --from：和本機互傳一樣，原樣送進去，不加前綴（可以直接當指令送給 shell）
+        assert_eq!(app.handle_send(&request(Some("審查"), false, None)), Ok(String::new()));
+        assert_eq!(pending(&mut app, "審查"), "hi", "沒用 --from 就沒有前綴");
+        // 用了 --from：標出來源（機器與位址、寄件端的終端機編號）與收件者
+        let before = pending(&mut app, "審查");
+        assert_eq!(app.handle_send(&request(Some("審查"), false, Some(3))), Ok(String::new()));
         assert_eq!(
-            pending(&mut app, "審查"),
-            format!("[from 機器B@192.168.1.5 to 審查 #{uid}] hi"),
-            "要標出來源與收件者"
+            pending(&mut app, "審查")[before.len()..],
+            format!("[from 機器B@192.168.1.5 #3 to 審查 #{uid}] hi"),
+            "要標出來源（含寄件端的終端機編號）與收件者"
         );
         assert_eq!(pending(&mut app, "伺服器"), "", "沒指定的不會收到");
-        assert_eq!(app.handle_send(&request(Some("伺服器"), false)), Ok(String::new()));
-        assert_eq!(
-            pending(&mut app, "伺服器"),
-            format!(
-                "[from 機器B@192.168.1.5 to 伺服器 #{}] hi",
-                app.all_terminals_mut().into_iter().find(|t| t.name() == "伺服器").unwrap().uid()
-            )
-        );
-        let err = app.handle_send(&request(Some("不存在"), false)).unwrap_err();
+        let err = app.handle_send(&request(Some("不存在"), false, None)).unwrap_err();
         assert!(err.contains("找不到") && err.contains("審查") && err.contains("伺服器"), "{err}");
         // 有好幾個終端機又沒指定名稱：要求指定
-        assert!(app.handle_send(&request(None, false)).unwrap_err().contains("-t"));
+        assert!(app.handle_send(&request(None, false, None)).unwrap_err().contains("-t"));
         // list 列出所有終端機
-        let list = app.handle_send(&request(None, true)).unwrap();
+        let list = app.handle_send(&request(None, true, None)).unwrap();
         assert!(list.contains("審查") && list.contains("伺服器"), "{list}");
         let ctx = egui::Context::default();
-        // 接收端關掉來源標示：文字原樣送進去，不加前綴
+        // 接收端關掉來源標示：用了 --from 也原樣送進去，不加前綴
         app.handle(Action::SetLanPrefix(false), &ctx);
         assert!(!app.settings.lan_prefix);
         let before = pending(&mut app, "審查");
-        assert_eq!(app.handle_send(&request(Some("審查"), false)), Ok(String::new()));
+        assert_eq!(app.handle_send(&request(Some("審查"), false, Some(3))), Ok(String::new()));
         let after = pending(&mut app, "審查");
         assert_eq!(after[before.len()..], *"hi", "沒有 [from …] 前綴：{after:?}");
         app.handle(Action::SetLanPrefix(true), &ctx);

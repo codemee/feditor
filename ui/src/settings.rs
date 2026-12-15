@@ -233,7 +233,7 @@ pub struct Settings {
     pub lan_port: u16,
     /// 這台在區網訊息裡的名稱（配對時告訴對方，也出現在對方收到的來源前綴）；空的就用主機名稱。
     pub lan_name: String,
-    /// 區網來的文字前面要不要加上來源標示（`[from @位址 to 名稱 #編號] `；預設開）。
+    /// 區網來的文字（寄件端用了 `--from` 的才算）前面要不要加上來源標示（`[from 機器@位址 #編號 to 名稱 #編號] `；預設開）。
     pub lan_prefix: bool,
     /// 雙按檔案時，讓選到的類別（[`Settings::file_assoc_groups`]）預設用 FEditor 開啟。
     pub file_assoc: bool,

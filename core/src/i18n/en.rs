@@ -620,13 +620,13 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Not encrypted: use it only on a trusted network (Tailscale itself is encrypted). A paired machine can put text into all of this machine's terminals, which is running commands here.",
     ),
     (
-        "遠端送來的文字前面加上 [from 機器名@來源位址 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的、要回到哪裡。要把文字直接當指令送給 shell 時可以關掉，但關掉之後就看不出來源了",
-        "Text sent from remote gets [from MACHINE@SOURCE-ADDRESS to TERMINAL #id] in front, so whoever receives it (an AI assistant in particular) can tell it came over the network and where to answer. You can turn it off to send text straight to a shell as commands, but then the source can no longer be seen",
+        "對方用 --from 送來的文字，前面加上 [from 機器名@來源位址 #對方的終端機編號 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的、要回覆給誰。沒用 --from 的文字和本機互傳一樣，原樣送進去，可以直接當指令送給 shell。關掉的話，用了 --from 的也不加",
+        "Remote text sent with --from gets [from MACHINE@SOURCE-ADDRESS #SENDER-TERMINAL-ID to TERMINAL #id] in front, so whoever receives it (an AI assistant in particular) can tell it came over the network and whom to answer. Text sent without --from goes in as is, like between local terminals, so it can be sent straight to a shell as commands. When this is off, text sent with --from gets no prefix either",
     ),
     ("允許區網訊息（實驗）", "Allow LAN messages (experimental)"),
     ("埠", "Port"),
     ("複製", "Copy"),
-    ("在遠端文字前面加上來源標示", "Prefix remote text with its source"),
+    ("替用了 --from 的遠端文字加上來源標示", "Prefix remote text sent with --from with its source"),
     ("介面語言", "Language"),
     (
         "介面語言：{}（點擊切換為「{}」）",

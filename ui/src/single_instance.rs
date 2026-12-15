@@ -160,7 +160,7 @@ pub struct SendRequest {
     /// 只問現在有哪些終端機（不送內容）：每行一個，`#編號⇥名稱⇥資料夾`。
     pub list: bool,
     /// 這個要求是從區網上另一台機器送來的（值是對方的位址）：不是本機的 `feditor` 行程。
-    /// 只能送進「允許遠端傳入」的終端機，內容前面會加上來源的標示（見 `TerminalPane::handle_remote_send`）。
+    /// 只能送進「允許遠端傳入」的終端機，寄件端用了 `--from` 時內容前面會加上來源的標示（見 `TerminalPane::handle_remote_send`）。
     pub remote: Option<String>,
     /// 成功時回覆附帶的資訊（開了新終端機或 `lookup` 就是名稱，`list` 是清單，沒有就是空字串）。
     pub reply: mpsc::Sender<Result<String, String>>,
