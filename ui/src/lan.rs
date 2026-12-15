@@ -10,7 +10,8 @@
 //! - **認證**：挑戰回應。伺服器先送一次性的隨機數，用戶端回 `HMAC-SHA256(金鑰, 隨機數 + 請求全文)`，
 //!   所以換了隨機數就不能重放，內容被改過也驗不過。
 //! - **沒有加密**：內容在網路上是明文，只適合信任的網路（Tailscale 本身是加密的）。
-//! - **只放行安全的請求**：`send`（送文字與按鍵）、`list`、`name`。開檔、安裝、移除、開新終端機、`--from` 一律拒絕。
+//! - **只放行安全的請求**：`send`（送文字與按鍵）、`list`、`name`。開檔、安裝、移除、開新終端機一律拒絕。
+//!   `--from` 可以用：寄件端的終端機編號只當成來源標示的一部分（`機器@位址 #編號`），接收端不會拿它去查自己的終端機。
 //! - **能送進這台所有的終端機**：總開關開著，就是使用者允許了；沒有逐終端機的開關。
 //!
 //! 協定（一行一筆文字，和本機相同；只有握手不同）：
@@ -159,9 +160,6 @@ fn check_remote(body: Body) -> Result<SendArgs, String> {
     if send.new_terminal.is_some() {
         return Err("區網上不能開新終端機".to_owned());
     }
-    if send.from_uid.is_some() {
-        return Err("區網上不能用 --from（終端機編號只在各自的機器上有意義）".to_owned());
-    }
     Ok(send)
 }
 
@@ -267,16 +265,21 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// 來源前綴上的寄件端標示：`機器名@位址`，寄件端接收訊息的埠不是預設埠時再加 `:埠`（IPv6 位址要加方括號）。
-fn sender_label(name: &str, ip: IpAddr, reply_port: Option<u16>) -> String {
+/// 來源前綴上的寄件端標示：`機器名@位址`，寄件端接收訊息的埠不是預設埠時再加 `:埠`（IPv6 位址要加方括號）；
+/// 寄件端用了 `--from`（`from_uid`）就再接上它的終端機編號 ` #編號`，收的人才知道要回給對方哪個終端機。
+fn sender_label(name: &str, ip: IpAddr, reply_port: Option<u16>, from_uid: Option<u64>) -> String {
     let host = match ip {
         IpAddr::V6(_) if reply_port.is_some_and(|p| p != DEFAULT_PORT) => format!("[{ip}]"),
         _ => ip.to_string(),
     };
-    match reply_port {
+    let mut label = match reply_port {
         Some(port) if port != DEFAULT_PORT => format!("{name}@{host}:{port}"),
         _ => format!("{name}@{host}"),
+    };
+    if let Some(uid) = from_uid {
+        label.push_str(&format!(" #{uid}"));
     }
+    label
 }
 
 /// 伺服器：處理一個配對要求（第一行 `PAIR …` 已經讀進來）。
@@ -440,8 +443,10 @@ fn handle(
         return;
     };
     match check_remote(body) {
-        Ok(args) => {
-            let label = sender_label(&machine.name, peer.ip(), args.reply_port);
+        Ok(mut args) => {
+            // 寄件端的終端機編號只在寄件端那台有意義：併進來源標示，不能留在 from_uid
+            //（留著的話，接收端會拿它去查自己這台的終端機）
+            let label = sender_label(&machine.name, peer.ip(), args.reply_port, args.from_uid.take());
             dispatch_send(args, Some(label), tx, notify, &mut stream);
         }
         Err(message) => reply_err(&mut stream, &message),
@@ -612,9 +617,6 @@ fn send_remote_with(
 ) -> Result<String, String> {
     if args.new_terminal.is_some() {
         return Err("區網上不能開新終端機".to_owned());
-    }
-    if args.from_uid.is_some() {
-        return Err("區網上不能用 --from".to_owned());
     }
     let (mut stream, mut reader, nonce, server_id) = connect_and_challenge(host)?;
     let machine = book.find_by_id(&server_id).ok_or_else(|| {
@@ -874,12 +876,12 @@ mod tests {
     #[test]
     fn the_sender_label_names_the_machine_and_the_ip_and_the_port_only_when_it_is_not_the_default() {
         let v4: IpAddr = "192.168.0.5".parse().unwrap();
-        assert_eq!(sender_label("機器A", v4, None), "機器A@192.168.0.5");
-        assert_eq!(sender_label("機器A", v4, Some(DEFAULT_PORT)), "機器A@192.168.0.5");
-        assert_eq!(sender_label("機器A", v4, Some(50123)), "機器A@192.168.0.5:50123");
+        assert_eq!(sender_label("機器A", v4, None, None), "機器A@192.168.0.5");
+        assert_eq!(sender_label("機器A", v4, Some(DEFAULT_PORT), None), "機器A@192.168.0.5");
+        assert_eq!(sender_label("機器A", v4, Some(50123), None), "機器A@192.168.0.5:50123");
         let v6: IpAddr = "::1".parse().unwrap();
-        assert_eq!(sender_label("a", v6, Some(50123)), "a@[::1]:50123");
-        assert_eq!(sender_label("a", v6, None), "a@::1");
+        assert_eq!(sender_label("a", v6, Some(50123), None), "a@[::1]:50123");
+        assert_eq!(sender_label("a", v6, None, None), "a@::1");
     }
 
     // ───────── 以下用兩份通訊錄扮演兩台機器：A 是接收端（有監聽），B 是寄件端 ─────────
@@ -1090,6 +1092,25 @@ mod tests {
         assert!(matches!(&got.items[1], SendItem::Key(k) if k == "Enter"));
     }
 
+    /// `--from` 跨機器：寄件端的終端機編號併進來源標示，而且不會留在 from_uid
+    ///（留著的話接收端會拿它查自己這台的終端機）。
+    #[test]
+    fn from_over_the_lan_adds_the_senders_terminal_id_to_the_label() {
+        let w = World::new();
+        let code = w.open_offer();
+        w.pair(&code, None).unwrap();
+        let handler = answer_once(&w.rx, Ok(String::new()));
+        let from = SendArgs { from_uid: Some(3), ..text_args("x", "y") };
+        assert!(w.send(&from, Some(50123)).is_ok());
+        let got = handler.join().unwrap();
+        assert_eq!(got.remote.as_deref(), Some("機器B@127.0.0.1:50123 #3"));
+        assert_eq!(got.from_uid, None, "不能留著去查接收端自己的終端機");
+        // 沒用 --from：照舊，沒有編號
+        let handler = answer_once(&w.rx, Ok(String::new()));
+        assert!(w.send(&text_args("x", "y"), None).is_ok());
+        assert_eq!(handler.join().unwrap().remote.as_deref(), Some("機器B@127.0.0.1"));
+    }
+
     #[test]
     fn the_reply_port_shows_in_the_label_only_when_it_is_not_the_default() {
         let w = World::new();
@@ -1201,8 +1222,6 @@ mod tests {
             ..text_args("x", "y")
         };
         assert!(w.send(&new, None).unwrap_err().contains("新終端機"));
-        let from = SendArgs { from_uid: Some(3), ..text_args("x", "y") };
-        assert!(w.send(&from, None).unwrap_err().contains("--from"));
         // 繞過用戶端、直接照協定送：伺服器也要擋（認證是對的，內容不被允許）
         for forbidden in [
             "open\t0\t0\t/etc/passwd\n\n".to_owned(),
@@ -1210,7 +1229,6 @@ mod tests {
             "uninstall\tmacro\tx\n\n".to_owned(),
             "wait\nopen\t0\t0\t/x\n\n".to_owned(),
             "send\tx\nnew\t\t\t/tmp\ntext\ta\n\n".to_owned(),
-            "send\tx\nfrom\t3\ntext\ta\n\n".to_owned(),
         ] {
             let reply = raw_attempt(&w, |nonce, _, _| {
                 let mac = hex(&mac_of(&secret, &[nonce, &forbidden]).finalize().into_bytes());

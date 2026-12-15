@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **--from now works with --host across machines**: the sender's terminal id follows the source label ([from MachineA@192.168.0.5 #3 to Review #5] ), so the receiver knows which terminal to reply to (-t id:3).
+
 ## [0.25.2] - 2026-12-15
 
 ### Fixed
