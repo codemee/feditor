@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-12-15
+
+### Fixed
+- **Macros ran in the wrong pane when pressing Run in the macro panel**: the panel floats over the panes, and pressing its button moved focus to the pane under the mouse; clicks on the panel no longer change pane focus, so the macro runs in the pane that had input focus before.
+
 ## [0.25.1] - 2026-12-10
 
 ### Added

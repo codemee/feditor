@@ -1102,7 +1102,14 @@ impl App {
                     None
                 }
             });
-            if let Some(pos) = pressed {
+            // 巨集面板浮在窗格上面：按面板上的按鈕（例如「執行」）不能把焦點切到面板底下的窗格，
+            // 不然巨集會跑在滑鼠底下的窗格，而不是按之前有輸入焦點的窗格
+            let over_macro_panel = self.macro_open
+                && pressed.is_some_and(|pos| {
+                    ctx.layer_id_at(pos)
+                        .is_some_and(|l| l.order != egui::Order::Background)
+                });
+            if let Some(pos) = pressed.filter(|_| !over_macro_panel) {
                 if let Some(&(id, _)) = arranged.panes.iter().find(|(_, r)| r.contains(pos)) {
                     if self.is_preview(id) {
                         // 預覽窗格也能取得輸入焦點：編輯區放掉鍵盤焦點，縮放快捷鍵改調預覽的字級
