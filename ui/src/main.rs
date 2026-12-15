@@ -8259,8 +8259,13 @@ impl eframe::App for App {
             });
         // 下方的面板（狀態列、輸出面板）左右兩端對齊窗格卡片的外緣，不要比圓角框更寬
         let bottom_frame = aligned_panel_frame(ui.style());
+        // macOS 圓角視窗會削到狀態列兩端，狀態列再往內縮一點
+        let mut status_frame = bottom_frame.clone();
+        let corner = window_chrome::bottom_corner_inset(&ctx);
+        status_frame.inner_margin.left += corner;
+        status_frame.inner_margin.right += corner;
         egui::Panel::bottom("status")
-            .frame(bottom_frame.clone())
+            .frame(status_frame)
             .show(ui, |ui| {
                 if let Some(a) = self.status_bar(ui) {
                     action = Some(a);

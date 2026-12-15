@@ -55,6 +55,22 @@ pub fn left_inset(ctx: &egui::Context) -> f32 {
     }
 }
 
+/// macOS 圓角視窗的底部兩角會削到貼著邊的內容：狀態列左右要再往內縮這麼多（全螢幕沒有圓角，不縮）。
+pub const MAC_BOTTOM_CORNER_INSET: i8 = 6;
+
+/// 目前狀態列左右要額外內縮的寬度。
+pub fn bottom_corner_inset(ctx: &egui::Context) -> i8 {
+    let fullscreen = ctx.data(|d| {
+        d.get_temp::<bool>(egui::Id::new("mac_fullscreen"))
+            .unwrap_or(false)
+    });
+    if MAC && !fullscreen {
+        MAC_BOTTOM_CORNER_INSET
+    } else {
+        0
+    }
+}
+
 /// 視窗的最小寬度：放得下應用程式圖示、「更多」鈕、一點可拖曳的空白和三顆視窗按鈕。
 /// 工具列放不下的按鈕會收進「更多」，所以不必寬到放下全部。
 pub const MIN_WINDOW_WIDTH: f32 = if MAC { 480.0 + MAC_LEFT_WIDTH } else { 480.0 };
