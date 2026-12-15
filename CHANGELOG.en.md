@@ -4,11 +4,17 @@
 
 ## [Unreleased]
 
+## [0.25.3] - 2026-12-15
+
 ### Added
 - **`--from` now works with `--host` across machines**: the sender's terminal id follows the source label (`[from MachineA@192.168.0.5 #3 to Review #5] `), so the receiver knows which terminal to reply to (`-t id:3`).
 
 ### Changed
 - **LAN messages get a source prefix only when sent with `--from`**: text sent without `--from` goes in as is, like between local terminals, so sending commands straight to a shell no longer needs the source label switched off. Whether to prefix is decided by the sender's `--from` alone, so the "Prefix remote text with its source" option on the "LAN" page is removed (an old `lan_prefix` in the settings file is ignored). Use `--from` when messaging an AI assistant. Upgrade both machines together (an older receiver refuses `--from`).
+
+### Fixed
+- **macOS status bar ends clipped by the rounded window corners**: the status bar is inset a little on both sides (full screen has no rounded corners, so no inset there).
+- **macOS full screen: the hover overlay at the top edge covered the toolbar buttons**: the empty NSToolbar that full screen adds is removed.
 
 ## [0.25.2] - 2026-12-15
 
