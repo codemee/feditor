@@ -983,10 +983,9 @@ enum Action {
     /// 在 `~/.local/bin` 加入或移除 `feditor` 指令。
     SetCliCommand(bool),
     SetDesktopEntry(bool),
-    /// 區網訊息的總開關、埠、重新產生金鑰、要不要加來源標示（見 `lan.rs`）。
+    /// 區網訊息的總開關、埠、重新產生金鑰（見 `lan.rs`）。
     SetLanEnabled(bool),
     SetLanPort(u16),
-    SetLanPrefix(bool),
     /// 這台在區網訊息裡的名稱。
     SetLanName(String),
     /// 區網訊息的配對：按「新增配對」產生配對碼、取消、移除或改名一台配對過的機器（識別碼）、
@@ -3770,10 +3769,6 @@ impl App {
                 self.mark_settings_dirty();
                 self.sync_lan(ctx);
             }
-            Action::SetLanPrefix(on) => {
-                self.settings.lan_prefix = on;
-                self.mark_settings_dirty();
-            }
             Action::SetLanName(name) => {
                 // 空的就用主機名稱；不合格的名稱先不存（輸入到一半）
                 if name.trim().is_empty() || lan_machines::clean_name(&name).is_ok() {
@@ -6545,18 +6540,6 @@ impl App {
                             .changed()
                         {
                             action = Some(Action::SetLanName(name));
-                        }
-                    });
-                    form_row(ui, t("來源標示"), |ui| {
-                        let mut label = self.settings.lan_prefix;
-                        if ui
-                            .checkbox(&mut label, t("替用了 --from 的遠端文字加上來源標示"))
-                            .on_hover_text(t(
-                                "對方用 --from 送來的文字，前面加上 [from 機器名@來源位址 #對方的終端機編號 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的、要回覆給誰。沒用 --from 的文字和本機互傳一樣，原樣送進去，可以直接當指令送給 shell。關掉的話，用了 --from 的也不加",
-                            ))
-                            .changed()
-                        {
-                            action = Some(Action::SetLanPrefix(label));
                         }
                     });
                 }
@@ -12382,15 +12365,6 @@ mod tests {
         // list 列出所有終端機
         let list = app.handle_send(&request(None, true, None)).unwrap();
         assert!(list.contains("審查") && list.contains("伺服器"), "{list}");
-        let ctx = egui::Context::default();
-        // 接收端關掉來源標示：用了 --from 也原樣送進去，不加前綴
-        app.handle(Action::SetLanPrefix(false), &ctx);
-        assert!(!app.settings.lan_prefix);
-        let before = pending(&mut app, "審查");
-        assert_eq!(app.handle_send(&request(Some("審查"), false, Some(3))), Ok(String::new()));
-        let after = pending(&mut app, "審查");
-        assert_eq!(after[before.len()..], *"hi", "沒有 [from …] 前綴：{after:?}");
-        app.handle(Action::SetLanPrefix(true), &ctx);
     }
 
     /// 沒人用的埠（先綁一個臨時埠再放掉）：平行跑的測試之間不會搶到同一個。

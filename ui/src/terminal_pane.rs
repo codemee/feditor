@@ -527,7 +527,6 @@ pub(crate) fn with_from_prefix(
 /// 也只有用了 `--from` 才會加前綴）。名稱是配對時認定的、位址是連線的來源
 /// （都是這個 FEditor 填的，寄件端不能自己指定），所以收的人（常常是 AI 助理）看得出這段文字是從網路上哪台機器來的、
 /// 要回到哪裡。
-/// 接收端可以在設定面板「區網」頁關掉（`Settings::lan_prefix`）。
 pub(crate) fn with_remote_prefix(
     items: &[crate::cli::SendItem],
     remote: &str,
@@ -952,19 +951,19 @@ impl App {
     /// 成功回傳要告訴對方的資訊（開了新終端機就是它的名稱，否則空字串）。
     /// 開新終端機不把視窗叫到前面，輸入焦點也回到原來的窗格；送出者（`--from`）找不到時整個要求都不執行。
     /// 區網上另一台機器送來的要求（`lan.rs`）：可以看到、也送得進這台所有的終端機（區網訊息的總開關開著就是使用者允許了），
-    /// 寄件端用了 `--from` 時，內容前面加上來源的標示（設定 `lan_prefix` 可以關掉）；沒用就原樣送進去。
+    /// 寄件端用了 `--from` 時，內容前面加上來源的標示；沒用就原樣送進去。是否加前綴只由寄件端決定，接收端沒有開關。
     /// 不走本機那條路（不開新終端機、不改焦點，`--from` 的編號是寄件端那台的，不去查這台的終端機）。
     fn handle_remote_send(
         &mut self,
         request: &crate::single_instance::SendRequest,
     ) -> Result<String, String> {
-        // 只有寄件端用了 `--from`（帶著它的終端機編號）才加前綴，沒用就和本機互傳一樣原樣送進去；
-        // 接收端還可以用設定 `lan_prefix` 全部關掉
+        // 只有寄件端用了 `--from`（帶著它的終端機編號）才加前綴，沒用就和本機互傳一樣原樣送進去
+
         let mut remote = request.remote.as_deref().unwrap_or("?").to_owned();
         if let Some(uid) = request.from_uid {
             remote = format!("{remote} #{uid}");
         }
-        let label = self.settings.lan_prefix && request.from_uid.is_some();
+        let label = request.from_uid.is_some();
         let mut allowed: Vec<&mut TerminalPane> = self.all_terminals_mut();
         if request.list {
             let entries: Vec<_> = allowed

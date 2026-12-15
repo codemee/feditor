@@ -8,7 +8,7 @@
 - **`--from` now works with `--host` across machines**: the sender's terminal id follows the source label (`[from MachineA@192.168.0.5 #3 to Review #5] `), so the receiver knows which terminal to reply to (`-t id:3`).
 
 ### Changed
-- **LAN messages get a source prefix only when sent with `--from`**: text sent without `--from` goes in as is, like between local terminals, so sending commands straight to a shell no longer needs the source label switched off. The setting is renamed "Prefix remote text sent with --from with its source"; when off, even `--from` text gets no prefix. Use `--from` when messaging an AI assistant. Upgrade both machines together (an older receiver refuses `--from`).
+- **LAN messages get a source prefix only when sent with `--from`**: text sent without `--from` goes in as is, like between local terminals, so sending commands straight to a shell no longer needs the source label switched off. Whether to prefix is decided by the sender's `--from` alone, so the "Prefix remote text with its source" option on the "LAN" page is removed (an old `lan_prefix` in the settings file is ignored). Use `--from` when messaging an AI assistant. Upgrade both machines together (an older receiver refuses `--from`).
 
 ## [0.25.2] - 2026-12-15
 

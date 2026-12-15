@@ -233,8 +233,6 @@ pub struct Settings {
     pub lan_port: u16,
     /// 這台在區網訊息裡的名稱（配對時告訴對方，也出現在對方收到的來源前綴）；空的就用主機名稱。
     pub lan_name: String,
-    /// 區網來的文字（寄件端用了 `--from` 的才算）前面要不要加上來源標示（`[from 機器@位址 #編號 to 名稱 #編號] `；預設開）。
-    pub lan_prefix: bool,
     /// 雙按檔案時，讓選到的類別（[`Settings::file_assoc_groups`]）預設用 FEditor 開啟。
     pub file_assoc: bool,
     /// 要讓 FEditor 接手的檔案類別（`file_assoc::GROUPS` 的 `key`）；預設是程式碼與設定檔。
@@ -303,7 +301,6 @@ impl Default for Settings {
             lan_enabled: false,
             lan_port: crate::lan::DEFAULT_PORT,
             lan_name: String::new(),
-            lan_prefix: true,
             file_assoc: false,
             file_assoc_groups: crate::file_assoc::default_groups(),
             search_dock_edge: crate::search_dock::DockEdge::Right,
@@ -492,11 +489,6 @@ impl Settings {
                         settings.lan_port = port;
                     }
                 }
-                "lan_prefix" => {
-                    if let Some(on) = parse_bool(value) {
-                        settings.lan_prefix = on;
-                    }
-                }
                 "lan_name" => {
                     if let Ok(name) = crate::lan_machines::clean_name(value) {
                         settings.lan_name = name;
@@ -679,7 +671,6 @@ impl Settings {
         text.push_str(&format!("desktop_entry = {}\n", self.desktop_entry));
         text.push_str(&format!("lan_enabled = {}\n", self.lan_enabled));
         text.push_str(&format!("lan_port = {}\n", self.lan_port));
-        text.push_str(&format!("lan_prefix = {}\n", self.lan_prefix));
         if !self.lan_name.is_empty() {
             text.push_str(&format!("lan_name = {}\n", self.lan_name));
         }
@@ -1265,19 +1256,16 @@ mod tests {
         let d = Settings::default();
         assert!(!d.lan_enabled && d.lan_name.is_empty());
         assert_eq!(d.lan_port, crate::lan::DEFAULT_PORT);
-        assert!(d.lan_prefix, "來源標示預設要加");
-        assert!(!Settings::parse("lan_prefix = false").lan_prefix);
         let mut s = Settings::default();
         s.lan_enabled = true;
         s.lan_port = 50123;
         s.lan_name = "辦公室 Linux".to_owned();
-        s.lan_prefix = false;
         let back = Settings::parse(&s.to_text());
-        assert!(back.lan_enabled && !back.lan_prefix);
+        assert!(back.lan_enabled);
         assert_eq!(back.lan_port, 50123);
         assert_eq!(back.lan_name, "辦公室 Linux");
-        // 手寫的設定檔：埠太小或不是數字就維持預設，名稱不合格就忽略，舊版的 lan_secret 直接略過
-        let parsed = Settings::parse("lan_port = 80\nlan_name = \nlan_secret = ABCDE23456FGHJK23456\n");
+        // 手寫的設定檔：埠太小或不是數字就維持預設，名稱不合格就忽略，舊版的 lan_secret、lan_prefix 直接略過
+        let parsed = Settings::parse("lan_port = 80\nlan_name = \nlan_secret = ABCDE23456FGHJK23456\nlan_prefix = false\n");
         assert_eq!(parsed.lan_port, crate::lan::DEFAULT_PORT);
         assert!(parsed.lan_name.is_empty());
         assert_eq!(Settings::parse("lan_port = x").lan_port, crate::lan::DEFAULT_PORT);

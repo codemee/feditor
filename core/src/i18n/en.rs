@@ -556,7 +556,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("已配對的機器", "Paired machines"),
     ("等另一台來配對", "Wait for another machine to pair"),
     ("連到另一台配對", "Pair with another machine"),
-    ("來源標示", "Source label"),
     ("重試", "Retry"),
     (
         "埠 {} 已經被別的程式使用（常常是另一個 FEditor 視窗），這個視窗沒有在接收區網訊息。把那個視窗關掉再按「重試」，或改用別的埠",
@@ -619,14 +618,9 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "沒有加密：只在信任的網路使用（Tailscale 本身是加密的）。配對過的機器可以把文字送進這台所有的終端機，等於能在這裡執行指令。",
         "Not encrypted: use it only on a trusted network (Tailscale itself is encrypted). A paired machine can put text into all of this machine's terminals, which is running commands here.",
     ),
-    (
-        "對方用 --from 送來的文字，前面加上 [from 機器名@來源位址 #對方的終端機編號 to 終端機 #編號]，收的人（尤其是 AI 助理）才看得出它是從網路上來的、要回覆給誰。沒用 --from 的文字和本機互傳一樣，原樣送進去，可以直接當指令送給 shell。關掉的話，用了 --from 的也不加",
-        "Remote text sent with --from gets [from MACHINE@SOURCE-ADDRESS #SENDER-TERMINAL-ID to TERMINAL #id] in front, so whoever receives it (an AI assistant in particular) can tell it came over the network and whom to answer. Text sent without --from goes in as is, like between local terminals, so it can be sent straight to a shell as commands. When this is off, text sent with --from gets no prefix either",
-    ),
     ("允許區網訊息（實驗）", "Allow LAN messages (experimental)"),
     ("埠", "Port"),
     ("複製", "Copy"),
-    ("替用了 --from 的遠端文字加上來源標示", "Prefix remote text sent with --from with its source"),
     ("介面語言", "Language"),
     (
         "介面語言：{}（點擊切換為「{}」）",
