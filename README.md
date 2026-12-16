@@ -135,7 +135,7 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 
 > 限制：`FEDITOR_TERMINAL` 只有**這次新開**的終端機才有，已經開著的 shell 要重開；用 ssh 或 WSL 進去的環境變數不一定帶得過去；同時開了好幾個 FEditor 視窗（`-n`）時，只有第一個（佔住 socket 的）收得到指令。協定與傳輸方式的細節見[命令列與單一執行個體的通訊](docs/cli-ipc.md)。
 >
-> Codex 預設讓多個視窗共用一個背景程序，裡面的 `FEDITOR_TERMINAL` 可能是別的終端機的。**PowerShell 終端機**裡輸入 `codex` 會自動帶上正確的編號（要重新啟動 `codex` 才生效）；cmd、bash、zsh 沒有這個保護，請靠訊息裡的 `to #編號` 與 `--as`。原因與細節見 [Codex 與環境變數](docs/codex-daemon-env.md)。
+> Codex 預設讓多個視窗共用一個背景程序，裡面的 `FEDITOR_TERMINAL` 可能是別的終端機的。**PowerShell 終端機**裡輸入 `codex` 會自動改用內嵌伺服器（`--no-daemon`），讀到的就是自己的編號（要重新啟動 `codex` 才生效）；cmd、bash、zsh 沒有這個保護，請靠訊息裡的 `to #編號` 與 `--as`。原因與細節見 [Codex 與環境變數](docs/codex-daemon-env.md)。
 
 ## 基本操作
 
@@ -224,13 +224,13 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - 程式要求滑鼠回報（vim、htop 這類）時，滑鼠事件會送給程式；按住 Shift 仍然可以選取文字。
 - **網址**：按住 Ctrl 把滑鼠移到網址（`http`、`https`、`ftp`、`file`）上，整段網址會加底線、游標變成手指，點一下就用預設瀏覽器開啟；跨越折行的網址也能點。程式用 OSC 8 標出來的超連結（文字和網址可以不同）一樣按住 Ctrl 點開，提示會顯示真正的網址；只開 `http`、`https`、`mailto`。程式問終端機的前景、背景色（OSC 10／11）時，FEditor 會照目前配色回答；程式用 OSC 52 要求複製時，會寫入系統剪貼簿（不回應讀取剪貼簿的要求）。
 - **搜尋**：終端機有焦點時按 Ctrl+F（和編輯區一樣），右上角會出現搜尋列。vim、less 這類全螢幕程式執行時，Ctrl+F 仍然交給程式。輸入就即時找，不分大小寫，連往上捲出去的歷史也找；符合的字會標色，Enter 找較早的一筆、Shift+Enter 找較新的一筆，Esc 關閉。
-- **在 PowerShell 終端機裡跑 Codex**：Codex 預設讓所有視窗共用一個背景程序，裡面執行的指令讀到的 `FEDITOR_TERMINAL` 可能是**別的終端機**的編號（`--from` 就會認錯寄件人）。FEditor 的 PowerShell 終端機（7 與 5.1）因此多了一個 `codex` 函式：你照常輸入 `codex`，它會自動加上這個終端機的編號交給 Codex，每個終端機各讀到自己的。
+- **在 PowerShell 終端機裡跑 Codex**：Codex 預設讓所有視窗共用一個背景程序，裡面執行的指令讀到的 `FEDITOR_TERMINAL` 可能是**別的終端機**的編號（`--from` 就會認錯寄件人）。FEditor 的 PowerShell 終端機（7 與 5.1）因此多了一個 `codex` 函式：你照常輸入 `codex`，它會自動加上 `--no-daemon`，讓 Codex 改用內嵌伺服器，指令繼承的就是這個終端機自己的環境，每個終端機各讀到自己的 `FEDITOR_TERMINAL`（`PATH` 也一樣）。代價是這樣啟動的 Codex 不共用背景程序，不同視窗看不到彼此的 session。
 
   | 項目 | 說明 |
   |---|---|
-  | 實際執行的命令 | `codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5' -c shell_environment_policy.set.FEDITOR_INSTANCE='default' …你的參數` |
+  | 實際執行的命令 | `codex --no-daemon …你的參數` |
   | 什麼時候生效 | 在 FEditor 的 PowerShell 終端機裡**新啟動**的 `codex`；已經在跑的要重新啟動 |
-  | 不會做的事 | 不在 FEditor 的終端機裡時原樣執行；你自己有叫 `codex` 的函式或別名就不覆蓋；不改環境變數與 `PATH` |
+  | 不會做的事 | 不在 FEditor 的終端機裡時原樣執行；你自己有叫 `codex` 的函式或別名就不覆蓋；你已經帶了 `--no-daemon` 或用 `--remote` 時不重複加；不改環境變數與 `PATH` |
   | cmd、bash、zsh、WSL | 沒有這個保護：回覆訊息時用訊息裡 `to #編號` 的那個編號與 `--as`，永遠正確 |
 
   自己確認：在 FEditor 的 PowerShell 終端機輸入 `codex`，進去後輸入 `!echo $env:FEDITOR_TERMINAL`，應該是這個終端機的編號。原因、驗證過程與其他做法見[Codex 與環境變數](docs/codex-daemon-env.md)。
@@ -288,7 +288,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
   - **macOS**：用 Launch Services 把這些副檔名對應的內容類型的預設處理程式設成 FEditor，原本的記在設定資料夾的 `file-assoc-backup.txt`，取消時還原。要用打包好的 `FEditor.app`（放在「應用程式」資料夾）才設得到。
   - **Linux**：寫 `~/.local/share/applications/feditor.desktop`，並在 `~/.config/mimeapps.list` 把這些 MIME 類型的預設程式排成 FEditor 第一個（原本的留在後面，取消時拿掉就還原）。
   - 設定檔：`file_assoc = true|false`、`file_assoc_groups = code,config`（類別名稱：`code`、`config`、`markup`、`text`）。程式每次啟動、在開著的狀況下會再套用一次，所以程式搬了位置也會跟上。
-- **終端機指令（Windows）**：設定面板「介面」的「終端機指令」勾選「加入 feditor 指令」，會把 FEditor 所在的資料夾加進**使用者**的 `PATH`（只動這一項；該資料夾已經在 `PATH` 裡就不重複加入）。已經開著的終端機要關掉重開；FEditor 內建的終端機會繼承 FEditor 自己的環境，要重新啟動 FEditor 才會生效。之後在任何終端機輸入 `feditor 檔案` 就能開啟。取消勾選只會從使用者的 `PATH` 拿掉那個資料夾。程式搬了位置時，取消再勾選一次，`PATH` 才會指到新的資料夾。
+- **終端機指令（Windows）**：設定面板「介面」的「終端機指令」勾選「加入 feditor 指令」，會把 FEditor 所在的資料夾加進**使用者**的 `PATH`（只動這一項；該資料夾已經在 `PATH` 裡就不重複加入）。已經開著的終端機要關掉重開。**FEditor 內建的終端機不必勾選**：開啟時會自動把 `feditor` 指令的資料夾放到該終端機 `PATH` 的最前面（`PATH` 裡已經有就把既有的移到最前面，不會重複，只影響該終端機）。之後在任何終端機輸入 `feditor 檔案` 就能開啟。取消勾選只會從使用者的 `PATH` 拿掉那個資料夾。程式搬了位置時，取消再勾選一次，`PATH` 才會指到新的資料夾。
 - **終端機指令（macOS、Linux）**：設定面板「介面」的「終端機指令」勾選「加入 feditor 指令」，會在 `~/.local/bin` 建立一個很短的 `feditor` 腳本（把程式放到背景啟動，終端機馬上回到提示字元），之後可以在終端機輸入 `feditor 檔案` 開啟；已經開著 FEditor 時，檔案會交給那個視窗。加入時會跳出提醒：`~/.local/bin` 要在 `PATH` 裡，沒有的話把 `export PATH="$HOME/.local/bin:$PATH"` 加到 `~/.zshrc`（bash 用 `~/.bashrc`）再重開終端機。取消勾選就移除；只會動 FEditor 自己建立的腳本，同名的別的檔案不會被覆蓋或刪除。程式搬了位置，下次啟動會自動更新腳本裡的路徑。
 
   升級後若「打開檔案的應用程式」沒有 FEditor，確認 `FEditor.app` 是新版（舊版會留著舊的登記），必要時執行 `lsregister -f` 重新登記。

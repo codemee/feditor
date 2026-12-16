@@ -2,9 +2,9 @@
 
 [繁體中文](codex-daemon-env.md)
 
-When you run Codex in a FEditor terminal, the commands Codex runs (including `!` commands) can read the `FEDITOR_TERMINAL` of **another terminal**. This page explains why, what FEditor does about it, and how to verify it. For usage see the [README](../README.en.md); for the wire protocol see [Command line and single-instance communication](cli-ipc.en.md).
+When you run Codex in a FEditor terminal, the commands Codex runs (including `!` commands) can read the `FEDITOR_TERMINAL` of **another terminal** (`PATH` has the same risk). This page explains why, what FEditor does about it, and how to verify it. For usage see the [README](../README.en.md); for the wire protocol see [Command line and single-instance communication](cli-ipc.en.md).
 
-> Based on the OpenAI Codex source (`openai/codex`, main branch, 2026-12-06) and hands-on checks with `codex-cli 0.173.0`. This part of Codex is still changing (the daemon's own README marks it experimental), so behaviour may change.
+> Based on the OpenAI Codex source (`openai/codex`, tag `rust-v0.173.0`) and hands-on checks with `codex-cli 0.173.0`. This part of Codex is still changing (the daemon's own README marks it experimental), so behaviour may change.
 
 ## Contents
 
@@ -12,8 +12,8 @@ When you run Codex in a FEditor terminal, the commands Codex runs (including `!`
 2. [Two ways Codex runs](#2-two-ways-codex-runs)
 3. [When the daemon's environment is created](#3-when-the-daemons-environment-is-created)
 4. [Where a command's environment comes from](#4-where-a-commands-environment-comes-from)
-5. [The fix: each thread brings its own variables](#5-the-fix-each-thread-brings-its-own-variables)
-6. [What FEditor does, and what it covers](#6-what-feditor-does-and-what-it-covers)
+5. [What FEditor does: `--no-daemon`](#5-what-feditor-does---no-daemon)
+6. [The old way: `-c` injection, and why it was redundant](#6-the-old-way--c-injection-and-why-it-was-redundant)
 7. [How to verify](#7-how-to-verify)
 8. [Other options](#8-other-options)
 9. [Limits](#9-limits)
@@ -25,186 +25,165 @@ When you run Codex in a FEditor terminal, the commands Codex runs (including `!`
 
 | | |
 |---|---|
-| Symptom | Commands inside Codex read the `FEDITOR_TERMINAL` of **another terminal** |
-| Cause | Several Codex windows **share one background daemon**; commands run inside it and inherit the environment from the moment the daemon **was started** |
-| Fix | Start `codex` with `-c shell_environment_policy.set.…` so the right values reach the daemon **per thread** |
-| FEditor | PowerShell terminals predefine a `codex` function that adds these `-c` options for you |
-| Fallback | When a message arrives, read `to #ID` and reply with `--as id:ID` (no environment variable involved, always correct) |
+| Symptom | A command run by Codex reads the `FEDITOR_TERMINAL` of **another terminal** |
+| Cause | Several Codex windows **share one background daemon**; commands run inside it and inherit the environment the daemon had **when it started** |
+| Fix | Make Codex use its **embedded server**: commands then inherit this terminal's own environment |
+| FEditor | PowerShell terminals predefine a `codex` function that adds `--no-daemon` for you |
+| Cost | A Codex started from a FEditor terminal does not share the daemon (windows cannot see each other's sessions) |
+| Fallback | Read `to #ID` in a message and reply with `--as id:ID` (no environment variable at all; always works) |
 
 ## 2. Two ways Codex runs
 
-The Codex screen (TUI) is only a front end; the app-server is what runs the session and the commands. The TUI can attach in two ways:
+The Codex screen (TUI) is only a front end; the app-server runs the session and the commands. The TUI can connect in two ways:
 
 ```
-[Embedded] every window carries its own app-server
+[Embedded] every window brings its own app-server
 
   terminal #3
-  └─ codex TUI + app-server (same process)
-     └─ commands: inherit #3's own env -> FEDITOR_TERMINAL is right
+  └─ codex TUI + app-server (one process)
+     └─ commands inherit #3's own environment → FEDITOR_TERMINAL is right
 
   terminal #5
-  └─ codex TUI + app-server (same process)
-     └─ commands: inherit #5's own env -> FEDITOR_TERMINAL is right
+  └─ codex TUI + app-server (one process)
+     └─ commands inherit #5's own environment → FEDITOR_TERMINAL is right
 
 [Shared daemon (LocalDaemon, the default)] all windows connect to one background process
 
-  terminal #3 -- codex TUI --+
-                             +-- Unix socket --> background daemon (separate process)
-  terminal #5 -- codex TUI --+                    └─ every window's commands run here
-                                                     they inherit the env the daemon
-                                                     had when it started
-                                                     -> possibly another terminal's
+  terminal #3 ── codex TUI ──┐
+                             ├── Unix socket ──> background daemon (separate process)
+  terminal #5 ── codex TUI ──┘                    └─ every window's commands run here
+                                                     inherit the environment from daemon start
+                                                     → may belong to another terminal
 ```
 
-- **The default is the shared daemon**: the `daemon_auto_start` feature is on by default; the TUI connects to it (starting it if needed).
-- **Back to embedded** when:
+- **Shared daemon is the default**: the feature `daemon_auto_start` is on by default; the TUI connects at start-up (and starts one if there is none).
+- **Falls back to embedded** when:
   - `--no-daemon` is on the command line, or `daemon_auto_start` is turned off;
+  - the command line has a **`-c` that affects configuration** (only `features.<name>=true|false`, `tui.fullscreen_transcript` and `suppress_unstable_features_warning` do not count; any other `-c` rules the daemon out, and the screen shows the warning *Running without the shared background server: command-line configuration overrides … requires embedded mode*);
+  - `--oss`, `--profile` or `--strict-config` is given;
   - the environment variable `CODEX_EXEC_SERVER_URL` is set;
-  - the daemon cannot be reached or initialised (the TUI falls back by itself);
-  - on Windows, the socket path exceeds 108 bytes (`CODEX_HOME` too long), or the daemon cannot be started detached from the console.
+  - the daemon cannot be reached or fails to initialise (the TUI switches to embedded by itself);
+  - on Windows: it is started elevated, the socket path is longer than 108 bytes (a long `CODEX_HOME`), or the daemon cannot be started detached from the console.
 
 ## 3. When the daemon's environment is created
 
-**Only at the moment the daemon is started; fixed after that. Having no TUI running does not recreate it.**
+**Only at the moment the daemon is started; fixed afterwards. It is not rebuilt when no TUI is running.**
 
-| Trigger | New daemon's environment comes from |
+| Trigger | The new daemon's environment comes from |
 |---|---|
-| First TUI starts while no daemon exists | That TUI's environment |
-| Restart from a TUI menu | The TUI that pressed restart |
+| The first TUI starts when there is no daemon | That TUI's environment |
+| Restart chosen in a TUI menu | The TUI that chose it |
 | `codex app-server daemon restart` | The shell that ran the command |
-| Automatic updater restart (only when the version or binary changed) | The updater process (inferred, not verified line by line) |
+| Automatic restart by the updater (only when the version or executable changed) | The updater process (inferred, not verified line by line) |
 | Reboot, process killed, crash | Whoever starts it next |
 
-- `daemon start` is idempotent: an existing daemon is reused and **its environment is not replaced**.
-- **There is no idle shutdown**: the daemon stays alive after every TUI is closed (it is detached from the terminal: `setsid` on Unix, `DETACHED_PROCESS` plus `CREATE_BREAKAWAY_FROM_JOB` on Windows; it is started without `env_clear`, only one internal variable is removed).
-- Codex's own README says so: *Shared clients use the environment inherited when the daemon started … per-client environment isolation is not provided.*
+- `daemon start` is idempotent: an existing daemon is reused and its **environment is not replaced**.
+- **There is no idle shutdown**: after every TUI is closed the daemon is still alive (it is detached from the terminal: `setsid` on Unix, `DETACHED_PROCESS` plus `CREATE_BREAKAWAY_FROM_JOB` on Windows; it starts without `env_clear`, removing only one internal variable).
+- Codex's own README says so too: *Shared clients use the environment inherited when the daemon started … per-client environment isolation is not provided.*
 
-How to reproduce:
+How it goes wrong:
 
-1. Terminal #3 runs `codex`: no daemon exists, so one is started with `FEDITOR_TERMINAL=3` in its environment.
-2. Terminal #5 runs `codex`: it reuses the same daemon, whose environment still says `FEDITOR_TERMINAL=3`.
-3. #5's `!` commands and tool commands run inside the daemon and read `3`, so `--from` names #3 as the sender.
-4. Even after #3's Codex is closed the daemon lives on, and the wrong value stays.
+1. Terminal #3 runs `codex`: there is no daemon, so one is started with `FEDITOR_TERMINAL=3` in its environment.
+2. Terminal #5 runs `codex`: it reuses the daemon, whose environment still says `FEDITOR_TERMINAL=3`.
+3. #5's `!` commands and tool commands run in the daemon and read `3`, so `--from` names #3 as the sender.
+4. Even after #3's Codex is closed the daemon stays and the wrong value stays with it.
 
 ## 4. Where a command's environment comes from
 
-`!` commands and the shell tool the model calls both run inside the daemon's core (`core/src/tasks/user_shell.rs`). `create_env` builds the environment from **the daemon process's own environment** according to `shell_environment_policy`:
+`!` commands and the shell tool the model calls run inside the app-server's core (`core/src/tasks/user_shell.rs`). `create_env` builds the environment from **the app-server process's own environment** according to `shell_environment_policy`:
 
 | Step | Action | Default |
 |---|---|---|
-| 1 | Starting set from `inherit`: `all` inherits everything, `core` keeps an allow-list, `none` starts empty | `all` |
-| 2 | Default exclusion: names containing `*KEY*`, `*SECRET*`, `*TOKEN*` | **not applied** (`ignore_default_excludes` defaults to `true`) |
+| 1 | `inherit` picks the starting point: `all` keeps everything, `core` a whitelist, `none` nothing | `all` |
+| 2 | Default excludes: names containing `*KEY*`, `*SECRET*`, `*TOKEN*` | **not applied** (`ignore_default_excludes` defaults to `true`) |
 | 3 | Custom `exclude` | empty |
-| 4 | **Apply `set`** (variables you specify, overriding inherited ones) | empty |
+| 4 | Apply `set` (variables you specify, overriding inherited ones) | empty |
 | 5 | If `include_only` is non-empty, keep only matches | empty |
 | 6 | Write `CODEX_THREAD_ID` | always |
-| Last | Remove Codex's internal credential variables (a user `set` cannot add them back) | always |
+| Last | Remove Codex-internal credential variables (a user's `set` cannot add them back) | always |
 
-So by default nothing is filtered: `FEDITOR_*` is passed through untouched, and **only the source is wrong** (the daemon's environment, not this terminal's). Step 4, `set`, is where we can step in.
+By default nothing is filtered: `FEDITOR_*` and `PATH` pass through unchanged and **only the source is wrong**. With the shared daemon the source is the daemon's environment; embedded, it is the `codex` process's own environment, i.e. this terminal's. `inherit = all` is already the default and changing it does not change the source, so it is not a fix.
 
-## 5. The fix: each thread brings its own variables
-
-When the TUI opens a new thread (conversation) it also sends the `shell_environment_policy` from the command-line `-c` settings to the daemon (`ThreadStartParams.config`; resume and fork do the same). The daemon treats it as a command-line override for that thread and merges it into the configuration.
-
-```
-1. codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5'
-   ↓
-2. TUI opens a thread:
-   thread/start {
-     config: {
-       shell_environment_policy: {
-         set: {…}
-       }
-     }
-   }
-   ↓
-3. daemon applies FEDITOR_TERMINAL=5 in step 4 of create_env for this thread only
-   ↓
-4. this thread's !commands and shell tool
-   → $env:FEDITOR_TERMINAL = 5
-5. other threads (other terminals)
-   → their own values, unaffected
-```
-
-Things to get right:
-
-| Point | Explanation |
-|---|---|
-| Write the value as a TOML string `'5'` | `=5` is read as an integer and Codex fails to load the configuration: `invalid type: integer 5, expected a string` (checked) |
-| Single quotes, not double | Windows PowerShell 5.1 strips double quotes from arguments passed to external programs |
-| `-c` before a subcommand is fine | Checked with `exec`, `resume`, `login`, `app-server`, `--version` |
-| Only affects **threads opened with these `-c`** | A Codex started without them still reads the daemon's old value |
-| It must be a command-line `-c` | Only the command-line layer (SessionFlags) is forwarded; `config.toml` is shared globally and cannot hold a different id per terminal |
-
-## 6. What FEditor does, and what it covers
+## 5. What FEditor does: `--no-daemon`
 
 When a PowerShell terminal starts (after the profile has loaded) it also defines a `codex` function (`POWERSHELL_CWD_SCRIPT` in `ui/src/terminal.rs`, next to the code that reports the current folder):
 
 ```powershell
 PS> codex resume --last
 # what actually runs:
-#   codex -c shell_environment_policy.set.FEDITOR_TERMINAL='5' `
-#         -c shell_environment_policy.set.FEDITOR_INSTANCE='default' resume --last
+#   codex --no-daemon resume --last
 ```
 
-- Values may only contain letters, digits, `-` and `_` (ids and instance names always do); anything else is skipped.
-- Outside a FEditor terminal (those variables are absent) it runs as before, adding nothing.
-- If you already have your own function or alias called `codex`, it is left alone.
-- The function finds the real `codex` with `Get-Command -CommandType Application`, so scoop and npm installs both work.
+- Commands of the embedded server inherit this terminal's environment, so `FEDITOR_TERMINAL`, `FEDITOR_INSTANCE` and `PATH` are this terminal's own; nothing needs to be injected one by one.
+- If you already passed `--no-daemon`, or use `--remote` (the two exclude each other), nothing is added.
+- If you already have a function or alias called `codex`, it is not overwritten.
+- The function uses `Get-Command -CommandType Application` to find the real `codex`, so scoop and npm installs both work.
+- `--no-daemon` in front of a subcommand is fine: `exec`, `login` and `--version` were checked and accept it.
 
 | Shell | Protected? |
 |---|---|
 | PowerShell 7 (`pwsh`), Windows PowerShell 5.1 | ✔ both are tested |
-| PowerShell with its own `-Command` / `-File` arguments | ✘ (FEditor does not inject its start-up code, same limit as the current-folder report) |
-| cmd, bash, zsh, WSL, Git Bash | ✘ not covered; rely on the `--as` fallback |
+| PowerShell started with your own `-Command`, `-File`, … | ✘ (FEditor does not insert its start-up code; same limit as reporting the current folder) |
+| cmd, bash, zsh, WSL, Git Bash | ✘ no; rely on the `--as` fallback, or add `--no-daemon` yourself |
+
+## 6. The old way: `-c` injection, and why it was redundant
+
+Earlier versions made the function add `-c shell_environment_policy.set.FEDITOR_TERMINAL='ID'` (and the same for `FEDITOR_INSTANCE`), on the idea that "every thread hands the setting to the shared daemon, so the benefits of the shared daemon are kept". That idea **does not hold for `codex-cli 0.173.0`**:
+
+- Such a `-c` is not on the "does not affect the daemon" whitelist (see section 2), so the TUI switches to the embedded server and never connects to a shared daemon at all.
+- Hands-on checks agree: with three FEditor Codex windows open, each `codex` has its own `node_repl` and `codex-code-mode-host` child processes and there is no separate daemon process; `where.exe feditor` showed a different `PATH` order in each.
+- So the variables were right because of the switch to embedded; the values passed with `-c` were redundant, and a long value such as `PATH` does not belong on a command line anyway.
+
+The earlier investigation (opening two throw-away threads directly on a daemon; the one with `config` read the value, the control was empty) only proved that the daemon accepts per-thread settings. It did not go through the TUI's start-up path, so it missed that the TUI skips the daemon because of `-c`.
+
+Why `--no-daemon` is better: the intent is explicit, it does not rely on the internal detail that "`-c` happens to trigger embedded", and there is no TOML quoting or PowerShell 5.1 double-quote problem to handle.
 
 ## 7. How to verify
 
 | What | How | Result |
 |---|---|---|
-| Daemon side: a thread's `config` really affects `!` commands | Open two throw-away threads on the running daemon (one with `config.shell_environment_policy.set`, one without) and run `Write-Output "X=[$env:X]"` in each (`thread/shellCommand`, the path `!` uses) | The one with `config` read the value; the control was empty |
-| How to write the value | `codex -c "shell_environment_policy.set.X=3" app-server --print-startup-config` versus `…='3'` | `=3` fails, `='3'` passes |
-| The function | `cargo test`: starts real pwsh 7 and 5.1 with a fake `codex.cmd` first on `PATH` that prints the arguments it got | See the test `the_codex_function_passes_this_terminals_identity_to_codex` |
-| Try it yourself | In a FEditor PowerShell terminal run `codex`, then type `!echo $env:FEDITOR_TERMINAL` | Must show **this** terminal's id (first leave a Codex running in another terminal to hold the daemon, so the two differ) |
-
-The step where the TUI turns the command-line `-c` into thread settings was confirmed by reading the source (`tui/src/app_server_session/launch_overrides.rs`) and has no automated test of its own; the last row above is how you confirm it.
+| The function's behaviour | `cargo test`: opens real pwsh 7 and 5.1 with a fake `codex.cmd` at the front of `PATH` printing the arguments it got | See the test `the_codex_function_runs_codex_without_the_shared_daemon` |
+| Subcommands accept `--no-daemon` | `codex --no-daemon exec --help`, `login --help`, `--version` | All fine |
+| No shared daemon | Run `codex` in several FEditor terminals and look at the process tree | Each `codex` has its own children; there is no separate app-server daemon process |
+| Try it yourself | In two FEditor terminals type `codex`, then `!echo $env:FEDITOR_TERMINAL` | Each shows **its own** id |
 
 ## 8. Other options
 
 | Approach | Pros | Cons |
 |---|---|---|
-| **Per-thread `-c` (what FEditor does)** | No daemon restart, other windows untouched, keeps the benefits of the shared daemon | Must be on the command line when `codex` starts; only covers shells that have the function |
-| `codex --no-daemon` | This window's environment is its own; simplest | No shared daemon (windows cannot see each other's sessions) |
-| Turn off `daemon_auto_start` | Everything runs embedded | Same, and it is a global setting |
-| Restart the daemon from the right terminal | The environment becomes that terminal's | Global: another terminal's Codex is wrong again; a restart interrupts running work |
-| No environment variable: use `to #ID` and `--as` | Always correct, independent of Codex internals | You only learn who you are after a message arrives |
+| **`codex --no-daemon` (used by FEditor)** | Explicit; environment variables and `PATH` are this terminal's own | No shared daemon (windows cannot see each other's sessions); must be given when starting `codex`, so only shells with the function are covered |
+| `-c shell_environment_policy.set.…` (the old way) | Looks like it keeps the daemon | Actually triggers embedded, i.e. `--no-daemon` but more fragile (section 6) |
+| `inherit = all` / `core` / `none` | — | `all` is already the default; `core` and `none` make you supply a whole environment; none of them change the source, so no fix |
+| Turn off `daemon_auto_start` | Everything becomes embedded | Global setting that affects every Codex use |
+| Restart the daemon in the right terminal | Its environment becomes that terminal's | Global: other terminals' Codex is wrong again; a restart interrupts running work |
+| No environment variable; use `to #ID` and `--as` | Always right, independent of Codex internals | You only know who you are after a message arrives |
 
 ## 9. Limits
 
 - A Codex session that is already running is not fixed; **restart `codex`**.
-- Other clients of the same daemon (for example a Codex not started from FEditor) are unaffected; they should not have `FEDITOR_*` anyway.
-- This works around Codex's current behaviour; if Codex later makes each client inherit its own environment, the function does no harm (the `set` value equals the inherited one).
+- A Codex started from a FEditor terminal no longer shares the daemon; to share it you would call the real `codex` yourself (for example `& (Get-Command codex -CommandType Application).Source`), and then the variables may belong to another terminal.
+- Codex clients not started from FEditor (other clients of a shared daemon) are unaffected; they should not have `FEDITOR_*` anyway.
+- This works around Codex's current behaviour; if Codex later lets every client inherit its own environment, the function will not cause problems.
 - The fallback (`to #ID`, `--as`) stays; see [Command line and single-instance communication](cli-ipc.en.md#5-identifying-a-terminal).
 
 ## 10. Source references
 
-Codex (`codex-rs/` in `openai/codex`):
+Codex source (`codex-rs/` in `openai/codex`, `rust-v0.173.0`):
 
 | What | File |
 |---|---|
-| Shared daemon by default, start-up logic | `tui/src/startup_orchestration.rs` (`auto_start_daemon`, `start_with_features_classified`) |
+| Shared daemon by default, start-up logic | `tui/src/startup_orchestration.rs` (`auto_start_daemon`, `daemon_exclusion`) |
+| Which `-c` rule out the daemon | `tui/src/daemon_startup.rs` (`exclusion`, `config_exclusion`) |
+| Handling of `--no-daemon` and `--remote` | `cli/src/main.rs` |
 | `daemon_auto_start` on by default | `features/src/lib.rs` |
-| Embedded server | `tui/src/lib.rs` (`AppServerTarget::Embedded`, `InProcessAppServerClient`) |
-| How the daemon is started, environment inheritance | `app-server-daemon/src/backend/pid_start.rs`, `app-server-daemon/README.md` |
-| Restart decision | `app-server-daemon/src/lib.rs` (`restart_decision`) |
-| Running a `!` command | `core/src/tasks/user_shell.rs` (`execute_user_shell_command`) |
+| Embedded server | `tui/src/lib.rs` (`AppServerTarget::Embedded`) |
+| How the daemon starts and its environment | `app-server-daemon/src/backend/pid_start.rs`, `app-server-daemon/README.md` |
+| Running `!` commands | `core/src/tasks/user_shell.rs` (`execute_user_shell_command`) |
 | Building the environment | `protocol/src/shell_environment.rs` (`populate_env`) |
-| TUI turns `-c` into thread settings | `tui/src/app_server_session/launch_overrides.rs`, `tui/src/app_server_session.rs` |
-| Daemon merges thread settings | `app-server/src/config_manager.rs` (`load_with_validation`) |
 
 FEditor:
 
 | What | File |
 |---|---|
-| Setting the variables | `ui/src/terminal_pane.rs` (`FEDITOR_TERMINAL`, `FEDITOR_INSTANCE` when a terminal opens) |
+| Setting the variables and `PATH` | `ui/src/terminal_pane.rs` (`FEDITOR_TERMINAL`, `FEDITOR_INSTANCE`, `PATH` when a terminal opens) |
 | The `codex` function | `ui/src/terminal.rs` (`POWERSHELL_CWD_SCRIPT`) |

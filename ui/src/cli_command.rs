@@ -36,6 +36,55 @@ pub fn bin_dir() -> Option<PathBuf> {
     }
 }
 
+// ───────── FEditor 內建終端機的 PATH ─────────
+
+/// 內建終端機要放進 `PATH` 前面的資料夾：Windows 是目前這個 `feditor.exe` 所在的資料夾；
+/// macOS、Linux 是 FEditor 自己的設定目錄下的 `bin`（裡面放同一支腳本，不碰使用者的 `~/.local/bin`）。
+/// 建不起來（找不到目錄、有同名的別人檔案）就回傳 `None`，終端機照常開、只是沒有 `feditor` 指令。
+pub fn terminal_bin_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        bin_dir()
+    }
+    #[cfg(not(windows))]
+    {
+        let dir = crate::settings::config_dir()?.join("feditor").join("bin");
+        let exe = std::env::current_exe().ok()?;
+        install(&dir, &exe).ok()?;
+        Some(dir)
+    }
+}
+
+/// 把 `dir` 放到 `current`（目前的 `PATH`）最前面，傳回新的 `PATH`。
+/// `current` 裡已經有同一個資料夾就把既有的（含重複的）拿掉再放到最前面，不會重複；
+/// 已經只有一個而且就在最前面，不用改，回傳 `None`。
+pub fn terminal_path(current: Option<&std::ffi::OsStr>, dir: &Path) -> Option<std::ffi::OsString> {
+    let current = current.unwrap_or_default();
+    let key = |p: &Path| -> String {
+        let text = p.to_string_lossy();
+        #[cfg(windows)]
+        {
+            normalize_entry(&text)
+        }
+        #[cfg(not(windows))]
+        {
+            text.trim_end_matches('/').to_owned()
+        }
+    };
+    let wanted = key(dir);
+    let entries: Vec<PathBuf> = std::env::split_paths(current)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    let same = entries.iter().filter(|p| key(p) == wanted).count();
+    if same == 1 && key(&entries[0]) == wanted {
+        return None;
+    }
+    std::env::join_paths(
+        std::iter::once(dir.to_path_buf()).chain(entries.into_iter().filter(|p| key(p) != wanted)),
+    )
+    .ok()
+}
+
 // ───────── PATH 字串的處理（純函式，各平台都能測）─────────
 
 /// 展開 `%NAME%`（找不到的變數原樣保留），讓登錄裡的 `%USERPROFILE%\bin` 能和實際路徑比較。
@@ -335,6 +384,39 @@ pub fn apply(on: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_path_puts_the_folder_first_and_never_duplicates_it() {
+        use std::ffi::OsString;
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        let dir = if cfg!(windows) {
+            PathBuf::from(r"C:\Tools\FEditor")
+        } else {
+            PathBuf::from("/opt/feditor/bin")
+        };
+        let d = dir.to_string_lossy().into_owned();
+        let other = if cfg!(windows) { r"C:\Windows" } else { "/usr/bin" };
+        let cur = OsString::from(format!("{other}{sep}{other}2"));
+        let new = terminal_path(Some(&cur), &dir).unwrap();
+        assert_eq!(new.to_string_lossy(), format!("{d}{sep}{other}{sep}{other}2"));
+        assert_eq!(terminal_path(None, &dir).unwrap().to_string_lossy(), d);
+        // 已經只有一個而且在最前面：不用改
+        let first = OsString::from(format!("{d}{sep}{other}"));
+        assert_eq!(terminal_path(Some(&first), &dir), None);
+        // 已經有但不在最前面（含結尾斜線的寫法、重複出現）：移到最前面，且只剩一個
+        let slash = if cfg!(windows) { '\\' } else { '/' };
+        for existing in [
+            format!("{other}{sep}{d}"),
+            format!("{other}{sep}{d}{slash}"),
+            format!("{other}{sep}{d}{sep}{other}2{sep}{d}"),
+            format!("{d}{sep}{other}{sep}{d}"),
+        ] {
+            let moved = terminal_path(Some(OsString::from(&existing).as_os_str()), &dir).unwrap();
+            let moved = moved.to_string_lossy().into_owned();
+            assert!(moved.starts_with(&format!("{d}{sep}{other}")), "{existing} -> {moved}");
+            assert_eq!(moved.matches(&d).count(), 1, "{existing} -> {moved}");
+        }
+    }
 
     #[test]
     fn path_is_only_added_when_missing_and_comparison_ignores_case_slashes_and_variables() {

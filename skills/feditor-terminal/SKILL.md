@@ -2,7 +2,7 @@
 name: feditor-terminal
 description: Control the terminals inside a running FEditor window with the `feditor terminal` CLI — list terminals, open a new one, type text or keys into another terminal (for example another coding agent), reply to a terminal that messaged you, and (experimental) message terminals of a FEditor on another machine in the LAN after pairing. Use when the user asks you to run something in, send something to, or talk to another FEditor terminal (on this machine or another one), or when your input starts with "[from NAME #ID to NAME #ID]" or "[from MACHINE@ADDRESS to NAME #ID]".
 metadata:
-  version: "0.25.3"
+  version: "0.25.4"
 ---
 
 # FEditor terminal control
@@ -13,7 +13,7 @@ FEditor is a text editor with built-in terminals. The `feditor terminal` command
 Check it is available: `feditor --version`. If the command is missing, tell the user to turn on
 *Settings → Interface → Terminal command → Add feditor command*.
 
-This skill is version 0.25.3 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
+This skill is version 0.25.4 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
 here does not work as described, run `feditor skill show feditor-terminal` to read the skill that matches the installed FEditor.
 
 ## Commands
@@ -203,7 +203,7 @@ Whether a prefix is added is decided by the sender's `--from` alone; the receivi
 - `$FEDITOR_TERMINAL` can be stale inside agents that run commands through a background daemon (Codex does:
   commands inherit the environment of whoever started the daemon, which may be another terminal), so `--from` may
   name the wrong sender. FEditor's PowerShell terminals fix this for a `codex` started there (a `codex` function adds
-  `-c shell_environment_policy.set.FEDITOR_TERMINAL=…`), but cmd, bash and zsh get no such help, and a Codex that was
+  `--no-daemon`, so Codex runs commands with that terminal's own environment), but cmd, bash and zsh get no such help, and a Codex that was
   already running keeps the old value.
   Once a message has told you who you are (`to ... #5`), always reply with `--as id:5`. Before you have
   heard from anyone, `--from` is only as reliable as `$FEDITOR_TERMINAL`: if it differs from the terminal you were

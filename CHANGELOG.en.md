@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.25.4] - 2026-12-16
+
+### Added
+- **FEditor's built-in terminals find the `feditor` command out of the box**: when a terminal opens, the folder holding the `feditor` command is put at the very front of that terminal's `PATH`, so `feditor terminal ...` works there without ticking "Add the feditor command". If the same folder is already in `PATH` (for example because it is ticked), the existing entry is moved to the front and never duplicated; only that terminal is affected and your system or user `PATH` is untouched. On macOS and Linux the same background-start script is placed in FEditor's settings folder, leaving `~/.local/bin` alone.
+
+### Changed
+- **The PowerShell `codex` function now adds `--no-daemon`**: by default Codex lets all windows share one background daemon, and the commands inside inherit the environment the daemon had when it started, so `FEDITOR_TERMINAL` and `PATH` can belong to another terminal. With the embedded server the commands inherit this terminal's own environment. The previous `-c shell_environment_policy.set…` was found to switch Codex to the embedded server as well (any `-c` that affects configuration rules the daemon out), so the old way never kept the shared daemon; `--no-daemon` states the intent and does not rely on that internal detail. Nothing is added when you already pass `--no-daemon` or use `--remote`. The cost is that a Codex started from a FEditor terminal does not share the daemon, so windows cannot see each other's sessions. A Codex that is already running must be restarted. Investigation and verification: [Codex and environment variables](docs/codex-daemon-env.en.md).
+
 ## [0.25.3] - 2026-12-15
 
 ### Added

@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.25.4] - 2026-12-16
+
+### 新增
+- **FEditor 內建的終端機直接找得到 `feditor` 指令**：開終端機時，自動把 `feditor` 指令所在的資料夾放到該終端機 `PATH` 的最前面，裡面輸入 `feditor terminal ...` 不必先勾「加入 feditor 指令」。`PATH` 裡已經有同一個資料夾（例如已勾選）時，把既有的移到最前面，不會重複；只影響該終端機，不動系統或使用者的 `PATH`。macOS、Linux 會在 FEditor 的設定資料夾放一支同樣的背景啟動腳本，不碰 `~/.local/bin`。
+
+### 變更
+- **PowerShell 的 `codex` 函式改成加 `--no-daemon`**：Codex 預設讓所有視窗共用一個背景 daemon，裡面執行的指令繼承 daemon 啟動時的環境，`FEDITOR_TERMINAL` 與 `PATH` 可能是別的終端機的。改用內嵌伺服器後，指令繼承的就是這個終端機自己的環境。原本的 `-c shell_environment_policy.set…` 實測也會讓 Codex 改用內嵌（任何會影響設定的 `-c` 都會排除 daemon），所以舊做法本來就沒有保留共用 daemon；改成 `--no-daemon` 意圖明確、不依賴這個內部行為。已經帶了 `--no-daemon` 或用 `--remote` 時不重複加。代價是從 FEditor 終端機啟動的 Codex 不共用 daemon，不同視窗看不到彼此的 session。已經在跑的 Codex 要重新啟動。調查與驗證見 [Codex 與環境變數](docs/codex-daemon-env.md)。
+
 ## [0.25.3] - 2026-12-15
 
 ### 新增

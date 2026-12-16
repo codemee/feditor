@@ -203,12 +203,11 @@ pub fn parse_cwd_title(title: &str) -> Option<PathBuf> {
 ///
 /// 1. 包住原本的 `prompt`（保留使用者的設定，例如 oh-my-posh），每次顯示提示字元就用標題序列回報目前資料夾。
 ///    原本的 `prompt` 一定是第一個敘述，才不會動到它讀的 `$?`。
-/// 2. 定義 `codex` 函式：呼叫真正的 `codex` 時，用 `-c shell_environment_policy.set.…` 把這個終端機的
-///    `FEDITOR_TERMINAL`、`FEDITOR_INSTANCE` 交給 Codex。
-///    Codex 預設讓所有視窗共用一個背景 daemon，指令繼承的是 daemon 啟動那一刻的環境變數（可能是別的終端機的），
-///    而 `-c` 的設定是每個 thread 各自帶給 daemon 的，所以這樣才不會弄錯。細節見 `docs/codex-daemon-env.md`。
-///    - 值要寫成 TOML 字串（`'3'`）：寫成 `=3` 會被當成整數，Codex 載入設定時會報錯。
-///    - 只接受英數、`-`、`_` 的值（編號與執行個體名稱本來就是），免得奇怪的值弄壞命令列。
+/// 2. 定義 `codex` 函式：呼叫真正的 `codex` 時加上 `--no-daemon`，讓 Codex 用內嵌伺服器。
+///    Codex 預設讓所有視窗共用一個背景 daemon，指令繼承的是 daemon 啟動那一刻的環境（可能是別的終端機的，
+///    `FEDITOR_TERMINAL`、`FEDITOR_INSTANCE`、`PATH` 都會錯）；內嵌時繼承的就是這個終端機自己的環境，不必逐項注入。
+///    細節見 `docs/codex-daemon-env.md`。
+///    - 使用者自己已經帶了 `--no-daemon`、或用 `--remote` 連遠端（兩者互斥）就不再加。
 ///    - 使用者自己已經有叫 `codex` 的函式或別名就不動它。
 const POWERSHELL_CWD_SCRIPT: &str = "\
 $global:__feditor_prompt = $function:prompt
@@ -228,12 +227,8 @@ if (-not (Get-Command codex -CommandType Function, Alias -ErrorAction SilentlyCo
             return
         }
         $extra = @()
-        foreach ($n in 'FEDITOR_TERMINAL', 'FEDITOR_INSTANCE') {
-            $v = [Environment]::GetEnvironmentVariable($n)
-            if ($v -and $v -match '^[A-Za-z0-9_-]+$') {
-                $extra += '-c'
-                $extra += ('shell_environment_policy.set.{0}=''{1}''' -f $n, $v)
-            }
+        if (-not ($args | Where-Object { $_ -eq '--no-daemon' -or $_ -eq '--remote' -or $_ -like '--remote=*' })) {
+            $extra += '--no-daemon'
         }
         & $real.Source @extra @args
     }
@@ -2417,12 +2412,11 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// 真的開 PowerShell 7 與 Windows PowerShell 5.1（有裝的才測）：`codex` 函式要把這個終端機的編號與執行個體
-    /// 用 `-c shell_environment_policy.set.…='值'` 帶給 Codex；沒有這些環境變數、值不合格、或使用者自己有
-    /// `codex` 函式時，不能亂加。5.1 傳給外部程式的參數會吃掉雙引號，所以值只能用單引號。
+    /// 真的開 PowerShell 7 與 Windows PowerShell 5.1（有裝的才測）：`codex` 函式要加上 `--no-daemon`（內嵌伺服器，
+    /// 指令才會繼承這個終端機自己的環境）；使用者已經帶了 `--no-daemon`、用 `--remote`、或自己有 `codex` 函式時，不能亂加。
     #[cfg(windows)]
     #[test]
-    fn the_codex_function_passes_this_terminals_identity_to_codex() {
+    fn the_codex_function_runs_codex_without_the_shared_daemon() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("codex.cmd"), "@echo ARGS: %*\r\n").unwrap();
         // 兩種 PowerShell 都沒裝的機器上沒東西可測
@@ -2430,28 +2424,36 @@ mod tests {
             if !exists_in_path(exe) {
                 continue;
             }
-            let run = |before: &str, env: &[(&str, &str)]| {
-                run_codex_function(exe, before, "codex resume --last", env, dir.path())
+            let run = |before: &str, call: &str| {
+                run_codex_function(exe, before, call, &[], dir.path())
             };
-            let both = [("FEDITOR_TERMINAL", "7"), ("FEDITOR_INSTANCE", "main")];
             assert_eq!(
-                run("", &both).trim(),
-                "ARGS: -c shell_environment_policy.set.FEDITOR_TERMINAL='7' \
-                 -c shell_environment_policy.set.FEDITOR_INSTANCE='main' resume --last",
-                "{exe}：兩個變數都要帶，使用者的參數接在後面"
+                run("", "codex resume --last").trim(),
+                "ARGS: --no-daemon resume --last",
+                "{exe}：加在最前面，使用者的參數接在後面"
             );
             assert_eq!(
-                run("", &[]).trim(),
-                "ARGS: resume --last",
-                "{exe}：不在 FEditor 的終端機裡就照原樣"
+                run("", "codex exec hi").trim(),
+                "ARGS: --no-daemon exec hi",
+                "{exe}：子命令也一樣"
             );
             assert_eq!(
-                run("", &[("FEDITOR_TERMINAL", "7 & calc")]).trim(),
-                "ARGS: resume --last",
-                "{exe}：不合格的值不能放進命令列"
+                run("", "codex --no-daemon resume").trim(),
+                "ARGS: --no-daemon resume",
+                "{exe}：使用者已經帶了就不重複"
             );
             assert_eq!(
-                run("function codex { 'mine' }", &both).trim(),
+                run("", "codex --remote ws://x resume").trim(),
+                "ARGS: --remote ws://x resume",
+                "{exe}：--remote 與 --no-daemon 互斥，不加"
+            );
+            assert_eq!(
+                run("", "codex --remote=ws://x").trim(),
+                "ARGS: --remote=ws://x",
+                "{exe}：--remote=值 的寫法也一樣"
+            );
+            assert_eq!(
+                run("function codex { 'mine' }", "codex").trim(),
                 "mine",
                 "{exe}：使用者自己的 codex 函式優先"
             );
