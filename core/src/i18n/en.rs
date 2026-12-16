@@ -118,8 +118,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ),
     ("搜尋", "Search"),
     (
-        "拖曳標題，可以把搜尋面板移到視窗的另一個邊緣",
-        "Drag the title to move the search panel to another edge of the window",
+        "拖曳，可以把搜尋面板移到視窗的另一個邊緣",
+        "Drag to move the search panel to another edge of the window",
     ),
     ("筆數", "Hits"),
     ("檔案", "Files"),
