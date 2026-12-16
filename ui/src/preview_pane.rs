@@ -49,6 +49,24 @@ pub struct PreviewPane {
     sync_state: crate::scroll_sync::SyncState,
 }
 
+impl PreviewPane {
+    /// 測試用：預覽目前的捲動位置，以及它換算成原文的第幾行（帶小數）；還沒有可以同步的 Markdown 預覽就是 `None`。
+    #[cfg(test)]
+    pub(crate) fn synced_line(&self, total_lines: usize) -> Option<(f32, f32)> {
+        let Some(Rendered::Markdown(_, lines)) = self.shown.as_ref().map(|s| &s.rendered) else {
+            return None;
+        };
+        let tops = &self.sync.tops;
+        if lines.is_empty() || tops.len() != lines.len() + 1 {
+            return None;
+        }
+        Some((
+            self.sync.offset,
+            crate::scroll_sync::line_at_offset(lines, tops, total_lines, self.sync.offset),
+        ))
+    }
+}
+
 /// 預覽窗格的鍵盤瀏覽。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PreviewNav {
@@ -427,7 +445,11 @@ impl App {
         let fill = ui.visuals().extreme_bg_color;
         ui.painter()
             .rect_filled(body, egui::CornerRadius::same(4), fill);
-        let content = body.shrink(8.0);
+        // 右邊不留邊：預覽的捲軸要貼著卡片的右邊（和編輯窗格一樣），文字自己留右邊的空
+        let content = egui::Rect::from_min_max(
+            body.min + egui::vec2(8.0, 8.0),
+            egui::pos2(body.max.x, body.max.y - 8.0),
+        );
         let font_size = self.settings.preview_font_size;
         ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
             ui.set_clip_rect(content.intersect(ui.clip_rect()));
@@ -482,6 +504,19 @@ impl App {
                     if editor_request.is_some() {
                         self.editor.scroll_line_request = editor_request;
                     }
+                    // 搜尋面板開著而且有搜尋字串：預覽裡符合的字也標上底色
+                    let search = (self.folder.open && !self.find.query.is_empty())
+                        .then_some((self.find.query.as_str(), self.find.opts));
+                    let target = search.and_then(|(query, opts)| {
+                        let current = self.find.current_chars.as_ref()?;
+                        let Some(preview::Rendered::Markdown(_, lines)) =
+                            self.previews.get(&id).and_then(PreviewPane::rendered)
+                        else {
+                            return None;
+                        };
+                        crate::preview_ui::hit_target(&self.doc.buffer, lines, current, query, opts)
+                    });
+                    crate::preview_ui::set_search_highlight(ui.ctx(), search, target);
                     if let Some(rendered) = self.previews.get(&id).and_then(PreviewPane::rendered) {
                         crate::preview_ui::show(ui, rendered, base_dir.as_deref(), id, &mut sync);
                     }

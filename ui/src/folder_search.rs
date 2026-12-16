@@ -77,6 +77,8 @@ pub struct FolderSearch {
     pub split: Option<f32>,
     /// 結果表格上一個畫面佔的範圍（滑鼠點在表格外面就取消表格焦點）。
     pub table_rect: egui::Rect,
+    /// 寬版面時檔案清單佔的範圍（點在它裡面不算點在表格外面）。
+    pub files_rect: egui::Rect,
     /// 結果因為太多而被截斷。
     pub truncated: bool,
     /// 這次搜尋的資料夾（顯示相對路徑用）。
@@ -107,6 +109,7 @@ impl Default for FolderSearch {
             table_focus: false,
             split: None,
             table_rect: egui::Rect::NOTHING,
+            files_rect: egui::Rect::NOTHING,
             truncated: false,
             root: PathBuf::new(),
             text_scope: false,

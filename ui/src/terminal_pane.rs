@@ -224,6 +224,34 @@ fn logical_from(grid: &Grid<Cell>, first: i32) -> (Vec<Glyph>, i32) {
     }
 }
 
+/// 這一格是不是連結的一部分：程式用 OSC 8 標出來的（只算能開的 `http`、`https`、`mailto`），或文字裡的網址。
+fn link_at_cell(grid: &Grid<Cell>, line: i32, col: usize) -> bool {
+    let inside = line >= -(grid.history_size() as i32)
+        && line < grid.screen_lines() as i32
+        && col < grid.columns();
+    if !inside {
+        return false;
+    }
+    if grid[Line(line)][Column(col)]
+        .hyperlink()
+        .is_some_and(|h| terminal_text::openable_link(h.uri()))
+    {
+        return true;
+    }
+    let glyphs = logical_containing(grid, line);
+    glyphs
+        .iter()
+        .position(|g| g.line == line && col >= g.col && col < g.col + g.width())
+        .and_then(|i| terminal_text::url_at(&glyphs, i))
+        .is_some()
+}
+
+/// 滑鼠事件要不要送給程式：程式開了滑鼠回報才送；按住 Shift 照一般終端機的做法取消回報；
+/// 按住 Ctrl 而且滑鼠正指著連結時，點擊歸 FEditor（開網址）。
+fn mouse_goes_to_program(mouse_mode: bool, shift: bool, ctrl_over_link: bool) -> bool {
+    mouse_mode && !shift && !ctrl_over_link
+}
+
 /// 包含第 `line` 列的邏輯行（先沿著折行往上找到開頭）。
 fn logical_containing(grid: &Grid<Cell>, line: i32) -> Vec<Glyph> {
     let top = grid.topmost_line().0;
@@ -1540,7 +1568,28 @@ pub(crate) fn draw_body(
     }
     let mode = term.mode();
     // 程式要求滑鼠回報（vim、htop 這類）時，滑鼠事件送給程式；按住 Shift 則照一般終端機的做法，仍然可以選取文字
-    let report = mode.intersects(TermMode::MOUSE_MODE) && !ctx.input(|i| i.modifiers.shift);
+    // 例外：按住 Ctrl 且滑鼠正指著連結時，點擊歸 FEditor（開網址），不送給程式。Claude Code、Codex 這類介面常開著滑鼠回報，
+    // 不這樣的話 Ctrl＋點擊永遠到不了連結
+    let shift = ctx.input(|i| i.modifiers.shift);
+    let ctrl_over_link = !shift
+        && mode.intersects(TermMode::MOUSE_MODE)
+        && ctx.input(|i| i.modifiers.ctrl || i.modifiers.command)
+        && ctx
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| content.contains(*p))
+            .is_some_and(|pos| {
+                let g = term.term.lock();
+                let grid = g.grid();
+                let col = (((pos.x - content.min.x) / cw).floor().max(0.0) as usize).min(size.cols - 1);
+                let row = (((pos.y - content.min.y) / ch).floor().max(0.0) as i32)
+                    .min(size.lines as i32 - 1);
+                link_at_cell(grid, row - grid.display_offset() as i32, col)
+            });
+    let report = mouse_goes_to_program(
+        mode.intersects(TermMode::MOUSE_MODE),
+        shift,
+        ctrl_over_link,
+    );
     // 拖曳選取時，滑鼠移到畫面上緣之上或下緣之下：自動往那個方向捲動（離邊緣越遠捲越快），選取區跟著延伸。
     // 滑鼠不動也要持續捲，所以要一直要求重畫；一放開滑鼠就停
     if !report
@@ -3583,6 +3632,113 @@ mod tests {
         ] {
             assert!(!terminal_text::openable_link(bad), "{bad}");
         }
+    }
+
+    /// 一般的 shell（沒有程式開滑鼠回報）：按住 Ctrl 點網址，要送出「用瀏覽器開啟」的指令。
+    #[test]
+    fn ctrl_click_on_a_url_in_a_plain_shell_asks_the_browser_to_open_it() {
+        if !cfg!(windows) || !crate::terminal::exists_in_path("pwsh.exe") {
+            return;
+        }
+        use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+        let mut app = crate::App::new(None, crate::settings::Settings::default());
+        let pane = TerminalPane::new(None, 1, "pwsh -NoLogo -NoProfile".to_owned());
+        let id = widget_id(pane.uid);
+        app.doc.terminal = Some(Box::new(pane));
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0));
+        let opts = TerminalOptions::from_settings(&crate::settings::Settings::default());
+        let mut time = 0.0;
+        let mut opened: Vec<String> = Vec::new();
+        let mut frame = |app: &mut crate::App, events: Vec<egui::Event>, _ctrl: bool| {
+            time += 0.016;
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(screen);
+            raw.events = events;
+            raw.time = Some(time);
+            raw.focused = true;
+            let mut output = ctx.run_ui(raw, |ui| {
+                app.terminal_input(ui.ctx());
+                let body = ui.max_rect();
+                if let Some(t) = app.doc.terminal.as_mut() {
+                    draw_body(ui, t, body, &opts);
+                }
+            });
+            output.textures_delta.clear();
+            for c in &output.platform_output.commands {
+                if let egui::OutputCommand::OpenUrl(u) = c {
+                    opened.push(u.url.clone());
+                }
+            }
+        };
+        frame(&mut app, vec![], false);
+        ctx.memory_mut(|m| m.request_focus(id));
+        // 畫面第 10 列放一個網址（用游標定位，shell 的提示字元在最上面，不會蓋到）
+        let row = 9usize;
+        let text = format!("\x1b[{};1Hsee https://github.com/codemee/repdf ok", row + 1);
+        {
+            let t = app.doc.terminal.as_ref().unwrap().term.as_ref().unwrap();
+            let mut parser: Processor<StdSyncHandler> = Processor::new();
+            parser.advance(&mut *t.term.lock(), text.as_bytes());
+        }
+        frame(&mut app, vec![], false);
+        let content = screen.shrink(6.0);
+        let font = crate::fonts::terminal_font(&ctx, opts.font_size);
+        let (cw, ch) = ctx.fonts_mut(|f| {
+            (
+                f.glyph_width(&font, '0').max(1.0),
+                f.row_height(&font).max(1.0),
+            )
+        });
+        let pos = egui::pos2(content.min.x + 12.5 * cw, content.min.y + (row as f32 + 0.5) * ch);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::CTRL,
+        };
+        frame(
+            &mut app,
+            vec![egui::Event::ModifiersChanged(egui::Modifiers::CTRL)],
+            true,
+        );
+        frame(&mut app, vec![egui::Event::PointerMoved(pos)], true);
+        frame(&mut app, vec![button(true)], true);
+        frame(&mut app, vec![button(false)], true);
+        frame(&mut app, vec![], true);
+        assert_eq!(
+            opened,
+            vec!["https://github.com/codemee/repdf".to_owned()],
+            "按住 Ctrl 點網址要送出開啟網址的指令"
+        );
+    }
+
+    /// Ctrl＋點擊連結：程式開了滑鼠回報（Claude Code、Codex 這類介面）時也要由 FEditor 處理；
+    /// 滑鼠不在連結上就照舊送給程式。
+    #[test]
+    fn ctrl_click_on_a_link_belongs_to_feditor_even_when_the_program_reports_the_mouse() {
+        let term = term_with(
+            40,
+            3,
+            "\x1b]8;;https://example.com/a\x07repdf\x1b]8;;\x07 plain see https://github.com/x/y ok\r\n\
+             \x1b]8;;file:///C:/Windows\x07local\x1b]8;;\x07",
+        );
+        let grid = term.grid();
+        assert!(link_at_cell(grid, 0, 0), "OSC 8 連結的第一格");
+        assert!(link_at_cell(grid, 0, 4), "OSC 8 連結的最後一格");
+        assert!(!link_at_cell(grid, 0, 6), "連結後面的一般文字");
+        assert!(link_at_cell(grid, 0, 22), "文字裡的網址");
+        assert!(!link_at_cell(grid, 1, 2), "file: 不是能開的連結");
+        assert!(!link_at_cell(grid, 2, 0), "空白列");
+        assert!(!link_at_cell(grid, 0, 99), "超出欄數");
+        assert!(!link_at_cell(grid, 50, 0), "超出列數");
+        // 沒開滑鼠回報：本來就不送
+        assert!(!mouse_goes_to_program(false, false, false));
+        // 開了滑鼠回報：一般點擊送給程式
+        assert!(mouse_goes_to_program(true, false, false));
+        // Shift 取消回報；Ctrl 指著連結時歸 FEditor
+        assert!(!mouse_goes_to_program(true, true, false));
+        assert!(!mouse_goes_to_program(true, false, true));
     }
 
     #[test]

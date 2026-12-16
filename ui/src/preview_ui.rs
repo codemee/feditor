@@ -9,6 +9,386 @@ use feditor_core::tf;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+// ───────── 搜尋命中的標示 ─────────
+//
+// 尋找面板開著、而且編輯區有「目前這一筆」時，預覽裡對應的那一處標上底色（和編輯區一樣只標這一筆）。
+// 預覽沒有每個字在原文的位置，所以用「第幾筆」對應：目前這一筆所在的最上層區塊，
+// 是那個區塊裡原文的第 k 筆，就標預覽這個區塊裡看得到的第 k 筆。
+// 原文裡預覽看不到的地方（連結網址、參照式連結的定義、圍欄那一行）先排除再算；HTML 標籤與註解沒排除，
+// 裡面剛好有命中時標的位置會差一筆。跨兩種樣式的命中（`foo**bar**` 搜 `foobar`）也找不到。
+
+/// 一段文字最多找幾處命中（避免病態的搜尋拖慢畫面）。
+const MAX_MATCHES: usize = 5000;
+/// 目前這一筆的底色：半透明的黃，淺色與深色背景上都看得清楚字。
+const HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(110, 85, 0, 110);
+
+/// 目前這一筆：在第幾個最上層區塊、是那個區塊裡的第幾筆（從 0 算）。
+/// 第三個值是 `true` 時，命中在連結的網址裡（預覽看不到網址）：第幾筆改成「第幾個連結」，標整個連結。
+pub type HitTarget = (usize, usize, bool);
+
+struct HighlightQuery {
+    query: String,
+    opts: feditor_core::search::SearchOptions,
+    searcher: Option<std::sync::Arc<feditor_core::search::Searcher>>,
+    target: Option<HitTarget>,
+    /// 目標區塊裡到目前為止看過幾個連結，以及目前這個連結是不是目標。
+    links_seen: std::sync::atomic::AtomicUsize,
+    link_on: std::sync::atomic::AtomicBool,
+    /// 正在畫的區塊就是目標所在的區塊。
+    active: std::sync::atomic::AtomicBool,
+    /// 目標區塊裡到目前為止看過幾筆。
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+fn highlight_id() -> egui::Id {
+    egui::Id::new("preview_search_highlight")
+}
+
+/// 每個畫面在畫預覽之前呼叫：`Some((搜尋字串, 選項))` 是搜尋面板開著，`target` 是目前這一筆（沒有就不標）。
+/// 同一個搜尋條件只編譯一次規則表達式。
+pub fn set_search_highlight(
+    ctx: &egui::Context,
+    search: Option<(&str, feditor_core::search::SearchOptions)>,
+    target: Option<HitTarget>,
+) {
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize}};
+    let id = highlight_id();
+    let Some((query, opts)) = search.filter(|(q, _)| !q.is_empty()) else {
+        ctx.data_mut(|d| d.remove::<Arc<HighlightQuery>>(id));
+        return;
+    };
+    let searcher = ctx
+        .data(|d| d.get_temp::<Arc<HighlightQuery>>(id))
+        .filter(|h| h.query == query && h.opts == opts)
+        .map(|h| h.searcher.clone())
+        .unwrap_or_else(|| feditor_core::search::Searcher::new(query, opts).ok().map(Arc::new));
+    let h = Arc::new(HighlightQuery {
+        query: query.to_owned(),
+        opts,
+        searcher,
+        target,
+        active: AtomicBool::new(false),
+        seen: AtomicUsize::new(0),
+        links_seen: AtomicUsize::new(0),
+        link_on: AtomicBool::new(false),
+    });
+    ctx.data_mut(|d| d.insert_temp(id, h));
+}
+
+/// 開始畫最上層的第 `index` 個區塊。
+fn begin_block(ctx: &egui::Context, index: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if let Some(h) = ctx.data(|d| d.get_temp::<std::sync::Arc<HighlightQuery>>(highlight_id())) {
+        h.active.store(h.target.is_some_and(|t| t.0 == index), Relaxed);
+        h.seen.store(0, Relaxed);
+        h.links_seen.store(0, Relaxed);
+        h.link_on.store(false, Relaxed);
+    }
+}
+
+/// 畫到一段連結文字：`new_run` 是它和前一段不是同一個連結（一個連結裡有粗體等樣式會切成好幾段）。
+/// 回傳這個連結是不是目標（命中在它的網址裡），是的話整個連結都要標。
+fn link_is_target(ui: &egui::Ui, new_run: bool) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(h) = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<HighlightQuery>>(highlight_id()))
+    else {
+        return false;
+    };
+    let (true, Some((_, k, true))) = (h.active.load(Relaxed), h.target) else {
+        return false;
+    };
+    if new_run {
+        h.link_on.store(h.links_seen.fetch_add(1, Relaxed) == k, Relaxed);
+    }
+    h.link_on.load(Relaxed)
+}
+
+/// 測試用：目前這個區塊到現在看過幾筆命中。
+#[cfg(test)]
+pub fn hits_seen(ctx: &egui::Context) -> Option<usize> {
+    ctx.data(|d| d.get_temp::<std::sync::Arc<HighlightQuery>>(highlight_id()))
+        .map(|h| h.seen.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `text` 裡所有命中的位元組範圍（空的命中不算）。
+fn match_ranges(searcher: &feditor_core::search::Searcher, text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while out.len() < MAX_MATCHES && pos <= text.len() {
+        let Some(m) = searcher.find_next(text, pos) else {
+            break;
+        };
+        if m.is_empty() {
+            // 空的命中（例如規則 `a*`）：跳過它所在的那個字
+            let step = text[m.end..].chars().next().map_or(1, char::len_utf8);
+            pos = m.end + step;
+            continue;
+        }
+        pos = m.end;
+        out.push(m);
+    }
+    out
+}
+
+/// 目前這一區塊裡，第幾筆命中是目標（從 0 算）：`text` 是這個區塊的原文，`before` 是目前這一筆的起點（位元組）。
+pub fn hit_index_in(searcher: &feditor_core::search::Searcher, text: &str, before: usize) -> usize {
+    match_ranges(searcher, text).iter().take_while(|m| m.start < before).count()
+}
+
+/// 算出目前這一筆在預覽裡的位置。`lines` 是每個最上層區塊在原文的起始行（從 0 算）；
+/// `current` 是編輯區目前這一筆（字元範圍）；沒有可對應的區塊（外掛轉出的預覽）回傳 `None`。
+pub fn hit_target(
+    buffer: &feditor_core::Buffer,
+    lines: &[usize],
+    current: &std::ops::Range<usize>,
+    query: &str,
+    opts: feditor_core::search::SearchOptions,
+) -> Option<HitTarget> {
+    if lines.is_empty() || current.start >= buffer.len_chars().max(1) {
+        return None;
+    }
+    // 目前這一筆在第幾行：最後一個起點 <= 它的行
+    let (mut lo, mut hi) = (0usize, buffer.line_count());
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if buffer.line_start(mid) <= current.start {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let block = lines.partition_point(|&l| l <= lo).checked_sub(1)?;
+    let from = buffer.line_start(lines[block].min(buffer.line_count().saturating_sub(1)));
+    let to = lines
+        .get(block + 1)
+        .map_or(buffer.len_chars(), |&l| buffer.line_start(l.min(buffer.line_count())));
+    if current.start < from || current.start > to.max(from) {
+        return None;
+    }
+    let text = buffer.slice(from..to.max(from));
+    let searcher = feditor_core::search::Searcher::new(query, opts).ok()?;
+    let at = text.char_indices().nth(current.start - from).map_or(text.len(), |(b, _)| b);
+    // 只算預覽看得到的字：網址之類在預覽裡沒有，不能算一筆
+    let (flags, dests) = visible_flags(&text);
+    if flags.get(at) == Some(&false) {
+        // 命中在連結的網址裡：預覽看不到網址，改標整個連結（圖片的網址沒有對應的文字，不標）
+        let links = dests.iter().filter(|d| !d.2);
+        let n = links.clone().position(|d| d.0 <= at && at < d.1)?;
+        return Some((block, n, true));
+    }
+    let (visible, before) = visible_text(&text, &flags, at);
+    Some((block, hit_index_in(&searcher, &visible, before), false))
+}
+
+/// 原文裡預覽看不到的位元組（連結網址、參照式連結的定義、圍欄那一行）標成 `false`。
+/// 另外回傳每個 `](網址)` 的範圍，以及它是不是圖片（`![](…)`）。
+fn visible_flags(text: &str) -> (Vec<bool>, Vec<(usize, usize, bool)>) {
+    let mut flags = vec![true; text.len()];
+    let mut dests = Vec::new();
+    let mut fence: Option<u8> = None;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        let marker = trimmed.bytes().next().filter(|b| matches!(b, b'`' | b'~'));
+        let is_fence = marker.is_some_and(|m| trimmed.bytes().take_while(|&b| b == m).count() >= 3);
+        match (fence, marker) {
+            (Some(open), Some(m)) if is_fence && open == m => {
+                fence = None;
+                flags[start..offset].fill(false);
+                continue;
+            }
+            (Some(_), _) => continue, // 程式碼區塊裡的字都看得到
+            (None, Some(m)) if is_fence => {
+                fence = Some(m);
+                flags[start..offset].fill(false);
+                continue;
+            }
+            _ => {}
+        }
+        if trimmed.starts_with('[') && trimmed.contains("]:") {
+            flags[start..offset].fill(false); // `[名稱]: 網址`
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        let mut brackets: Vec<bool> = Vec::new(); // 每個還沒關的 `[` 前面是不是 `!`
+        while i < bytes.len() {
+            match bytes[i] {
+                b'[' => {
+                    brackets.push(i > 0 && bytes[i - 1] == b'!');
+                    i += 1;
+                }
+                b']' if bytes.get(i + 1) != Some(&b'(') => {
+                    brackets.pop();
+                    i += 1;
+                }
+                b'`' => {
+                    // 行內程式碼：裡面的 `](` 是字，跳過整段
+                    let n = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                    let mut j = i + n;
+                    let mut closed = None;
+                    while j < bytes.len() {
+                        if bytes[j] == b'`' {
+                            let m = bytes[j..].iter().take_while(|&&b| b == b'`').count();
+                            if m == n {
+                                closed = Some(j + m);
+                                break;
+                            }
+                            j += m;
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    i = closed.unwrap_or(i + n);
+                }
+                b']' if bytes.get(i + 1) == Some(&b'(') => {
+                    // `](網址 "標題")`：括號可以巢狀一層
+                    let mut depth = 0;
+                    let mut end = None;
+                    for (k, &b) in bytes.iter().enumerate().skip(i + 1) {
+                        match b {
+                            b'(' => depth += 1,
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = Some(k + 1);
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    match end {
+                        Some(e) => {
+                            flags[start + i..start + e].fill(false);
+                            dests.push((start + i, start + e, brackets.pop().unwrap_or(false)));
+                            i = e;
+                        }
+                        None => i += 1,
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    (flags, dests)
+}
+
+/// 原文裡預覽看得到的部分（看不到的地方換成一個分隔字元，命中不會跨過去），
+/// 以及原文位元組位置 `at`（必須是看得到的）在這份文字裡的位置。
+fn visible_text(text: &str, flags: &[bool], at: usize) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut mapped = None;
+    let mut hidden = false;
+    for (i, c) in text.char_indices() {
+        if i == at {
+            mapped = Some(out.len() + usize::from(hidden));
+        }
+        if flags[i] {
+            if hidden {
+                out.push('\u{1}');
+                hidden = false;
+            }
+            out.push(c);
+        } else {
+            hidden = true;
+        }
+    }
+    let mapped = mapped.unwrap_or(out.len());
+    (out, mapped)
+}
+
+/// 這一段文字裡，目前這一筆的位元組範圍（不是目標、或沒在標示就是空的）。
+/// 不管是不是目標，都會把這段裡的命中算進「看過幾筆」，所以每一段可見的文字都要呼叫一次，順序和原文一樣。
+fn take_hits(ui: &egui::Ui, text: &str) -> Vec<std::ops::Range<usize>> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(h) = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<HighlightQuery>>(highlight_id()))
+    else {
+        return Vec::new();
+    };
+    let (Some(searcher), true, Some((_, k, false))) = (&h.searcher, h.active.load(Relaxed), h.target) else {
+        return Vec::new();
+    };
+    let found = match_ranges(searcher, text);
+    let first = h.seen.fetch_add(found.len(), Relaxed);
+    found
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| first + i == k)
+        .map(|(_, r)| r)
+        .collect()
+}
+/// 依命中的範圍把 `text` 切成一段一段：`(文字, 是不是命中)`，接起來等於原文。
+fn split_by_ranges<'a>(text: &'a str, ranges: &[std::ops::Range<usize>]) -> Vec<(&'a str, bool)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for r in ranges {
+        if r.start > at {
+            out.push((&text[at..r.start], false));
+        }
+        out.push((&text[r.start..r.end], true));
+        at = r.end;
+    }
+    if at < text.len() {
+        out.push((&text[at..], false));
+    }
+    out
+}
+
+/// 位元組範圍換成字元範圍（排好的文字是用字元算位置的）。
+fn to_char_ranges(text: &str, ranges: &[std::ops::Range<usize>]) -> Vec<std::ops::Range<usize>> {
+    ranges
+        .iter()
+        .map(|r| {
+            let a = text[..r.start].chars().count();
+            a..a + text[r.start..r.end].chars().count()
+        })
+        .collect()
+}
+
+/// 在排好的文字（`galley`，左上角在 `origin`）裡替命中的字畫底色：每一列一塊，連續的字併成一塊。
+/// 要在畫文字之前呼叫，底色才會在字的後面。
+fn paint_highlights(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    galley: &egui::Galley,
+    char_ranges: &[std::ops::Range<usize>],
+) {
+    if char_ranges.is_empty() {
+        return;
+    }
+    let mut base = 0usize;
+    for row in &galley.rows {
+        let band = row.rect();
+        let mut run: Option<(f32, f32)> = None;
+        let mut flush = |run: &mut Option<(f32, f32)>| {
+            if let Some((x0, x1)) = run.take() {
+                let rect = egui::Rect::from_min_max(
+                    egui::pos2(origin.x + x0, origin.y + band.min.y),
+                    egui::pos2(origin.x + x1, origin.y + band.max.y),
+                );
+                painter.rect_filled(rect, 2.0, HIGHLIGHT);
+            }
+        };
+        for (i, g) in row.glyphs.iter().enumerate() {
+            let hit = char_ranges.iter().any(|r| r.contains(&(base + i)));
+            if hit {
+                let (x0, x1) = (row.pos.x + g.pos.x, row.pos.x + g.max_x());
+                match run.as_mut() {
+                    Some(r) => r.1 = x1,
+                    None => run = Some((x0, x1)),
+                }
+            } else {
+                flush(&mut run);
+            }
+        }
+        flush(&mut run);
+        base += row.glyphs.len() + usize::from(row.ends_with_newline);
+    }
+}
+
 /// 樹裡一個陣列或物件最多展開幾個子項（其餘只顯示「還有 N 項」）。
 const TREE_LIMIT: usize = 300;
 /// 圖片檔太大就不顯示。
@@ -53,6 +433,8 @@ pub fn show(
                 ui.ctx().data_mut(|d| d.insert_temp(heading_anchors_id(), HeadingAnchors(Vec::new())));
                 ui.ctx().data_mut(|d| d.insert_temp(content_top_id(), origin));
                 ui.add_space(4.0);
+                // 捲軸貼著窗格右邊，文字自己留右邊的空
+                ui.set_max_width((ui.available_width() - 8.0).max(0.0));
                 markdown(ui, blocks, base_dir, 0, Some((&mut tops, origin)));
                 tops.push(ui.cursor().top() - origin); // 最後一個：整份內容的高度
             });
@@ -115,6 +497,9 @@ fn markdown(
         if let Some((tops, origin)) = tops.as_mut() {
             tops.push(ui.cursor().top() - *origin);
         }
+        if depth == 0 {
+            begin_block(ui.ctx(), i);
+        }
         match block {
             Block::Heading(level, spans) => {
                 let scale = [1.9, 1.6, 1.35, 1.2, 1.05, 1.0][usize::from(level.clamp(&1, &6) - 1)];
@@ -135,6 +520,7 @@ fn markdown(
             }
             Block::Code { lang, text } if is_diagram(lang) => match crate::mermaid::render(ui.ctx(), &diagram_source(lang, text), ui.available_width(), diagram_scale(ui, lang), crate::mermaid::Look::from_visuals(ui.visuals())) {
                 crate::mermaid::Drawn::Ready(diagram) => {
+                    take_hits(ui, text); // 圖裡的字標不了，只算筆數
                     // 圖已經依這個寬度取樣成整數像素；貼在整數像素的位置，才不會被重新取樣而變糊
                     let (rect, response) = ui.allocate_exact_size(diagram.size, egui::Sense::click());
                     let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
@@ -148,6 +534,7 @@ fn markdown(
                     ui.add_space(6.0);
                 }
                 crate::mermaid::Drawn::Busy(stale) => {
+                    take_hits(ui, text);
                     // 還在背景畫：有之前的版本就先拿來頂著（縮到放得下），沒有就留一小塊空間寫「正在繪圖」
                     match stale {
                         Some(old) => {
@@ -228,7 +615,13 @@ fn markdown(
                 md_table(ui, header, rows, depth, i, base_dir);
                 ui.add_space(14.0);
             }
-            Block::FrontMatter(fields) => front_matter(ui, fields),
+            Block::FrontMatter(fields) => {
+                for (key, value) in fields {
+                    take_hits(ui, key);
+                    take_hits(ui, value);
+                }
+                front_matter(ui, fields)
+            }
             Block::Math(tex) => display_math(ui, tex, i),
             Block::Rule => {
                 ui.add_space(4.0);
@@ -280,24 +673,30 @@ fn inline(
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        for s in spans {
+        for (si, s) in spans.iter().enumerate() {
             if s.math {
                 inline_math(ui, &s.text, size, line_height);
                 continue;
             }
-            let mut rich = RichText::new(&s.text).line_height(Some(line_height));
-            if let Some(size) = size {
-                rich = rich.size(size);
-            }
-            if bold || s.bold {
-                rich = rich.strong();
-            }
-            if s.italic {
-                rich = rich.italics();
-            }
-            if s.strike {
-                rich = rich.strikethrough();
-            }
+            // 一段文字的樣式（命中標示時一段會切成好幾塊，每塊都要同樣的樣式）
+            let styled = |text: &str| {
+                let mut rich = RichText::new(text).line_height(Some(line_height));
+                if let Some(size) = size {
+                    rich = rich.size(size);
+                }
+                if bold || s.bold {
+                    rich = rich.strong();
+                }
+                if s.italic {
+                    rich = rich.italics();
+                }
+                if s.strike {
+                    rich = rich.strikethrough();
+                }
+                rich
+            };
+            let mut rich = styled(&s.text);
+            let hits = take_hits(ui, &s.text);
             let mut chip_h = 0.0;
             let mut marker_lh = 0.0;
             if s.code {
@@ -319,9 +718,15 @@ fn inline(
                 key_cap(ui, &s.text);
                 continue;
             }
+            let mut char_hits = to_char_ranges(&s.text, &hits);
             match &s.link {
                 Some(url) => {
-                    let link = link_label(ui, rich);
+                    // 命中在這個連結的網址裡：整個連結都標
+                    let prev = si.checked_sub(1).and_then(|p| spans[p].link.as_deref());
+                    if link_is_target(ui, prev != Some(url.as_str())) {
+                        char_hits = vec![0..s.text.chars().count()];
+                    }
+                    let link = link_label(ui, rich, &char_hits);
                     handle_link(ui, link, url, base_dir);
                 }
                 None if s.code => {
@@ -332,9 +737,17 @@ fn inline(
                     if ui.is_rect_visible(response.rect) {
                         // 一列一列畫（換行時前一列可能是空的，不能直接用整個標籤的範圍）
                         paint_chips(ui.painter(), pos, &galley, marker_lh, chip_h, fill);
+                        paint_highlights(ui.painter(), pos, &galley, &char_hits);
                         ui.painter().galley(pos, galley, color);
                     }
                     ui.add_space(CHIP_PAD_X);
+                }
+                None if !hits.is_empty() => {
+                    // 命中的字加底色：切成一塊一塊，接在一起照樣自動換行
+                    for (piece, hit) in split_by_ranges(&s.text, &hits) {
+                        let piece = styled(piece);
+                        ui.label(if hit { piece.background_color(HIGHLIGHT) } else { piece });
+                    }
                 }
                 None => {
                     ui.label(rich);
@@ -346,12 +759,17 @@ fn inline(
 
 /// 畫一段連結文字（連結色加底線，可點）。底線自己畫：egui 的底線跟著每個字的字型基線走，
 /// 中英文夾雜時（英文與備用的中文字型基線不同）底線會高低不齊，這裡每一列統一用同一個高度。
-fn link_label(ui: &mut egui::Ui, rich: RichText) -> egui::Response {
+fn link_label(
+    ui: &mut egui::Ui,
+    rich: RichText,
+    hits: &[std::ops::Range<usize>],
+) -> egui::Response {
     let color = ui.visuals().hyperlink_color;
     let (pos, galley, response) = egui::Label::new(rich.color(color))
         .sense(egui::Sense::click())
         .layout_in_ui(ui);
     if ui.is_rect_visible(response.rect) {
+        paint_highlights(ui.painter(), pos, &galley, hits);
         let stroke = egui::Stroke::new(1.0, color);
         for row in &galley.rows {
             let (Some(first), Some(last)) = (row.glyphs.first(), row.glyphs.last()) else {
@@ -433,12 +851,17 @@ const DISPLAY_MATH_SCALE: f32 = 1.2;
 fn display_math(ui: &mut egui::Ui, tex: &str, index: usize) {
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
     let color = ui.visuals().text_color();
+    // 公式是一張圖，標不到字：命中的是這個公式，就把整個公式墊上底色
     match crate::math::render(ui.ctx(), tex, true, body * DISPLAY_MATH_SCALE, color) {
         Ok(image) => {
+            let hit = !take_hits(ui, tex).is_empty();
             ui.add_space(4.0);
             let draw = |ui: &mut egui::Ui| {
                 let (rect, response) = ui.allocate_exact_size(image.size, egui::Sense::click());
                 let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
+                if hit {
+                    ui.painter().rect_filled(rect.expand(2.0), 3.0, HIGHLIGHT);
+                }
                 paint_math(ui.painter(), &image, rect);
                 math_menu(ui, rect, &response, tex, true);
             };
@@ -508,9 +931,11 @@ fn inline_math(ui: &mut egui::Ui, tex: &str, size: Option<f32>, line_height: f32
             // 畫不出來：照原文顯示（紅字），滑過去看原因
             let shown = ui.label(RichText::new(format!("${tex}$")).color(ui.visuals().error_fg_color));
             shown.on_hover_text(message.to_string());
+            take_hits(ui, tex);
             return;
         }
     };
+    let hit = !take_hits(ui, tex).is_empty();
     ui.add_space(2.0);
     // 項目的高度就是行高：和旁邊的字一樣高，排版時才會上緣對齊，基線位置因此是已知的
     let (rect, response) = ui.allocate_exact_size(
@@ -523,6 +948,9 @@ fn inline_math(ui: &mut egui::Ui, tex: &str, size: Option<f32>, line_height: f32
         egui::Rect::from_min_size(egui::pos2(rect.left(), baseline_y - image.baseline), image.size),
         ui.pixels_per_point(),
     );
+    if hit {
+        ui.painter().rect_filled(image_rect.expand(1.0), 3.0, HIGHLIGHT);
+    }
     paint_math(ui.painter(), &image, image_rect);
     math_menu(ui, image_rect, &response, tex, false);
     ui.add_space(2.0);
@@ -939,6 +1367,26 @@ fn cell_job(ui: &egui::Ui, spans: &[Span], bold: bool, width: f32) -> egui::text
     job
 }
 
+/// 一個儲存格裡目前這一筆的字元範圍（`cell_job` 排出來的整段文字裡的位置；行內公式前後多了兩個 `$`）。
+fn cell_hits(ui: &egui::Ui, spans: &[Span]) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    for (si, s) in spans.iter().enumerate() {
+        let lead = usize::from(s.math);
+        for r in to_char_ranges(&s.text, &take_hits(ui, &s.text)) {
+            out.push(offset + lead + r.start..offset + lead + r.end);
+        }
+        if let Some(url) = &s.link {
+            let prev = si.checked_sub(1).and_then(|p| spans[p].link.as_deref());
+            if link_is_target(ui, prev != Some(url.as_str())) {
+                out.push(offset..offset + s.text.chars().count());
+            }
+        }
+        offset += s.text.chars().count() + 2 * lead;
+    }
+    out
+}
+
 /// Markdown 表格。每一欄的寬度依內容決定（放得下就不換行），整張表放不下才把比較寬的欄按比例縮窄，
 /// 超過的部分換行；再放不下就左右捲動。
 fn md_table(
@@ -1066,6 +1514,7 @@ fn md_table(
                         let body_size = egui::TextStyle::Body.resolve(ui.style()).size;
                         let chip_h = chip_height(&mono_font(ui, 0.9));
                         paint_chips(ui.painter(), top_left, &galley, cell_marker_lh(body_size), chip_h, code_bg);
+                        paint_highlights(ui.painter(), top_left, &galley, &cell_hits(ui, cell));
                         let runs = paint_link_underlines(ui.painter(), top_left, &galley, ui.visuals().hyperlink_color, cell);
                         for (k, (rect, span)) in runs.into_iter().enumerate() {
                             if let Some(url) = &cell[span].link {
@@ -1570,16 +2019,27 @@ fn code_block(ui: &mut egui::Ui, lang: &str, text: &str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let mono = mono_font(ui, 0.9);
+            let plain = ui.visuals().text_color();
+            let hits = to_char_ranges(text, &take_hits(ui, text));
+            // 有要標的才自己畫（要先畫底色）；平常用標籤，才選得到字、複製得到
+            let show = |ui: &mut egui::Ui, label: egui::Label| {
+                if hits.is_empty() {
+                    ui.add(label);
+                } else {
+                    let (pos, galley, response) = label.layout_in_ui(ui);
+                    if ui.is_rect_visible(response.rect) {
+                        paint_highlights(ui.painter(), pos, &galley, &hits);
+                        ui.painter().galley(pos, galley, plain);
+                    }
+                }
+            };
             match language {
                 Some(language) => {
                     let colors = crate::theme::syntax_colors(ui.ctx(), ui.visuals().dark_mode);
-                    let plain = ui.visuals().text_color();
                     let job = highlighted_job(language, text, &mono, plain, &colors);
-                    ui.add(egui::Label::new(job));
+                    show(ui, egui::Label::new(job));
                 }
-                None => {
-                    ui.add(egui::Label::new(RichText::new(text).font(mono)));
-                }
+                None => show(ui, egui::Label::new(RichText::new(text).font(mono))),
             }
         });
     ui.add_space(6.0);
@@ -1708,6 +2168,90 @@ fn svg_image(ui: &mut egui::Ui, svg: &str, salt: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feditor_core::search::{SearchOptions, Searcher};
+
+    fn searcher(q: &str, opts: SearchOptions) -> Searcher {
+        Searcher::new(q, opts).unwrap()
+    }
+
+    #[test]
+    fn search_hits_are_found_split_and_converted_to_char_positions() {
+        let s = searcher("repdf", SearchOptions::default());
+        let text = "see [REPDF] and repdf, 再來一個 repdf。";
+        let hits = match_ranges(&s, text);
+        assert_eq!(hits.len(), 3, "不分大小寫");
+        let pieces = split_by_ranges(text, &hits);
+        assert_eq!(pieces.iter().map(|p| p.0).collect::<String>(), text, "接起來等於原文");
+        assert_eq!(
+            pieces.iter().filter(|p| p.1).map(|p| p.0).collect::<Vec<_>>(),
+            ["REPDF", "repdf", "repdf"]
+        );
+        // 中文在前面：字元位置不是位元組位置
+        let chars = to_char_ranges(text, &hits);
+        let all: Vec<char> = text.chars().collect();
+        for r in chars {
+            assert_eq!(
+                all[r].iter().collect::<String>().to_lowercase(),
+                "repdf",
+                "字元範圍對得上"
+            );
+        }
+        // 區分大小寫、完整單字
+        let cs = SearchOptions { case_sensitive: true, ..Default::default() };
+        assert_eq!(match_ranges(&searcher("repdf", cs), text).len(), 2);
+        let ww = SearchOptions { whole_word: true, ..Default::default() };
+        assert_eq!(match_ranges(&searcher("rep", ww), "rep repdf rep"), [0..3, 10..13]);
+        // 空的命中（規則 a*）不算，也不會卡住
+        let re = SearchOptions { regex: true, ..Default::default() };
+        assert_eq!(match_ranges(&searcher("a*", re), "bbabb"), [2..3]);
+        assert!(match_ranges(&searcher("x", SearchOptions::default()), "").is_empty());
+    }
+
+    #[test]
+    fn the_current_hit_is_the_nth_match_inside_its_top_level_block() {
+        use feditor_core::Buffer;
+        let text = "foo\n\nbar foo\nbaz foo\n\nlast foo\n";
+        let buf = Buffer::from_text(text);
+        // 三個區塊：第 0 行、第 2 行、第 5 行開始
+        let lines = [0usize, 2, 5];
+        let opts = SearchOptions::default();
+        let at = |needle: &str, nth: usize| {
+            let start = text.match_indices(needle).nth(nth).unwrap().0;
+            let c = text[..start].chars().count();
+            c..c + needle.chars().count()
+        };
+        // foo 依序出現在：第 0 區塊 #0、第 1 區塊 #0 與 #1、第 2 區塊 #0
+        assert_eq!(hit_target(&buf, &lines, &at("foo", 0), "foo", opts), Some((0, 0, false)));
+        assert_eq!(hit_target(&buf, &lines, &at("foo", 1), "foo", opts), Some((1, 0, false)));
+        assert_eq!(hit_target(&buf, &lines, &at("foo", 2), "foo", opts), Some((1, 1, false)));
+        assert_eq!(hit_target(&buf, &lines, &at("foo", 3), "foo", opts), Some((2, 0, false)));
+        // 沒有區塊資訊（外掛轉出的預覽）：不標
+        assert_eq!(hit_target(&buf, &[], &at("foo", 0), "foo", opts), None);
+    }
+
+    #[test]
+    fn text_the_preview_does_not_show_is_not_counted_as_a_hit() {
+        use feditor_core::Buffer;
+        // 連結網址裡也有 repdf：預覽只有「連結文字」和「行內程式碼」兩處
+        let text = "[repdf](https://github.com/codemee/repdf), see `src/repdf/a.py` and (repdf)\n";
+        let buf = Buffer::from_text(text);
+        let opts = SearchOptions::default();
+        let at = |nth: usize| {
+            let start = text.match_indices("repdf").nth(nth).unwrap().0;
+            start..start + 5
+        };
+        assert_eq!(hit_target(&buf, &[0], &at(0), "repdf", opts), Some((0, 0, false)));
+        assert_eq!(hit_target(&buf, &[0], &at(1), "repdf", opts), Some((0, 0, true)), "網址裡的：改標第 0 個連結");
+        assert_eq!(hit_target(&buf, &[0], &at(2), "repdf", opts), Some((0, 1, false)));
+        assert_eq!(hit_target(&buf, &[0], &at(3), "repdf", opts), Some((0, 2, false)));
+        // 程式碼區塊裡的 `](` 是字，不能被當成連結；參照式定義那一行預覽沒有
+        let text = "```\n[a](x repdf)\n```\n";
+        let buf = Buffer::from_text(text);
+        let start = text.find("repdf").unwrap();
+        assert_eq!(hit_target(&buf, &[0], &(start..start + 5), "repdf", opts), Some((0, 0, false)));
+        let (flags, _) = visible_flags("[x]: https://repdf.example\nrepdf\n");
+        assert!(!flags[8] && flags[28]);
+    }
 
     #[test]
     fn code_fence_languages_are_found_and_colored() {

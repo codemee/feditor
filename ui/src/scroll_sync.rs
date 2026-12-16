@@ -11,6 +11,8 @@ const SETTLE_FRAMES: u8 = 2;
 const LINE_EPS: f32 = 0.02;
 /// 預覽位置變動小於這個像素數不算動。
 const PIXEL_EPS: f32 = 0.5;
+/// 兩邊都停下來之後，預覽離該在的位置超過這個像素數才補推（小於它是換算的誤差）。
+const REALIGN_PX: f32 = 2.0;
 
 #[derive(Default, Debug)]
 pub struct SyncState {
@@ -19,6 +21,10 @@ pub struct SyncState {
     settle: u8,
     /// 上一幀兩邊可視區的大小（預覽的高度像素、編輯區看得到幾列）。
     last_sizes: Option<(f32, usize)>,
+    /// 編輯區帶動過預覽，還沒確認過「編輯區停下來之後預覽真的對上了」。
+    /// 編輯區是平滑捲過去的（搜尋結果跳轉、游標移出畫面），畫面更新得慢時幾個畫面就捲完；
+    /// 推完預覽後的 `SETTLE_FRAMES` 幀不比較，編輯區剛好在這段時間停下來的話，預覽就停在中途的位置，之後沒人再推。
+    realign: bool,
 }
 
 /// 這一幀要做的事。
@@ -64,6 +70,7 @@ impl SyncState {
         let sizes = (v.preview_viewport_h, v.editor_view_rows);
         if self.last_sizes.is_some_and(|s| (s.0 - sizes.0).abs() > PIXEL_EPS || s.1 != sizes.1) {
             self.settle = SETTLE_FRAMES;
+            self.realign = false; // 大小變了，兩邊的位置本來就會被夾動，不當成「還沒對上」
         }
         self.last_sizes = Some(sizes);
         if self.settle > 0 {
@@ -88,6 +95,7 @@ impl SyncState {
                 offset_at_line(v.lines, v.tops, v.total_lines, v.editor_line)
             };
             self.settle = SETTLE_FRAMES;
+            self.realign = true;
             self.last_line = Some(v.editor_line);
             self.last_offset = Some(y);
             return Plan {
@@ -96,6 +104,7 @@ impl SyncState {
             };
         }
         if preview_moved {
+            self.realign = false;
             let line = if v.preview_offset >= max_offset(v) - 1.0 {
                 v.total_lines as f32 // 預覽捲到底：編輯區也捲到底
             } else {
@@ -111,6 +120,24 @@ impl SyncState {
         }
         self.last_line = Some(v.editor_line);
         self.last_offset = Some(v.preview_offset);
+        // 兩邊都停下來了：編輯區帶動過預覽的話，確認預覽真的在對應的位置，不在就補推一次。
+        // 只補一次；滑鼠在預覽上（使用者在用預覽）不補；預覽捲不到的位置（超過最底）不算沒對上
+        if std::mem::take(&mut self.realign) && !v.preview_hovered {
+            let want = if v.editor_at_bottom {
+                max_offset(v)
+            } else {
+                offset_at_line(v.lines, v.tops, v.total_lines, v.editor_line)
+            }
+            .min(max_offset(v));
+            if (want - v.preview_offset).abs() > REALIGN_PX {
+                self.settle = SETTLE_FRAMES;
+                self.last_offset = Some(want);
+                return Plan {
+                    preview_offset: Some(want),
+                    editor_line: None,
+                };
+            }
+        }
         Plan::default()
     }
 }
@@ -194,6 +221,49 @@ mod tests {
             editor_view_rows: 20,
             preview_hovered: false,
         }
+    }
+
+    /// 搜尋結果跳轉：編輯區平滑捲過去，畫面更新得慢時幾個畫面就捲完，剛好停在「推完之後不比較」的那幾幀裡。
+    /// 停下來之後要再對一次，預覽才不會停在中途。
+    #[test]
+    fn an_editor_that_stops_while_the_preview_is_settling_gets_the_preview_realigned_once() {
+        let mut s = SyncState::default();
+        s.step(&view(2.0, 0.0));
+        for _ in 0..SETTLE_FRAMES {
+            s.step(&view(2.0, 50.0));
+        }
+        // 編輯區開始捲：預覽推到第 7 行的位置（125）
+        assert_eq!(s.step(&view(7.0, 50.0)).preview_offset, Some(125.0));
+        // 預覽還沒動、編輯區繼續捲到第 11 行，都在「不比較」的幀裡
+        for line in [9.0, 11.0] {
+            assert_eq!(s.step(&view(line, 125.0)), Plan::default());
+        }
+        assert_eq!(SETTLE_FRAMES, 2, "這個測試假設推完後忽略兩幀");
+        // 編輯區停下來：補推一次到第 11 行的位置（150 + 1/10 × 250 = 175）
+        assert_eq!(
+            s.step(&view(11.0, 125.0)),
+            Plan {
+                preview_offset: Some(175.0),
+                editor_line: None
+            }
+        );
+        // 預覽到了就不再推
+        for _ in 0..(SETTLE_FRAMES + 3) {
+            assert_eq!(s.step(&view(11.0, 175.0)), Plan::default());
+        }
+        // 滑鼠在預覽上（使用者在用預覽）：不補推
+        let mut s = SyncState::default();
+        s.step(&view(2.0, 0.0));
+        for _ in 0..SETTLE_FRAMES {
+            s.step(&view(2.0, 50.0));
+        }
+        assert!(s.step(&view(7.0, 50.0)).preview_offset.is_some());
+        for _ in 0..SETTLE_FRAMES {
+            s.step(&view(11.0, 125.0));
+        }
+        let mut v = view(11.0, 125.0);
+        v.preview_hovered = true;
+        assert_eq!(s.step(&v), Plan::default());
     }
 
     #[test]

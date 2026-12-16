@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### Added
+- **The preview also marks the current search hit**: while the search panel is open, the hit currently selected in the editor is highlighted at the matching place in the preview (body text, headings, bold, links, inline code, code blocks and table cells; a math formula gets a highlight behind the whole formula). A hit inside a link URL highlights the whole link. Text the preview does not show (URLs, reference-link definitions) is not counted; hits spanning two styles or inside HTML tags are not found.
+
+### Changed
+- **Search panel layout**: the "Search" title row is gone and the input row is at the very top; the handle for moving the panel is now the dotted grip at the left end of the input row. Counts and progress follow the "Hits" title (or "Files" when there is a file list) instead of taking a row. When the panel is wide enough (about 880 points or more) the hits sit to the right of the input field and options with the file list under them, in two fixed columns; table scrollbars hug the right border of the frame, and the preview scrollbar hugs the right edge of its pane.
+
+### Fixed
+- **Ctrl+click on links in a terminal**: on Windows, when the default browser is a Microsoft Store app (for example Dia), the old way of opening failed silently; it now uses the system open-link facility. For programs that turn on mouse reporting (Claude Code, Codex), Ctrl+click on a link is handled by FEditor instead of being swallowed by the program.
+- **The preview did not follow when jumping to a search hit**: with slow frames (for example a debug build) the editor's smooth scroll finished too early and the preview stopped half way; it is now aligned once more after the scrolling stops.
+- The file list and the hits table ran past their rounded frames without a scrollbar when the panel was very short.
+
 ## [0.25.4] - 2026-12-16
 
 ### Added

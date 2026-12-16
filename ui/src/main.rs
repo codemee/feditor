@@ -13,6 +13,7 @@ mod document;
 mod editor;
 mod ext_install;
 mod file_assoc;
+mod open_url;
 mod find;
 mod folder_search;
 mod fonts;
@@ -135,11 +136,27 @@ fn visible_width(ui: &egui::Ui) -> f32 {
         .min((ui.clip_rect().right() - ui.cursor().left()).max(0.0))
 }
 
-/// 一個有標題、有外框的區塊：上面是區塊名稱，下面是框起來的內容。`fill` 為真時填滿剩下的空間，
-/// 否則只有寬度撐滿、高度依內容。
-fn captioned_group(ui: &mut egui::Ui, caption: &str, fill: bool, add: impl FnOnce(&mut egui::Ui)) {
-    ui.label(egui::RichText::new(caption).strong());
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+/// 一個有標題、有外框的區塊：上面是區塊名稱（後面接一段淡色的說明 `note`，例如筆數），下面是框起來的內容。
+/// `fill` 為真時填滿剩下的空間，否則只有寬度撐滿、高度依內容。
+fn captioned_group(
+    ui: &mut egui::Ui,
+    caption: &str,
+    note: &str,
+    fill: bool,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0; // 標題和後面的說明隔開一點
+        ui.label(egui::RichText::new(caption).strong());
+        if !note.is_empty() {
+            ui.label(egui::RichText::new(note).color(ui.visuals().weak_text_color()));
+        }
+    });
+    ui.add_space(3.0); // 標題和框之間留一點空
+    // 右邊不留內邊距：表格的捲軸才會貼著框的右邊線（和編輯窗格一樣），內容自己留空
+    let mut frame = egui::Frame::group(ui.style());
+    frame.inner_margin.right = 0;
+    frame.show(ui, |ui| {
         if fill {
             ui.set_min_size(ui.available_size());
         } else {
@@ -442,6 +459,38 @@ const MACRO_TYPES_WIDTH: f32 = 120.0;
 
 /// 圖示按鈕之間的間距（像素）。
 const BUTTON_GAP: f32 = 4.0;
+/// 命中表格「內容」欄的文字和左邊分隔線之間的留白。
+const HITS_TEXT_PAD: f32 = 6.0;
+/// 搜尋面板左上角搬移把手的寬度。
+const FIND_GRIP_W: f32 = 12.0;
+
+/// 搬移搜尋面板的把手：小圓點，拖曳就能把面板移到視窗的另一個邊緣。回傳是否剛開始拖曳。
+fn find_grip(ui: &mut egui::Ui) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(FIND_GRIP_W, SMALL_BUTTON_W), egui::Sense::click_and_drag());
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::Grab)
+        .on_hover_text(t("拖曳，可以把搜尋面板移到視窗的另一個邊緣"));
+    let color = if resp.hovered() { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    for row in 0..3 {
+        for col in 0..2 {
+            let p = rect.center() + egui::vec2(col as f32 * 4.0 - 2.0, row as f32 * 5.0 - 5.0);
+            ui.painter().circle_filled(p, 1.2, color);
+        }
+    }
+    resp.drag_started()
+}
+
+/// 搜尋面板至少這麼寬，命中項目才排在輸入與選項的右邊（再窄就上下排）。
+const FIND_WIDE_MIN_W: f32 = 880.0;
+
+/// 搜尋面板的結果區要畫哪一部分：整個（上下排）、只有檔案清單、只有命中項目（寬版面左右分開畫）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResultsPart {
+    All,
+    Files,
+    Hits,
+}
 
 /// 按下 `button` 展開的下拉清單。按鈕如果本身就在別的選單裡（工具列的「更多」面板），
 /// 要用子選單：egui 的一般彈出視窗同一時間只能開一個，再開一個會把外面那層收掉。
@@ -6823,40 +6872,15 @@ impl App {
         action
     }
 
-    /// 尋找面板的窗格：標題列（拖曳標題可以把它移到別的窗格旁邊）加面板內容。
+    /// 尋找面板的窗格：沒有標題列，輸入列直接放在最上面（搬移面板的把手在輸入列最左邊）。
     pub(crate) fn show_search_pane(
         &mut self,
         ui: &mut egui::Ui,
         rect: egui::Rect,
     ) -> Option<Action> {
         let mut action = None;
-        let framed = egui::Frame::new()
-            .inner_margin(egui::Margin {
-                left: 12,
-                right: 8,
-                top: 5,
-                bottom: 0,
-            })
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.set_min_height(pane_ops::TAB_HEIGHT);
-                    let r = ui.add(
-                        egui::Label::new(egui::RichText::new(t("搜尋")).weak())
-                            .truncate()
-                            .selectable(false) // 拖曳時不要把標題文字反白
-                            .sense(egui::Sense::click_and_drag()),
-                    );
-                    let r = r
-                        .on_hover_cursor(egui::CursorIcon::Grab)
-                        .on_hover_text(t("拖曳標題，可以把搜尋面板移到視窗的另一個邊緣"));
-                    if r.drag_started() {
-                        action = Some(Action::BeginSearchDrag);
-                    }
-                });
-            });
-        let bar_h = framed.response.rect.height();
         let inset = pane_ops::CARD_INSET;
+        let bar_h = 6.0;
         let content = egui::Rect::from_min_max(
             egui::pos2(rect.min.x + inset + 8.0, rect.min.y + bar_h),
             egui::pos2(rect.max.x - inset - 8.0, rect.max.y - inset),
@@ -6908,6 +6932,67 @@ impl App {
 
     fn find_panel_contents(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let mut action = None;
+        let area = ui.available_rect_before_wrap();
+        if area.width() < FIND_WIDE_MIN_W {
+            // 窄：由上而下——輸入與選項、狀態、結果
+            if let Some(a) = self.find_controls(ui, true) {
+                action = Some(a);
+            }
+            ui.separator();
+            if let Some(a) = self.results_ui(ui, ResultsPart::All) {
+                action = Some(a);
+            }
+            return action;
+        }
+        // 寬：左邊是輸入與選項（資料夾範圍時，檔案清單接在它們下面），中間的命中項目頂端對齊輸入列，
+        // 關閉鈕蓋在右上角（和「命中項目」標題同一列的最右邊），命中項目用到最右邊
+        let left_w = (area.width() * 0.42).clamp(440.0, 560.0);
+        const GAP: f32 = 10.0;
+        // 兩欄都用固定的範圍排：寬度不會因為裡面的內容多寡而變來變去
+        let left = egui::Rect::from_min_size(area.min, egui::vec2(left_w, area.height()));
+        let hits = egui::Rect::from_min_max(egui::pos2(area.left() + left_w + GAP, area.top()), area.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+            ui.set_clip_rect(left.intersect(ui.clip_rect()));
+            if let Some(a) = self.find_controls(ui, false) {
+                action = Some(a);
+            }
+            if let Some(a) = self.results_ui(ui, ResultsPart::Files) {
+                action = Some(a);
+            }
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(hits), |ui| {
+            ui.set_clip_rect(hits.intersect(ui.clip_rect()));
+            if let Some(a) = self.results_ui(ui, ResultsPart::Hits) {
+                action = Some(a);
+            }
+        });
+        let close = egui::Rect::from_min_size(
+            egui::pos2(area.right() - SMALL_BUTTON_W, area.top()),
+            egui::vec2(SMALL_BUTTON_W, SMALL_BUTTON_W),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(close), |ui| {
+            if icons::small_button(ui, Icon::Close, t("關閉 (Esc)"), true).clicked() {
+                action = Some(Action::CloseFind);
+            }
+        });
+        action
+    }
+
+    /// 標題後面的說明：搜尋進度或筆數、「已繞回」。
+    fn status_note(&self) -> String {
+        let mut note = self.folder.status.clone();
+        if !self.folder.folder && self.find.wrapped {
+            if !note.is_empty() {
+                note.push_str("　");
+            }
+            note.push_str(t("已繞回"));
+        }
+        note
+    }
+
+    /// 輸入與選項：搜尋框與選項、搜尋範圍、（展開時的）取代欄。`close_here` 是關閉鈕要不要放在第一列的最右邊。
+    fn find_controls(&mut self, ui: &mut egui::Ui, close_here: bool) -> Option<Action> {
+        let mut action = None;
         let folder_scope = self.folder.folder;
         let running = self.folder.is_running();
         let query_empty = self.find.query.is_empty();
@@ -6934,6 +7019,10 @@ impl App {
         // 第一列：搜尋框、三個選項、搜尋／停止、上一筆／下一筆。按鈕都是同一種尺寸、緊接在選項後面
         ui.horizontal(|ui| {
             tight_buttons(ui);
+            // 搬移面板的把手（在展開取代欄的 > 左邊）
+            if find_grip(ui) {
+                action = Some(Action::BeginSearchDrag);
+            }
             let chevron = if self.find.show_replace {
                 Icon::ChevronDown
             } else {
@@ -6962,7 +7051,7 @@ impl App {
             // 精確扣掉它們需要的寬度：寬度夠就讓搜尋框維持原本的大小（選項緊接在後面、多餘的空間留在右邊），
             // 窄到沒有空間了才縮減搜尋框
             let buttons = if folder_scope { 7.0 } else { 6.0 };
-            let query_w = (visible_width(ui) - buttons * (SMALL_BUTTON_W + BUTTON_GAP) - 2.0)
+            let query_w = (visible_width(ui) - buttons * (SMALL_BUTTON_W + BUTTON_GAP) - FIND_GRIP_W - BUTTON_GAP - 2.0)
                 .clamp(40.0, 260.0);
             let input = ui.add(
                 egui::TextEdit::singleline(&mut self.find.query)
@@ -7048,18 +7137,20 @@ impl App {
                 action = Some(Action::FindNext);
             }
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::small_button(ui, Icon::Close, t("關閉 (Esc)"), true).clicked() {
-                    action = Some(Action::CloseFind);
-                }
-            });
+            if close_here {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::small_button(ui, Icon::Close, t("關閉 (Esc)"), true).clicked() {
+                        action = Some(Action::CloseFind);
+                    }
+                });
+            }
         });
 
         // 第二列：搜尋範圍。資料夾開啟時才有「包含子資料夾」、資料夾路徑與檔名過濾
         ui.horizontal(|ui| {
             tight_buttons(ui);
             // 與上一列的展開鈕對齊
-            ui.add_space(22.0 + ui.spacing().item_spacing.x);
+            ui.add_space(FIND_GRIP_W + 22.0 + 2.0 * ui.spacing().item_spacing.x);
             let mut on = folder_scope;
             if option_toggle(
                 ui,
@@ -7121,7 +7212,7 @@ impl App {
             ui.horizontal(|ui| {
                 tight_buttons(ui); // 要先縮間距，下面的對齊寬度才會跟上一列一致
                 // 與上一列的展開鈕對齊
-                ui.add_space(22.0 + ui.spacing().item_spacing.x);
+                ui.add_space(FIND_GRIP_W + 22.0 + 2.0 * ui.spacing().item_spacing.x);
                 let input = ui.add(
                     egui::TextEdit::singleline(&mut self.find.replacement)
                         .id(replace_input_id())
@@ -7168,39 +7259,35 @@ impl App {
             });
         }
 
-        ui.horizontal(|ui| {
-            let weak = ui.visuals().weak_text_color();
-            ui.label(egui::RichText::new(&self.folder.status).color(weak));
-            if !folder_scope && self.find.wrapped {
-                ui.label(egui::RichText::new(t("已繞回")).color(weak));
-            }
-        });
-        ui.separator();
-        if let Some(a) = self.results_ui(ui) {
-            action = Some(a);
-        }
         action
     }
 
     /// 結果區：資料夾範圍上面是檔案表格（檔名、命中筆數），下面是選取的那個檔案的命中表格（行數、命中處附近的文字）；
     /// 目前文件範圍只有一個檔案，只顯示命中表格。搜尋進行中結果就會一筆筆加進來；點檔案或命中就開啟並跳到命中處，
     /// 表格有焦點時可以用鍵盤移動。
-    fn results_ui(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+    fn results_ui(&mut self, ui: &mut egui::Ui, part: ResultsPart) -> Option<Action> {
         let mut action = None;
-        // 滑鼠按在表格外面：表格不再有鍵盤焦點
-        let pressed_outside = ui.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| !self.folder.table_rect.contains(p))
-        });
-        if pressed_outside {
-            self.folder.table_focus = false;
+        if part != ResultsPart::Files {
+            // 滑鼠按在表格外面：表格不再有鍵盤焦點
+            let pressed_outside = ui.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer.interact_pos().is_some_and(|p| {
+                        !self.folder.table_rect.contains(p) && !self.folder.files_rect.contains(p)
+                    })
+            });
+            if pressed_outside {
+                self.folder.table_focus = false;
+            }
+            self.folder.table_rect = ui.available_rect_before_wrap();
+            if part == ResultsPart::All {
+                self.folder.files_rect = egui::Rect::NOTHING;
+            }
+        } else {
+            self.folder.files_rect = ui.available_rect_before_wrap();
         }
-        self.folder.table_rect = ui.available_rect_before_wrap();
         // 表格有焦點時用鍵盤移動選取的那一筆（跨檔案連續移動）
         let total = self.folder.hits.len();
-        if self.folder.table_focus && total > 0 {
+        if part != ResultsPart::Files && self.folder.table_focus && total > 0 {
             use egui::Key::{ArrowDown, ArrowUp, End, Home, PageDown, PageUp};
             let cur = self.folder.selected;
             let (up, down, pgup, pgdn, home, end) = ui.input_mut(|i| {
@@ -7236,12 +7323,25 @@ impl App {
         let groups = self.folder.file_groups();
         let in_group =
             |g: &folder_search::FileGroup, i: usize| i >= g.start && i < g.start + g.count;
+        // 筆數、進度之類的說明接在標題後面：有檔案清單就接在「檔案」後面，否則接在「命中項目」後面
+        let has_files = !(self.folder.text_scope || groups.is_empty());
+        let note = self.status_note();
+        let (files_note, hits_note) = if has_files {
+            (note, String::new())
+        } else {
+            (String::new(), note)
+        };
         let shown = self
             .folder
             .selected
             .and_then(|s| groups.iter().position(|g| in_group(g, s)))
             .unwrap_or(0);
-        let scroll = self.folder.scroll_to.take().map(|(i, _)| i);
+        // 寬版面檔案與命中分兩次畫：先畫的檔案只看一眼，後畫的命中才把它取走
+        let scroll = if part == ResultsPart::Files {
+            self.folder.scroll_to.map(|(i, _)| i)
+        } else {
+            self.folder.scroll_to.take().map(|(i, _)| i)
+        };
         // 寬而矮的窗格：兩個表格左右排；窄而高的窗格：上下排（窗格大小變了就跟著換）。
         // 兩個表格中間有一條可以拖的分隔條，自由調整空間比；雙按分隔條回到預設（上下排時依檔案數決定高度）
         let area = ui.available_rect_before_wrap();
@@ -7251,8 +7351,21 @@ impl App {
         let rel = scroll
             .filter(|i| *i >= start && *i < start + count)
             .map(|i| i - start);
-        if self.folder.text_scope || groups.is_empty() {
-            captioned_group(ui, t("命中項目"), true, |ui| {
+        let target = scroll.and_then(|i| groups.iter().position(|g| in_group(g, i)));
+        if part == ResultsPart::Files {
+            // 只有一個檔案（目前文件）時沒有檔案清單
+            if self.folder.text_scope || groups.is_empty() {
+                return None;
+            }
+            captioned_group(ui, t("檔案"), &files_note, true, |ui| {
+                if let Some(a) = self.files_table(ui, &groups, shown, target, None) {
+                    action = Some(a);
+                }
+            });
+            return action;
+        }
+        if part == ResultsPart::Hits || self.folder.text_scope || groups.is_empty() {
+            captioned_group(ui, t("命中項目"), &hits_note, true, |ui| {
                 if let Some(a) = self.hits_table(ui, start, count, rel) {
                     action = Some(a);
                 }
@@ -7260,7 +7373,6 @@ impl App {
             return action;
         }
         const HANDLE: f32 = 8.0;
-        let target = scroll.and_then(|i| groups.iter().position(|g| in_group(g, i)));
         let mut new_split = None;
         let mut reset = false;
         if side_by_side {
@@ -7271,7 +7383,7 @@ impl App {
                 // 水平排列的父容器裡，子區塊要明確指定由上往下排，標題才會在框的上面
                 let down = egui::Layout::top_down(egui::Align::Min);
                 ui.allocate_ui_with_layout(egui::vec2(files_w, size.y), down, |ui| {
-                    captioned_group(ui, t("檔案"), true, |ui| {
+                    captioned_group(ui, t("檔案"), &files_note, true, |ui| {
                         if let Some(a) = self.files_table(ui, &groups, shown, target, None) {
                             action = Some(a);
                         }
@@ -7290,7 +7402,7 @@ impl App {
                     egui::vec2((size.x - files_w - HANDLE).max(60.0), size.y),
                     down,
                     |ui| {
-                        captioned_group(ui, t("命中項目"), true, |ui| {
+                        captioned_group(ui, t("命中項目"), &hits_note, true, |ui| {
                             if let Some(a) = self.hits_table(ui, start, count, rel) {
                                 action = Some(a);
                             }
@@ -7304,7 +7416,7 @@ impl App {
                 Some(r) => {
                     let files_h = (size.y * r).clamp(70.0, size.y - 70.0 - HANDLE);
                     ui.allocate_ui(egui::vec2(size.x, files_h), |ui| {
-                        captioned_group(ui, t("檔案"), true, |ui| {
+                        captioned_group(ui, t("檔案"), &files_note, true, |ui| {
                             if let Some(a) = self.files_table(ui, &groups, shown, target, None) {
                                 action = Some(a);
                             }
@@ -7316,7 +7428,7 @@ impl App {
                     let pitch = ui.text_style_height(&egui::TextStyle::Monospace) + 6.0 + 4.0;
                     let body_h = (groups.len() as f32 * pitch)
                         .min((size.y * 0.4 - TABLE_HEADER_H).max(pitch * 2.0));
-                    captioned_group(ui, t("檔案"), false, |ui| {
+                    captioned_group(ui, t("檔案"), &files_note, false, |ui| {
                         if let Some(a) = self.files_table(ui, &groups, shown, target, Some(body_h))
                         {
                             action = Some(a);
@@ -7335,7 +7447,7 @@ impl App {
             reset = resp.double_clicked();
             let hits_h = ui.available_height().max(60.0);
             ui.allocate_ui(egui::vec2(size.x, hits_h), |ui| {
-                captioned_group(ui, t("命中項目"), true, |ui| {
+                captioned_group(ui, t("命中項目"), &hits_note, true, |ui| {
                     if let Some(a) = self.hits_table(ui, start, count, rel) {
                         action = Some(a);
                     }
@@ -7365,17 +7477,19 @@ impl App {
         let row_h = ui.text_style_height(&egui::TextStyle::Monospace) + 6.0;
         let (avail_h, gap_y) = (ui.available_height(), ui.spacing().item_spacing.y);
         let avail_h = max_height.map_or(avail_h, |h| h + TABLE_HEADER_H + gap_y);
-        // 筆數欄固定寬度，檔名欄吃剩下的（窄的時候先縮檔名，筆數不會被擠出去）
+        // 筆數欄固定寬度（窄的時候先縮檔名，筆數不會被擠出去）
         const COUNT_W: f32 = 44.0;
-        // 要扣掉欄與欄之間的間距、表格的垂直捲軸與框內的邊距，不然筆數欄會被擠出表格外面
-        let name_w = (visible_width(ui) - COUNT_W - 28.0).max(30.0);
+        // 筆數離右邊框線的距離（框右邊沒有內邊距，捲軸貼著框線）
+        const COUNT_PAD: f32 = 8.0;
         set_stripe(ui);
         let mut table = TableBuilder::new(ui)
             .id_salt("search_files_table")
+            .min_scrolled_height(0.0) // 預設至少 200 像素：剩餘空間比它小時表格會超出框、沒有捲軸
             .striped(true)
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::exact(name_w).clip(true))
+            // 檔名欄吃剩下的寬度；捲軸和命中表格一樣是浮在上面的，不預留位置
+            .column(Column::remainder().at_least(30.0).clip(true))
             .column(Column::exact(COUNT_W));
         if let Some(i) = scroll {
             table = table.vertical_scroll_offset(centered_offset(
@@ -7397,6 +7511,7 @@ impl App {
                 });
                 header.col(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(COUNT_PAD);
                         ui.strong(t("筆數"));
                     });
                 });
@@ -7418,6 +7533,7 @@ impl App {
                     row.col(|ui| {
                         // 數字靠右對齊
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(COUNT_PAD);
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(group.count.to_string()).monospace(),
@@ -7452,6 +7568,7 @@ impl App {
         set_stripe(ui);
         let mut table = TableBuilder::new(ui)
             .id_salt("search_hits")
+            .min_scrolled_height(0.0)
             .striped(true)
             .resizable(true)
             .sense(egui::Sense::click())
@@ -7467,6 +7584,7 @@ impl App {
                     ui.strong(t("行數"));
                 });
                 header.col(|ui| {
+                    ui.add_space(HITS_TEXT_PAD);
                     ui.strong(t("內容"));
                 });
             })
@@ -7485,6 +7603,7 @@ impl App {
                         );
                     });
                     row.col(|ui| {
+                        ui.add_space(HITS_TEXT_PAD);
                         ui.add(
                             egui::Label::new(hit_job(ui, hit))
                                 .truncate()
@@ -7805,6 +7924,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // 這個畫面要開的網頁連結改用系統的方式開（Windows；原因見 open_url.rs）。離開函式時才處理，所以中途 return 也不會漏
+        let _open_urls = open_url::OpenUrlGuard(ctx.clone());
 
         // macOS：紅黃綠按鈕對齊工具列；全螢幕時工具列左邊不用留位置
         #[cfg(target_os = "macos")]
@@ -8489,6 +8610,52 @@ mod tests {
         app.sync_table_selection();
         app.anchor_results();
         assert_eq!(app.doc.path.as_deref(), Some(b.as_path()));
+    }
+
+    /// 搜尋面板夠寬：命中項目排在輸入與選項的右邊，檔案清單接在輸入與選項下面；不夠寬就上下排。
+    #[test]
+    fn a_wide_find_panel_puts_the_hits_beside_the_inputs_and_the_files_below_them() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(dir.path().join(name), "cat\ncat\n").unwrap();
+        }
+        let mut app = App::new(None, Settings::default());
+        app.open_path(&dir.path().join("a.txt"));
+        app.find.query = "cat".to_owned();
+        app.folder.open = true;
+        app.folder.folder = true;
+        app.folder.dir = dir.path().display().to_string();
+        app.handle(Action::RunFolderSearch, &ctx);
+        wait_search(&mut app);
+        let mut layout = |app: &mut App, w: f32| {
+            let mut input_rect = egui::Rect::NOTHING;
+            for _ in 0..3 {
+                let mut raw = egui::RawInput::default();
+                raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 420.0)));
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let rect = ui.max_rect();
+                        app.show_search_pane(ui, rect);
+                    });
+                });
+                output.textures_delta.clear();
+                input_rect = ctx
+                    .memory(|m| m.area_rect(find_input_id()))
+                    .unwrap_or_else(|| ctx.read_response(find_input_id()).map_or(egui::Rect::NOTHING, |r| r.rect));
+            }
+            (input_rect, app.folder.files_rect, app.folder.table_rect)
+        };
+        let (input, files, hits) = layout(&mut app, 1200.0);
+        assert!(input.is_finite() && files.is_finite() && hits.is_finite(), "都要真的畫出來：{input:?} {files:?} {hits:?}");
+        assert!(hits.left() > input.right(), "命中項目在輸入框右邊：輸入 {input:?} 命中 {hits:?}");
+        assert!((hits.top() - input.top()).abs() < 8.0, "命中項目頂端對齊輸入列：輸入 {input:?} 命中 {hits:?}");
+        assert!(files.top() > input.bottom(), "檔案清單在輸入框下面：輸入 {input:?} 檔案 {files:?}");
+        assert!(files.right() <= hits.left(), "檔案清單在命中項目左邊：{files:?} {hits:?}");
+        let (input, files, hits) = layout(&mut app, 700.0);
+        assert!(input.is_finite() && hits.is_finite(), "{input:?} {hits:?}");
+        assert!(hits.top() > input.bottom(), "窄時上下排：輸入 {input:?} 命中 {hits:?}");
+        assert_eq!(files, egui::Rect::NOTHING, "上下排時沒有分開畫的檔案清單");
     }
 
     #[test]
@@ -9324,6 +9491,231 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         panic!("預覽一直沒有出現");
+    }
+
+    /// 回報的問題（有遇到）：從搜尋結果跳到命中的地方時，預覽有時沒有跟著跳到對應的位置。
+    /// 編輯區是平滑捲過去的（好幾個畫面），預覽要在編輯區停下來之後對齊它。
+    #[test]
+    fn jumping_to_a_search_hit_leaves_the_preview_at_the_same_place_as_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut text = String::new();
+        for i in 0..80 {
+            text.push_str(&format!(
+                "## 第 {i} 節\n\n這是第 {i} 節的內文，寫得夠長才會折行，折行之後同一段在預覽裡也會佔好幾列。再多寫幾個字湊長度。\n\n- 項目甲\n- 項目乙\n\n"
+            ));
+        }
+        let path = dir.path().join("long.md");
+        std::fs::write(&path, &text).unwrap();
+        let mut app = App::new(None, Settings::default());
+        app.preview_plugins.clear();
+        app.open_path(&path);
+        app.toggle_preview();
+        let pv = app.preview_id().unwrap();
+        let ctx = egui::Context::default();
+        let mut time = 0.0f64;
+        let mut frame = |app: &mut App| {
+            time += 0.016;
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1100.0, 500.0),
+            ));
+            raw.time = Some(time);
+            raw.focused = true;
+            let mut output = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    app.panes_ui(ui);
+                });
+            });
+            output.textures_delta.clear();
+        };
+        // 等預覽轉好、兩邊都畫過
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < deadline
+            && app
+                .previews
+                .get(&pv)
+                .and_then(|p| p.synced_line(app.doc.buffer.line_count()))
+                .is_none()
+        {
+            frame(&mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for _ in 0..20 {
+            frame(&mut app);
+        }
+        let total = app.doc.buffer.line_count();
+        let gap = |app: &App| {
+            let (_, preview_line) = app.previews.get(&pv).unwrap().synced_line(total).unwrap();
+            (preview_line - app.editor.top_line).abs()
+        };
+        assert!(gap(&app) < 3.0, "一開始兩邊就對齊：差 {}", gap(&app));
+        // 從搜尋結果跳到很後面的一筆（和 goto_hit 一樣的做法）
+        for target_line in [400usize, 120, 520, 30] {
+            let start = app.doc.buffer.line_start(target_line);
+            app.select_chars(start..start + 2);
+            app.find.current_chars = Some(start..start + 2);
+            app.find.reveal = true;
+            for _ in 0..120 {
+                frame(&mut app);
+            }
+            assert!(
+                gap(&app) < 3.0,
+                "跳到第 {target_line} 行之後：編輯區最上面是第 {} 行，預覽對到第 {} 行",
+                app.editor.top_line,
+                app.previews.get(&pv).unwrap().synced_line(total).unwrap().1
+            );
+        }
+    }
+
+    /// 預覽裡的各種內容（段落、粗體與連結、行內程式碼、程式碼區塊、表格、清單）都要把命中算進「第幾筆」，
+    /// 否則標的位置會和編輯區的目前這一筆差幾筆。
+    #[test]
+    fn every_kind_of_preview_text_counts_its_search_hits_in_source_order() {
+        let docs = [
+            ("一般段落 needle 與 **needle** 與 `needle`，[needle](https://example.com/x) 結尾 needle", 5),
+            ("```rust\nlet needle = 1;\nlet needle = 2;\n```", 2),
+            ("```\nneedle\n```", 1),
+            ("| needle | b |\n|---|---|\n| needle | `needle` |\n| c | [needle](x.md) |", 4),
+            ("- needle\n- **needle** 二\n  - 巢狀 needle", 3),
+            ("> 引用 needle\n>\n> 第二段 needle", 2),
+            ("## 標題 needle", 1),
+        ];
+        for (n, (text, expected)) in docs.into_iter().enumerate() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(format!("doc{n}.md"));
+            // 前面先放一個不相關的區塊，確認「第幾個區塊」也對得上；最後一個區塊才是要檢查的
+            std::fs::write(&path, format!("前言沒有搜尋字\n\n{text}\n")).unwrap();
+            let mut app = App::new(None, Settings::default());
+            app.preview_plugins.clear();
+            app.open_path(&path);
+            app.toggle_preview();
+            app.folder.open = true;
+            app.find.query = "needle".into();
+            let source = app.doc.buffer.text();
+            let last = source.rfind("needle").unwrap();
+            let start = source[..last].chars().count();
+            app.find.current_chars = Some(start..start + 6);
+            let ctx = egui::Context::default();
+            let mut time = 0.0f64;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let mut seen = None;
+            while std::time::Instant::now() < deadline {
+                time += 0.016;
+                let mut raw = egui::RawInput::default();
+                raw.screen_rect = Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100.0, 600.0),
+                ));
+                raw.time = Some(time);
+                raw.focused = true;
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        app.panes_ui(ui);
+                    });
+                });
+                output.textures_delta.clear();
+                seen = crate::preview_ui::hits_seen(&ctx);
+                if seen.is_some_and(|s| s > 0) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert_eq!(seen, Some(expected), "第 {n} 份：{text:?}");
+        }
+    }
+
+    /// 同上，用真實的長文件、窄窗格（折行很多），像使用者一樣一筆接一筆點搜尋結果。
+    #[test]
+    fn clicking_through_search_hits_in_a_real_document_keeps_the_preview_aligned() {
+        // 畫面更新的間隔：快（60 fps）、慢（debug 版）、很慢
+        for dt in [0.016f64, 0.08, 0.25] {
+            clicking_through_search_hits(dt);
+        }
+    }
+
+    fn clicking_through_search_hits(dt: f64) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/cli-ipc.en.md");
+        let mut app = App::new(None, Settings::default());
+        app.preview_plugins.clear();
+        app.open_path(&path);
+        app.toggle_preview();
+        let pv = app.preview_id().unwrap();
+        let ctx = egui::Context::default();
+        let mut time = 0.0f64;
+        let mut frame = |app: &mut App| {
+            // 畫面更新得慢（debug 版、機器忙）：平滑捲動只佔幾個畫面
+            time += dt;
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(720.0, 1000.0),
+            ));
+            raw.time = Some(time);
+            raw.focused = true;
+            let mut output = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    app.panes_ui(ui);
+                });
+            });
+            output.textures_delta.clear();
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < deadline
+            && app
+                .previews
+                .get(&pv)
+                .and_then(|p| p.synced_line(app.doc.buffer.line_count()))
+                .is_none()
+        {
+            frame(&mut app);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for _ in 0..15 {
+            frame(&mut app);
+        }
+        let total = app.doc.buffer.line_count();
+        let report = |app: &App| {
+            let (_, pl) = app.previews.get(&pv).unwrap().synced_line(total).unwrap();
+            (app.editor.top_line, pl)
+        };
+        let mut worst = 0.0f32;
+        let mut compared = 0;
+        let mut log = String::new();
+        // 搜尋 repdf 的命中行（1 起算），含往回跳到前面的、和最後幾筆（兩邊都在最底）
+        for (n, hit_line) in [249usize, 257, 253, 249, 251, 270].into_iter().enumerate() {
+            let line = hit_line - 1;
+            let start = app.doc.buffer.line_start(line);
+            app.select_chars(start..start + 5);
+            app.find.current_chars = Some(start..start + 5);
+            app.find.reveal = true;
+            // 點下去之後只過幾個畫面、不等它靜止，就取一次；再等它靜止，再取一次
+            for _ in 0..4 {
+                frame(&mut app);
+            }
+            let early = report(&app);
+            for _ in 0..40 {
+                frame(&mut app);
+            }
+            let (e, p) = report(&app);
+            // 兩邊都捲到最底時，預覽最上面對到的行本來就不會等於編輯區最上面的行（各自把最後一屏塞滿），不比
+            let at_bottom = app.editor.at_bottom;
+            if !at_bottom {
+                worst = worst.max((e - p).abs());
+                compared += 1;
+            }
+            log.push_str(&format!(
+                "#{n} 第{hit_line}行{}：剛跳過去 編輯區{:.1}/預覽{:.1}，靜止後 編輯區{e:.1}/預覽{p:.1}\n",
+                if at_bottom { "（最底）" } else { "" },
+                early.0,
+                early.1
+            ));
+        }
+        assert!(compared >= 4, "要有幾筆不在最底的才有意義：\n{log}");
+        assert!(
+            worst < 3.0,
+            "畫面間隔 {dt} 秒：預覽和編輯區對不起來（最大差 {worst:.1} 行）：\n{log}"
+        );
     }
 
     #[test]
