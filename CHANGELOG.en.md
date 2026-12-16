@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.25.5] - 2026-12-16
+
 ### Added
 - **The preview also marks the current search hit**: while the search panel is open, the hit currently selected in the editor is highlighted at the matching place in the preview (body text, headings, bold, links, inline code, code blocks and table cells; a math formula gets a highlight behind the whole formula). A hit inside a link URL highlights the whole link. Text the preview does not show (URLs, reference-link definitions) is not counted; hits spanning two styles or inside HTML tags are not found.
 
