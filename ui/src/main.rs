@@ -12469,8 +12469,15 @@ mod tests {
         assert_eq!(after.self_id, id, "識別碼不能被動到");
         // 改埠會重新監聽，關閉就停掉
         let old_port = app.lan_server.as_ref().unwrap().port();
-        app.handle(Action::SetLanPort(old_port + 1), &ctx);
-        assert_eq!(app.lan_server.as_ref().map(|s| s.port()), Some(old_port + 1));
+        // 新的埠要向系統要一個空的：猜「舊埠 + 1」在別的程式剛好占用時會失敗（CI 上發生過）
+        let new_port = loop {
+            let p = free_test_port();
+            if p != old_port {
+                break p;
+            }
+        };
+        app.handle(Action::SetLanPort(new_port), &ctx);
+        assert_eq!(app.lan_server.as_ref().map(|s| s.port()), Some(new_port));
         app.handle(Action::SetLanEnabled(false), &ctx);
         assert!(!app.settings.lan_enabled && app.lan_server.is_none() && app.lan_rx.is_none() && app.lan_state.is_none());
     }
