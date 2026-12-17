@@ -17,6 +17,10 @@ mod editor;
 mod elevated_proto;
 #[cfg(windows)]
 mod elevated_host;
+// 還沒有程式用到它（階段 4 接上 UAC 與入口之後拿掉這個 allow）
+#[cfg(windows)]
+#[allow(dead_code)]
+mod remote_pty;
 mod ext_install;
 mod file_assoc;
 mod open_url;

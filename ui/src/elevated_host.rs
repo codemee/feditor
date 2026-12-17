@@ -82,10 +82,13 @@ pub fn serve(mut stream: UnixStream, token: [u8; proto::TOKEN_LEN]) -> io::Resul
         hpc,
         api,
         process,
+        pid,
         job: _job,
         mut input,
         mut output,
     } = child;
+    // shell 開好了：把它的程序編號告訴 FEditor（FEditor 要查它底下有沒有程式在跑）
+    proto::write_message(&mut stream, &Message::Started(pid))?;
 
     // 等 shell 結束：先把結束碼交出去，再關偽終端機（關的時候輸出管道一定要有人在讀，讀取執行緒一直在讀）
     let (code_tx, code_rx) = mpsc::channel::<u32>();
@@ -237,6 +240,7 @@ struct Child {
     hpc: Arc<Mutex<Option<HPCON>>>,
     api: Api,
     process: SendHandle,
+    pid: u32,
     /// 關閉時殺掉裡面所有程序的 Job 物件：這個 helper 結束，shell 就跟著結束。
     job: JobHandle,
     input: std::io::PipeWriter,
@@ -375,6 +379,7 @@ impl Child {
             hpc: Arc::new(Mutex::new(Some(hpc))),
             api,
             process: SendHandle(info.hProcess),
+            pid: info.dwProcessId,
             job,
             input,
             output,
@@ -489,6 +494,7 @@ mod tests {
         loop {
             match proto::read_message(conn).expect("讀訊息") {
                 Some(Message::Output(b)) => out.extend(b),
+                Some(Message::Started(pid)) => assert_ne!(pid, 0),
                 Some(last @ (Message::Exited(_) | Message::Failed(_))) => {
                     return (String::from_utf8_lossy(&out).into_owned(), last);
                 }

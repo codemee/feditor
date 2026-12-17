@@ -9,6 +9,7 @@
 //! ```text
 //! helper → FEditor   Hello(一次性代碼)      證明自己是 FEditor 剛才啟動的那個 helper
 //! FEditor → helper   Spawn(要開的 shell…)
+//! helper → FEditor   Started(shell 的程序編號)      或 Failed(原因)
 //! FEditor → helper   Input(位元組)／Resize(大小)    使用者打的字、視窗大小變了
 //! helper → FEditor   Output(位元組)         shell 輸出的資料（含跳脫序列，原樣轉送）
 //! helper → FEditor   Failed(原因)／Exited(結束碼)
@@ -54,6 +55,8 @@ pub enum Message {
     Input(Vec<u8>),
     /// FEditor → helper：視窗大小變了。
     Resize(Size),
+    /// helper → FEditor：shell 開好了（它的程序編號，FEditor 用來查它底下有沒有程式在跑）。
+    Started(u32),
     /// helper → FEditor：shell 輸出。
     Output(Vec<u8>),
     /// helper → FEditor：開不了 shell（原因給使用者看）。
@@ -69,6 +72,7 @@ const T_RESIZE: u8 = 4;
 const T_OUTPUT: u8 = 5;
 const T_FAILED: u8 = 6;
 const T_EXITED: u8 = 7;
+const T_STARTED: u8 = 8;
 
 fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.to_owned())
@@ -169,6 +173,10 @@ impl Message {
                 put_size(&mut p, *s);
                 T_RESIZE
             }
+            Message::Started(pid) => {
+                p.extend_from_slice(&pid.to_le_bytes());
+                T_STARTED
+            }
             Message::Output(b) => {
                 p.extend_from_slice(b);
                 T_OUTPUT
@@ -248,6 +256,7 @@ impl Message {
             T_INPUT => return Ok(Message::Input(payload.to_vec())),
             T_OUTPUT => return Ok(Message::Output(payload.to_vec())),
             T_RESIZE => Message::Resize(c.size()?),
+            T_STARTED => Message::Started(c.u32()?),
             T_FAILED => {
                 return Ok(Message::Failed(
                     String::from_utf8_lossy(payload).into_owned(),
@@ -360,6 +369,7 @@ mod tests {
         }));
         round_trip(Message::Input(b"\x1b[A dir\r".to_vec()));
         round_trip(Message::Input(Vec::new()));
+        round_trip(Message::Started(4242));
         round_trip(Message::Resize(size()));
         round_trip(Message::Output("\x1b[31m紅\x1b[0m".as_bytes().to_vec()));
         round_trip(Message::Failed("找不到 pwsh".into()));

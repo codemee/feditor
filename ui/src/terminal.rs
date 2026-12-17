@@ -900,6 +900,35 @@ impl Terminal {
         let pid = pty.child().id();
         #[cfg(windows)]
         let pid = pty.child_watcher().pid().map_or(0, |p| p.get());
+        Self::start(ctx, size, window, pty, pid)
+    }
+
+    /// 開一個終端機，shell 在 helper 那邊以系統管理員身分執行（見 [`crate::remote_pty`]）。
+    /// `remote` 是已經連上 helper 的偽終端機，`pid` 是 helper 回報的 shell 程序編號。
+    #[cfg(windows)]
+    pub fn spawn_elevated(
+        ctx: &egui::Context,
+        size: GridSize,
+        cell: (u16, u16),
+        remote: crate::remote_pty::RemotePty,
+        pid: u32,
+    ) -> std::io::Result<Self> {
+        Self::start(ctx, size, window_size(size, cell), remote, pid)
+    }
+
+    /// `spawn_with_env` 與 `spawn_elevated` 共用的後半段：把偽終端機接上畫面格子與事件迴圈。
+    fn start<P>(
+        ctx: &egui::Context,
+        size: GridSize,
+        window: WindowSize,
+        pty: P,
+        pid: u32,
+    ) -> std::io::Result<Self>
+    where
+        P: tty::EventedPty + alacritty_terminal::event::OnResize + Send + 'static,
+        P::Reader: Send,
+        P::Writer: Send,
+    {
         let shared = Arc::new(Shared::default());
         *shared.window.lock() = Some(window);
         let listener = Listener {
@@ -2622,5 +2651,134 @@ mod busy_title_tests {
         assert!(!title_shows_busy("✳ Claude Code"));
         assert!(!title_shows_busy("vim"));
         assert!(!title_shows_busy(""));
+    }
+}
+
+/// 管理員終端機：畫面端經由 helper 的連線跑 shell。這裡的 helper 是同一個程序裡的另一條執行緒
+/// （沒有提升權限），只驗證資料怎麼走；真的以管理員身分執行要手動測。
+#[cfg(all(test, windows))]
+mod elevated_terminal_tests {
+    use super::*;
+    use crate::elevated_proto::{Size, Spawn, TOKEN_LEN};
+
+    fn screen_text(t: &Terminal) -> String {
+        use alacritty_terminal::index::{Column, Line, Point};
+        let term = t.term.lock();
+        let grid = term.grid();
+        let mut text = String::new();
+        for line in 0..term.screen_lines() {
+            for col in 0..term.columns() {
+                text.push(grid[Point::new(Line(line as i32), Column(col))].c);
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    fn wait(what: &str, done: &dyn Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < deadline && !done() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(done(), "{what}");
+    }
+
+    #[test]
+    fn a_terminal_runs_a_shell_through_the_helper_connection_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.sock");
+        let listener = uds_windows::UnixListener::bind(&path).unwrap();
+        let token = [3u8; TOKEN_LEN];
+        let host_path = path.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let stream = uds_windows::UnixStream::connect(&host_path).unwrap();
+            let _ = done_tx.send(crate::elevated_host::serve(stream, token));
+        });
+        let (conn, _) = listener.accept().unwrap();
+        let size = GridSize { cols: 80, lines: 24 };
+        let spawn = Spawn {
+            program: "cmd".into(),
+            args: vec![],
+            cwd: None,
+            env: vec![],
+            size: Size {
+                cols: 80,
+                lines: 24,
+                cell_width: 8,
+                cell_height: 16,
+            },
+        };
+        let (remote, pid) =
+            crate::remote_pty::RemotePty::attach(conn, &token, spawn).expect("接不上 helper");
+        assert_ne!(pid, 0);
+
+        let ctx = egui::Context::default();
+        let t = Terminal::spawn_elevated(&ctx, size, (8, 16), remote, pid).unwrap();
+        wait("第一個提示字元", &|| screen_text(&t).contains('>'));
+        // 打的字送得過去；輸出送得回來（用 %OS% 區分「我打的」和「shell 輸出的」）
+        t.write(b"echo remote-%OS%-ok\r".to_vec());
+        wait("shell 的輸出", &|| screen_text(&t).contains("remote-Windows_NT-ok"));
+        // 視窗大小會傳過去
+        let mut t = t;
+        t.resize(GridSize { cols: 100, lines: 30 }, (8, 16));
+        t.write(b"mode con\r".to_vec());
+        // `mode con` 的欄位名稱依系統語言而不同（中文版不是 Columns），所以只認數字：
+        // 一開始是 80 欄、24 列，調整之後要變成 100 欄（打的那行字裡沒有這個數字）
+        wait("新的欄數", &|| screen_text(&t).contains("100"));
+        // shell 結束，畫面端要知道
+        t.write(b"exit\r".to_vec());
+        wait("shell 結束", &|| t.exited());
+        // 丟掉終端機之後，helper 那邊也要結束
+        drop(t);
+        let result = done_rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("終端機關掉後 helper 沒有結束");
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn a_wrong_token_is_refused_and_a_shell_that_cannot_start_reports_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.sock");
+        let listener = uds_windows::UnixListener::bind(&path).unwrap();
+        let spawn = |program: &str| Spawn {
+            program: program.into(),
+            args: vec![],
+            cwd: None,
+            env: vec![],
+            size: Size {
+                cols: 80,
+                lines: 24,
+                cell_width: 8,
+                cell_height: 16,
+            },
+        };
+        // 代碼不符
+        let p = path.clone();
+        let host = std::thread::spawn(move || {
+            crate::elevated_host::serve(uds_windows::UnixStream::connect(&p).unwrap(), [1; TOKEN_LEN])
+        });
+        let (conn, _) = listener.accept().unwrap();
+        let err = crate::remote_pty::RemotePty::attach(conn, &[2; TOKEN_LEN], spawn("cmd"))
+            .err()
+            .expect("代碼不符應該被拒絕");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        let _ = host.join();
+        // 開不了 shell：helper 說的原因要傳回來
+        let p = path.clone();
+        let host = std::thread::spawn(move || {
+            crate::elevated_host::serve(uds_windows::UnixStream::connect(&p).unwrap(), [1; TOKEN_LEN])
+        });
+        let (conn, _) = listener.accept().unwrap();
+        let err = crate::remote_pty::RemotePty::attach(
+            conn,
+            &[1; TOKEN_LEN],
+            spawn("no-such-program-feditor-xyz"),
+        )
+        .err()
+        .expect("開不了 shell 應該回錯誤");
+        assert!(!err.to_string().is_empty());
+        let _ = host.join();
     }
 }
