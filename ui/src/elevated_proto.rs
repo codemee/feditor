@@ -292,9 +292,39 @@ pub fn tokens_match(a: &[u8; TOKEN_LEN], b: &[u8; TOKEN_LEN]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// 一次性代碼寫成十六進位文字（放在 helper 的命令列上）。
+pub fn token_hex(token: &[u8; TOKEN_LEN]) -> String {
+    token.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// [`token_hex`] 的反向。長度不對或有非十六進位的字元都回 `None`。
+pub fn parse_token_hex(text: &str) -> Option<[u8; TOKEN_LEN]> {
+    if text.len() != TOKEN_LEN * 2 || !text.is_ascii() {
+        return None;
+    }
+    let mut token = [0u8; TOKEN_LEN];
+    for (i, byte) in token.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(token)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_text_round_trips_and_bad_text_is_refused() {
+        let token = [0, 1, 0xab, 0xff, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        let text = token_hex(&token);
+        assert_eq!(text, "0001abff0405060708090a0b0c0d0e0f");
+        assert_eq!(parse_token_hex(&text), Some(token));
+        assert_eq!(parse_token_hex(&text.to_uppercase()), Some(token));
+        assert_eq!(parse_token_hex(&text[..30]), None, "太短");
+        assert_eq!(parse_token_hex(&format!("{text}00")), None, "太長");
+        assert_eq!(parse_token_hex(&text.replace('a', "g")), None, "不是十六進位");
+        assert_eq!(parse_token_hex(&"é".repeat(16)), None, "不是 ASCII");
+    }
 
     fn size() -> Size {
         Size {

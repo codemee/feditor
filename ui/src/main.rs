@@ -12,9 +12,11 @@ mod conpty;
 mod document;
 mod editor;
 // 管理員終端機的傳輸格式：只有 Windows 會用到，但沒有平台相關的程式，所以到處都能跑單元測試。
-// 還沒有程式用到它（helper 與畫面端接上之後拿掉這個 allow）
+// 還沒有程式用到它（畫面端接上之後拿掉這個 allow）
 #[allow(dead_code)]
 mod elevated_proto;
+#[cfg(windows)]
+mod elevated_host;
 mod ext_install;
 mod file_assoc;
 mod open_url;
@@ -13187,6 +13189,14 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
 }
 
 fn main() -> eframe::Result {
+    // 管理員終端機的 helper：由 FEditor 用 UAC 啟動，不開視窗，也不走一般的命令列解析
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == elevated_host::FLAG)
+    {
+        std::process::exit(elevated_host::run(std::env::args_os().skip(2)));
+    }
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(a) => a,
         Err(e) => {
