@@ -11,6 +11,10 @@ mod desktop_entry;
 mod conpty;
 mod document;
 mod editor;
+// 管理員終端機的傳輸格式：只有 Windows 會用到，但沒有平台相關的程式，所以到處都能跑單元測試。
+// 還沒有程式用到它（helper 與畫面端接上之後拿掉這個 allow）
+#[allow(dead_code)]
+mod elevated_proto;
 mod ext_install;
 mod file_assoc;
 mod open_url;
