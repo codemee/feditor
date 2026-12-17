@@ -417,7 +417,13 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 fn command_line(spawn: &Spawn) -> String {
-    let mut line = spawn.program.clone();
+    // 程式路徑有空白（C:\Program Files\…）又沒有自己加引號時補上，不然會被當成程式加參數
+    let program = &spawn.program;
+    let mut line = if program.contains([' ', '\t']) && !program.starts_with('"') {
+        format!("\"{program}\"")
+    } else {
+        program.clone()
+    };
     for arg in &spawn.args {
         line.push(' ');
         line.push_str(arg);
@@ -552,6 +558,29 @@ mod tests {
         }
         drop(conn);
         host.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_program_path_with_spaces_is_quoted_once() {
+        let line = |program: &str, args: &[&str]| {
+            command_line(&Spawn {
+                program: program.into(),
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+                cwd: None,
+                env: vec![],
+                size: size(),
+            })
+        };
+        assert_eq!(line("pwsh.exe", &["-NoLogo"]), "pwsh.exe -NoLogo");
+        assert_eq!(
+            line(r"C:\Program Files\PowerShell\7\pwsh.exe", &["-NoLogo"]),
+            r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo"#
+        );
+        assert_eq!(
+            line(r#""C:\a b\x.exe""#, &[]),
+            r#""C:\a b\x.exe""#,
+            "已經有引號就不再加"
+        );
     }
 
     #[test]

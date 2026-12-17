@@ -842,6 +842,31 @@ pub fn program_path(command: &str) -> Option<PathBuf> {
     })
 }
 
+/// 開 shell 要用的程式、參數與環境變數：一般終端機和管理員終端機共用，兩邊的 shell 才會一樣
+/// （PowerShell 回報資料夾、cmd 的提示字元、`TERM` 等）。`extra_env` 是呼叫端要加的（例如 `FEDITOR_TERMINAL`）。
+pub fn prepare_shell(
+    custom_shell: &str,
+    extra_env: HashMap<String, String>,
+) -> (ShellCommand, HashMap<String, String>) {
+    let mut shell = resolve_shell(custom_shell, &|k| std::env::var(k).ok(), &exists_in_path);
+    if ShellKind::of(&shell.program) == ShellKind::PowerShell {
+        let extra = powershell_cwd_args(&shell.args);
+        shell.args.extend(extra);
+    }
+    let mut env = HashMap::from([
+        ("TERM".to_owned(), "xterm-256color".to_owned()),
+        ("COLORTERM".to_owned(), "truecolor".to_owned()),
+    ]);
+    env.extend(extra_env);
+    if cfg!(windows) && ShellKind::of(&shell.program) == ShellKind::Cmd {
+        env.insert(
+            "PROMPT".to_owned(),
+            cmd_prompt(std::env::var("PROMPT").ok().as_deref()),
+        );
+    }
+    (shell, env)
+}
+
 pub(crate) fn exists_in_path(exe: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(exe).is_file()))
@@ -869,22 +894,7 @@ impl Terminal {
         extra_env: HashMap<String, String>,
     ) -> std::io::Result<Self> {
         crate::conpty::ensure_installed(); // Windows：第一次開終端機時才解開隨附的新版 ConPTY
-        let mut shell = resolve_shell(custom_shell, &|k| std::env::var(k).ok(), &exists_in_path);
-        if ShellKind::of(&shell.program) == ShellKind::PowerShell {
-            let extra = powershell_cwd_args(&shell.args);
-            shell.args.extend(extra);
-        }
-        let mut env = HashMap::from([
-            ("TERM".to_owned(), "xterm-256color".to_owned()),
-            ("COLORTERM".to_owned(), "truecolor".to_owned()),
-        ]);
-        env.extend(extra_env);
-        if cfg!(windows) && ShellKind::of(&shell.program) == ShellKind::Cmd {
-            env.insert(
-                "PROMPT".to_owned(),
-                cmd_prompt(std::env::var("PROMPT").ok().as_deref()),
-            );
-        }
+        let (shell, env) = prepare_shell(custom_shell, extra_env);
         let options = tty::Options {
             shell: Some(tty::Shell::new(shell.program, shell.args)),
             working_directory: dir.filter(|d| d.is_dir()),

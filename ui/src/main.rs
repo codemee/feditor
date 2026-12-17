@@ -17,9 +17,8 @@ mod editor;
 mod elevated_proto;
 #[cfg(windows)]
 mod elevated_host;
-// 還沒有程式用到它（階段 4 接上 UAC 與入口之後拿掉這個 allow）
+mod elevate;
 #[cfg(windows)]
-#[allow(dead_code)]
 mod remote_pty;
 mod ext_install;
 mod file_assoc;
@@ -1123,6 +1122,9 @@ enum Action {
     NewTerminal,
     /// 新增一個終端機，指定要執行的 shell（程式加參數）。
     NewTerminalWith(String),
+    /// 新增一個以系統管理員身分執行的終端機（按住 Ctrl 點「新增終端機」或下拉清單裡的 shell）；
+    /// `None` 用設定裡的預設終端機。
+    NewTerminalElevated(Option<String>),
     /// 關閉一個預覽窗格。
     ClosePreview(panes::PaneId),
     /// 開啟預覽外掛的資料夾。
@@ -3650,6 +3652,7 @@ impl App {
             Action::TogglePreview => self.toggle_preview(),
             Action::NewTerminal => self.new_terminal(),
             Action::NewTerminalWith(shell) => self.new_terminal_with(Some(shell)),
+            Action::NewTerminalElevated(shell) => self.new_terminal_elevated(shell),
 
             Action::ClosePreview(id) => self.close_preview(id),
             Action::OpenPreviewsDir => self.open_folder(preview::previews_dir()),
@@ -4320,15 +4323,19 @@ impl App {
                 if !self.shells.is_empty() {
                     ui.spacing_mut().item_spacing.x = 0.0;
                 }
-                if icons::button(
-                    ui,
-                    Icon::Terminal,
-                    t("新增終端機 (Ctrl+Shift+`)；Ctrl+` 在編輯區與各終端機之間切換焦點"),
-                    true,
-                )
-                .clicked()
-                {
-                    action = Some(Action::NewTerminal);
+                // Windows：按住 Ctrl 點下去（和 Windows Terminal 一樣）開以系統管理員身分執行的終端機
+                let new_tip = t("新增終端機 (Ctrl+Shift+`)；Ctrl+` 在編輯區與各終端機之間切換焦點");
+                let new_tip = if cfg!(windows) {
+                    format!("{new_tip}\n{}", t("按住 Ctrl 點擊：以系統管理員身分開啟"))
+                } else {
+                    new_tip.to_owned()
+                };
+                if icons::button(ui, Icon::Terminal, &new_tip, true).clicked() {
+                    action = Some(if cfg!(windows) && ui.input(|i| i.modifiers.ctrl) {
+                        Action::NewTerminalElevated(None)
+                    } else {
+                        Action::NewTerminal
+                    });
                 }
                 ui.spacing_mut().item_spacing.x = gap;
                 if !self.shells.is_empty() {
@@ -4363,7 +4370,14 @@ impl App {
                                 )
                                 .clicked()
                                 {
-                                    action = Some(Action::NewTerminalWith(option.command.clone()));
+                                    // 同樣：按住 Ctrl 選這個 shell，就以系統管理員身分開
+                                    action = Some(
+                                        if cfg!(windows) && ui.input(|i| i.modifiers.ctrl) {
+                                            Action::NewTerminalElevated(Some(option.command.clone()))
+                                        } else {
+                                            Action::NewTerminalWith(option.command.clone())
+                                        },
+                                    );
                                     ui.close();
                                 }
                             }

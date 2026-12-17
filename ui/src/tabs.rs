@@ -355,6 +355,14 @@ impl TabSet {
             .map(|t| t.shell().to_owned())
     }
 
+    /// 第 `i` 個分頁是不是以系統管理員身分執行的終端機（`live` 同 [`TabSet::doc_in`]）。
+    pub fn terminal_elevated(&self, live: Option<&Document>, i: usize) -> bool {
+        self.doc_in(live, i)
+            .terminal
+            .as_ref()
+            .is_some_and(|t| t.is_elevated())
+    }
+
     /// 第 `i` 個分頁是不是有還沒看的終端機通知（`live` 同 [`TabSet::doc_in`]）。
     pub fn terminal_attention(&self, live: Option<&Document>, i: usize) -> bool {
         self.doc_in(live, i)

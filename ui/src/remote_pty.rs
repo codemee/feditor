@@ -12,6 +12,7 @@
 //! 讀取端「現在沒有資料」要回傳 0 個位元組（不是錯誤），有新資料時再通知一次。
 
 use crate::elevated_proto::{self as proto, Message, Size, Spawn};
+use feditor_core::i18n::t;
 use alacritty_terminal::event::{OnResize, WindowSize};
 use alacritty_terminal::tty::{
     ChildEvent, EventedPty, EventedReadWrite, PTY_CHILD_EVENT_TOKEN, PTY_READ_WRITE_TOKEN,
@@ -131,13 +132,13 @@ impl RemotePty {
             Some(Message::Hello(_)) => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "連上來的程式不是剛才啟動的 helper（代碼不符）",
+                    t("連上來的程式不是剛才啟動的 helper（代碼不符）"),
                 ));
             }
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "helper 沒有先送出代碼",
+                    t("helper 沒有先送出代碼"),
                 ));
             }
         }
@@ -148,7 +149,7 @@ impl RemotePty {
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    "helper 沒有回報 shell 開好了就斷線",
+                    t("helper 沒有回報 shell 開好了就斷線"),
                 ));
             }
         };

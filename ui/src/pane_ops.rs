@@ -235,6 +235,13 @@ impl App {
         self.set_ref(id).and_then(|s| s.terminal_shell(live, i))
     }
 
+    /// 窗格 `id` 的第 `i` 個分頁是不是以系統管理員身分執行的終端機。
+    pub(crate) fn pane_tab_terminal_elevated(&self, id: PaneId, i: usize) -> bool {
+        let live = (id == self.layout.focus).then_some(&self.doc);
+        self.set_ref(id)
+            .is_some_and(|s| s.terminal_elevated(live, i))
+    }
+
     /// 窗格 `id` 的第 `i` 個分頁有沒有還沒看的終端機通知。
     pub(crate) fn pane_tab_attention(&self, id: PaneId, i: usize) -> bool {
         let live = (id == self.layout.focus).then_some(&self.doc);
@@ -863,7 +870,10 @@ impl App {
         let is_terminal = self.pane_tab_is_terminal(pane, i);
         // 終端機分頁：名稱前面放它執行的 shell 的圖示，一眼分得出是哪種 shell
         let shell = self.pane_tab_terminal_shell(pane, i);
-        let icon_w = if shell.is_some() { TAB_ICON + 4.0 } else { 0.0 };
+        // 以系統管理員身分執行的終端機：最前面多一個盾牌，整個標籤用強調色（見 [`admin_accent`]）
+        let admin = self.pane_tab_terminal_elevated(pane, i);
+        let shield_w = if admin { TAB_ICON + 4.0 } else { 0.0 };
+        let icon_w = shield_w + if shell.is_some() { TAB_ICON + 4.0 } else { 0.0 };
         let text = self.pane_tab_text_marked(pane, i, false);
         let active_here = i == self.pane_active(pane);
         let font = egui::TextStyle::Button.resolve(ui.style());
@@ -923,6 +933,26 @@ impl App {
                 v.selection.bg_fill,
             )
         };
+        // 管理員終端機：作用中的分頁整塊填滿強調色、配深色文字；背景分頁是較淡的強調色底、配淺一點的強調色文字
+        let admin_accent = crate::terminal_pane::admin_accent(ui.visuals().dark_mode);
+        let (fill, text_color) = if admin {
+            if active_here {
+                (admin_accent, egui::Color32::from_rgb(24, 12, 0))
+            } else if ui.visuals().dark_mode {
+                (fill, egui::Color32::from_rgb(255, 176, 120))
+            } else {
+                (fill, admin_accent)
+            }
+        } else {
+            (fill, text_color)
+        };
+        if admin && !active_here {
+            ui.painter().rect_filled(
+                rect.shrink2(egui::vec2(0.0, 2.0)),
+                egui::CornerRadius::same(5),
+                admin_accent.gamma_multiply(if over { 0.5 } else { 0.35 }),
+            );
+        }
         // 活頁簿標籤：作用中的分頁和下面的編輯區同一個底色，上方兩個圓角、下緣和編輯區接在一起；
         // 其他分頁沒有色塊，只有較淡的文字，滑鼠移上去才浮出一層淡底，分頁之間用細線隔開
         if active_here {
@@ -979,9 +1009,23 @@ impl App {
         );
         ui.painter()
             .galley_with_override_text_color(text_pos, galley, text_color);
+        if admin {
+            icons::paint(
+                ui,
+                Icon::Shield,
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.left() + pad + TAB_ICON / 2.0, rect.center().y),
+                    egui::vec2(TAB_ICON, TAB_ICON),
+                ),
+                text_color,
+            );
+        }
         if let Some(shell) = &shell {
             let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.left() + pad + TAB_ICON / 2.0, rect.center().y),
+                egui::pos2(
+                    rect.left() + pad + shield_w + TAB_ICON / 2.0,
+                    rect.center().y,
+                ),
                 egui::vec2(TAB_ICON, TAB_ICON),
             );
             let texture = self.shell_icons.get_by_command(ui.ctx(), shell);
@@ -1057,6 +1101,14 @@ impl App {
         } else if self.tab_drag.is_none() {
             if is_terminal {
                 let tip = t("終端機：雙按重新命名，拖曳標籤可以移到別的窗格，按 × 結束這個 shell");
+                let tip = if admin {
+                    format!(
+                        "{tip}\n{}",
+                        t("以系統管理員身分執行：這個終端機裡的程式都有最高權限，操作要小心")
+                    )
+                } else {
+                    tip.to_owned()
+                };
                 if attention {
                     response.on_hover_text(format!(
                         "{tip}\n{}",

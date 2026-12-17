@@ -104,6 +104,21 @@ pub struct TerminalPane {
     /// 剛剛從工作階段還原、送了復原命令的 Agent 代號與時間：Agent 還沒啟動起來（或終端機還沒開）時，
     /// 在 [`RESUME_GRACE`] 內先當作它還在，免得這時存檔把它漏掉。
     resumed_agent: Option<(String, std::time::Instant)>,
+    /// 這個終端機的 shell 以系統管理員身分執行（按住 Ctrl 點「新增終端機」開的）。不記進工作階段：
+    /// 重開之後回到一般權限，免得啟動時一次彈出好幾個 UAC。
+    elevated: bool,
+    /// 正在向使用者要系統管理員權限（UAC）、等 helper 連上；有結果（成功或失敗）之後就是 `None`。
+    /// 一併記下送出要求時的大小：helper 是照這個大小開的，所以終端機也要先用它，之後的調整照常傳過去。
+    elevation: Option<(crate::elevate::Request, GridSize, (u16, u16))>,
+}
+
+/// 管理員終端機的強調色（分頁、框線）：要醒目到不可能沒注意到，所以用橘紅，和一般的選取色分開。
+pub(crate) fn admin_accent(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgb(255, 106, 0) // EVA 二號機的橘
+    } else {
+        egui::Color32::from_rgb(204, 68, 0)
+    }
 }
 
 /// 送出復原命令之後，多久之內偵測不到 Agent 還是當作它在跑。
@@ -370,7 +385,19 @@ impl TerminalPane {
             app_thinks_focused: true,
             attention: false,
             resumed_agent: None,
+            elevated: false,
+            elevation: None,
         }
+    }
+
+    /// 這個終端機要以系統管理員身分執行 shell（第一次畫面開 shell 的時候會彈出 UAC）。
+    pub fn set_elevated(&mut self) {
+        self.elevated = true;
+    }
+
+    /// shell 是不是以系統管理員身分執行（含還在等使用者按 UAC 的）。
+    pub fn is_elevated(&self) -> bool {
+        self.elevated
     }
 
     /// 要記進工作階段的 Agent 代號：shell 底下正在跑的 Agent；偵測不到、但剛送過復原命令就沿用那個。
@@ -439,6 +466,12 @@ impl TerminalPane {
             .custom_name
             .clone()
             .unwrap_or_else(|| self.default_title());
+        // 管理員終端機：名稱後面標明，分頁上除了盾牌與顏色，文字也說清楚
+        let name = if self.elevated {
+            format!("{name}{}", t("（管理員）"))
+        } else {
+            name
+        };
         let detail = self
             .term
             .as_ref()
@@ -905,6 +938,23 @@ impl App {
         dir_override: Option<std::path::PathBuf>,
         name: Option<&str>,
     ) -> Result<u64, String> {
+        self.open_terminal_as(shell, dir_override, name, false)
+    }
+
+    /// 新增一個以系統管理員身分執行 shell 的終端機（按住 Ctrl 點「新增終端機」）。
+    /// 只有 Windows 支援；其他系統照一般終端機開，免得 Ctrl+點擊什麼都沒發生。
+    pub(crate) fn new_terminal_elevated(&mut self, shell: Option<String>) {
+        let _ = self.open_terminal_as(shell, None, None, cfg!(windows));
+    }
+
+    /// [`App::open_terminal`]，另外指定 shell 要不要以系統管理員身分執行（第一次畫面開 shell 時才彈出 UAC）。
+    fn open_terminal_as(
+        &mut self,
+        shell: Option<String>,
+        dir_override: Option<std::path::PathBuf>,
+        name: Option<&str>,
+        elevated: bool,
+    ) -> Result<u64, String> {
         let rect_of = |app: &App, id: PaneId| {
             app.pane_rects
                 .iter()
@@ -961,6 +1011,9 @@ impl App {
         let uid = doc.terminal.as_deref_mut().map_or(0, |t| {
             if let Some(name) = name {
                 t.set_custom_name(name);
+            }
+            if elevated {
+                t.set_elevated();
             }
             t.uid()
         });
@@ -1462,6 +1515,78 @@ fn history_has_text(
     })
 }
 
+/// 管理員終端機開 shell 的一步，每一幀呼叫直到開好或失敗：還沒送出要求就送出（會彈出 UAC），
+/// 已經送出就看有沒有結果。等待期間 `pane.elevation` 有值，畫面顯示說明。
+#[cfg(windows)]
+fn step_elevated(
+    pane: &mut TerminalPane,
+    ctx: &egui::Context,
+    size: GridSize,
+    cell: (u16, u16),
+    env: std::collections::HashMap<String, String>,
+) {
+    use crate::elevated_proto::{Size, Spawn};
+    if let Some((request, req_size, req_cell)) = &pane.elevation {
+        let Some(outcome) = request.poll() else {
+            return;
+        };
+        let (req_size, req_cell) = (*req_size, *req_cell);
+        pane.elevation = None;
+        match outcome {
+            Ok((remote, pid)) => {
+                match Terminal::spawn_elevated(ctx, req_size, req_cell, remote, pid) {
+                    Ok(t) => {
+                        if !pane.pending_input.is_empty() {
+                            t.write(std::mem::take(&mut pane.pending_input));
+                        }
+                        pane.term = Some(t);
+                    }
+                    Err(e) => pane.error = Some(tf!("無法開啟 shell：{e}", e = e)),
+                }
+            }
+            Err(e) => pane.error = Some(e),
+        }
+        return;
+    }
+    let (shell, env) = terminal::prepare_shell(&pane.shell, env);
+    // helper 的 PATH 不一定和這裡一樣，所以盡量先找出程式的完整路徑
+    let program = if std::path::Path::new(&shell.program).is_absolute() {
+        shell.program.clone()
+    } else {
+        terminal::program_path(&format!("\"{}\"", shell.program))
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| shell.program.clone())
+    };
+    let spawn = Spawn {
+        program,
+        args: shell.args,
+        cwd: pane
+            .dir
+            .clone()
+            .filter(|d| d.is_dir())
+            .map(|d| d.to_string_lossy().into_owned()),
+        env: env.into_iter().collect(),
+        size: Size {
+            cols: size.cols as u16,
+            lines: size.lines as u16,
+            cell_width: cell.0,
+            cell_height: cell.1,
+        },
+    };
+    pane.elevation = Some((crate::elevate::Request::start(ctx, spawn), size, cell));
+}
+
+#[cfg(not(windows))]
+fn step_elevated(
+    pane: &mut TerminalPane,
+    _ctx: &egui::Context,
+    _size: GridSize,
+    _cell: (u16, u16),
+    _env: std::collections::HashMap<String, String>,
+) {
+    pane.error = Some(t("只有 Windows 支援以系統管理員身分開啟終端機").to_owned());
+}
+
 /// 畫終端機的畫面（分頁列下面那一塊）；第一次畫的時候才開 shell。
 pub(crate) fn draw_body(
     ui: &mut egui::Ui,
@@ -1474,6 +1599,15 @@ pub(crate) fn draw_body(
     let bg = ui.visuals().extreme_bg_color;
     ui.painter()
         .rect_filled(body, egui::CornerRadius::same(4), bg);
+    // 管理員終端機：整個畫面外圍一圈強調色的粗框（和分頁上的盾牌、顏色一起，讓人不可能沒注意到）
+    if pane.elevated {
+        ui.painter().rect_stroke(
+            body,
+            egui::CornerRadius::same(4),
+            egui::Stroke::new(3.0, admin_accent(dark)),
+            egui::StrokeKind::Inside,
+        );
+    }
     let content = body.shrink(6.0);
     ui.set_clip_rect(content.intersect(ui.clip_rect()));
     // 一格的大小：用終端機自己的字級與字型（設定裡調整）
@@ -1506,26 +1640,42 @@ pub(crate) fn draw_body(
         }) {
             env.insert("PATH".to_owned(), path.to_string_lossy().into_owned());
         }
-        match Terminal::spawn_with_env(
-            &ctx,
-            size,
-            (cw as u16, ch as u16),
-            pane.dir.clone(),
-            &pane.shell,
-            env,
-        ) {
-            Ok(t) => {
-                if !pane.pending_input.is_empty() {
-                    t.write(std::mem::take(&mut pane.pending_input));
+        if pane.elevated {
+            step_elevated(pane, &ctx, size, (cw as u16, ch as u16), env);
+        } else {
+            match Terminal::spawn_with_env(
+                &ctx,
+                size,
+                (cw as u16, ch as u16),
+                pane.dir.clone(),
+                &pane.shell,
+                env,
+            ) {
+                Ok(t) => {
+                    if !pane.pending_input.is_empty() {
+                        t.write(std::mem::take(&mut pane.pending_input));
+                    }
+                    pane.term = Some(t);
                 }
-                pane.term = Some(t);
+                Err(e) => pane.error = Some(tf!("無法開啟 shell：{e}", e = e)),
             }
-            Err(e) => pane.error = Some(tf!("無法開啟 shell：{e}", e = e)),
         }
     }
     if let Some(e) = &pane.error {
         ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
             ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
+        });
+        return;
+    }
+    // 還在等使用者按 UAC：先顯示說明（shell 要等 helper 連上才有）
+    if pane.elevation.is_some() {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
+            ui.label(
+                egui::RichText::new(t(
+                    "正在等待系統管理員權限：請在彈出的使用者帳戶控制（UAC）視窗按「是」",
+                ))
+                .color(admin_accent(dark)),
+            );
         });
         return;
     }
