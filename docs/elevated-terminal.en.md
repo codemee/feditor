@@ -4,6 +4,8 @@
 
 Hold Ctrl and click "New terminal" to open a terminal whose shell runs **as administrator** (Windows only). It is meant for **emergencies**: open one when you briefly need full privileges (changing system settings, installing a service, reading or writing a protected folder), and close it when you are done. That is why it is deliberately not a routine feature: it is not saved in the session, it does not come back after a restart, and there is no "open as administrator by default".
 
+![Left: an administrator terminal; right: a normal terminal. The same `net session` shows an empty list as administrator and is denied as a normal user](images/elevated-terminal.png)
+
 How to use it is in [the Terminal section of the README](../README.en.md#terminal); this page covers why it is built this way, how, and what was and was not done about security.
 
 ## 1. Why it cannot just be started directly
