@@ -104,8 +104,8 @@ pub struct TerminalPane {
     /// 剛剛從工作階段還原、送了復原命令的 Agent 代號與時間：Agent 還沒啟動起來（或終端機還沒開）時，
     /// 在 [`RESUME_GRACE`] 內先當作它還在，免得這時存檔把它漏掉。
     resumed_agent: Option<(String, std::time::Instant)>,
-    /// 這個終端機的 shell 以系統管理員身分執行（按住 Ctrl 點「新增終端機」開的）。不記進工作階段：
-    /// 重開之後回到一般權限，免得啟動時一次彈出好幾個 UAC。
+    /// 這個終端機的 shell 以系統管理員身分執行（按住 Ctrl 點「新增終端機」開的）。完全不記進工作階段
+    /// （見 [`crate::tabs::TabSet::session_records`]）：重開之後不會出現，也不會變成一般權限的終端機回來。
     elevated: bool,
     /// 正在向使用者要系統管理員權限（UAC）、等 helper 連上；有結果（成功或失敗）之後就是 `None`。
     /// 一併記下送出要求時的大小：helper 是照這個大小開的，所以終端機也要先用它，之後的調整照常傳過去。

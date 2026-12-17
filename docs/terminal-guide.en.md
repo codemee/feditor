@@ -328,6 +328,13 @@ The IME is the part of a terminal most often overlooked, and the hardest to get 
 - Git's `bash.exe` has no icon of its own; use the one from `git-bash.exe` in the same folder.
 - For a Scoop shim, take the icon of the program it points to.
 
+### 11.5 A terminal that runs as administrator
+
+- A normal-privilege program cannot open an administrator shell directly through ConPTY; raising privileges must go through UAC, and UAC can only start a new process. The approach is to start another copy of yourself as administrator (the helper), which opens the ConPTY and the shell and relays the data back over a local socket.
+- The event loop only understands `EventedPty`, and on Windows the reading and writing threads of `alacritty_terminal` are in a private module, so you implement your own (a queue plus IOCP wake-ups).
+- Field note: calling `shutdown` on a duplicated socket handle does not wake another thread blocked reading the same socket, so each of the two threads has to report "I am done" itself instead of waking the other with `shutdown`.
+- This is an emergency feature and is not saved in the session. For the full design and the security trade-offs see [The administrator terminal](elevated-terminal.en.md).
+
 ## 12. Debugging toolbox
 
 A terminal problem is one where you **see the result but not the process**. Record the process first.

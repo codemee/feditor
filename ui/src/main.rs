@@ -13095,6 +13095,49 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn administrator_terminals_are_neither_recorded_nor_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.txt");
+        std::fs::write(&a, "aaa").unwrap();
+        let mut app = App::new(None, Settings::default());
+        app.open_path(&a);
+        app.new_terminal(); // 終端機 1：一般權限
+        app.new_terminal_elevated(None); // 終端機 2：管理員
+        let tabs = app.terminal_tabs();
+        assert_eq!(tabs.len(), 2);
+        assert!(
+            tabs.iter().any(|&(p, i)| app.pane_tab_terminal_elevated(p, i)),
+            "其中一個是管理員終端機"
+        );
+        let text = app.session_all().to_text();
+        let saved = session::Session::parse(&text);
+        let recorded: Vec<_> = saved.panes.iter().flat_map(|p| &p.terminals).collect();
+        assert_eq!(recorded.len(), 1, "只記一般權限的終端機：{text}");
+        assert_eq!(recorded[0].number, 1, "記下來的是「終端機 1」：{text}");
+
+        // 重新執行：只回來一般的那個，而且沒有任何一個是管理員
+        let mut fresh = App::new(None, Settings::default());
+        fresh.restore_from(&saved);
+        let back = fresh.terminal_tabs();
+        assert_eq!(back.len(), 1);
+        assert!(
+            back.iter().all(|&(p, i)| !fresh.pane_tab_terminal_elevated(p, i)),
+            "不會以管理員身分回來"
+        );
+
+        // 只有管理員終端機的工作階段：什麼終端機都不記
+        let mut only = App::new(None, Settings::default());
+        only.new_terminal_elevated(None);
+        assert_eq!(only.terminal_tabs().len(), 1);
+        let saved = session::Session::parse(&only.session_all().to_text());
+        assert!(
+            saved.panes.iter().all(|p| p.terminals.is_empty()),
+            "{saved:?}"
+        );
+    }
+
     #[test]
     fn a_pane_with_only_a_terminal_comes_back_and_a_missing_file_does_not_block_the_terminal() {
         let dir = tempfile::tempdir().unwrap();

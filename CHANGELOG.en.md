@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **Open a terminal as administrator (Windows, for emergencies)**: hold Ctrl and click the toolbar's "New terminal", or hold Ctrl and pick a shell in the dropdown; Windows shows UAC, and after you press "Yes" a terminal running as administrator opens. Its tab has a shield in front, the whole label in orange and "(Admin)" after the name, with a thick orange frame around the terminal. An administrator terminal is for the moments you briefly need full privileges: **it is not saved in the session, does not appear after restarting, and does not come back as a normal-privilege terminal**. Known limits: `feditor file` inside an administrator terminal is opened by the normal-privilege FEditor, so files only an administrator can read or write fail to open (use `--instance admin` for a separate administrator FEditor); it may fail to connect when UAC asks for another administrator's name and password. For the design and what was and was not done about security see [The administrator terminal](docs/elevated-terminal.en.md).
+
 ## [0.25.5] - 2026-12-16
 
 ### Added

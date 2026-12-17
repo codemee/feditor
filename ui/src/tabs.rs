@@ -298,6 +298,11 @@ impl TabSet {
                     _ => (&self.slots[i].doc, &self.slots[i].editor),
                 };
                 let record = if let Some(t) = &d.terminal {
+                    // 管理員終端機完全不記：重開之後不會出現，也不會變成一般權限的終端機回來
+                    // （沒有存檔的文字分頁也是這樣略過，後面分頁的位置照剩下的重新數）
+                    if t.is_elevated() {
+                        return None;
+                    }
                     TabRecord::Terminal {
                         number: t.number(),
                         name: t.custom_name().map(str::to_owned),
