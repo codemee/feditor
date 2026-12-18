@@ -310,6 +310,23 @@ impl FolderSearch {
         Some(next)
     }
 
+    /// 把某個檔案從結果中拿掉（右鍵「從結果中排除」；之後「全部取代」就不會動到它）。
+    /// 選取的那一筆若在別的檔案，拿掉之後仍然選著它（編號會跟著變）；在被拿掉的檔案裡就取消選取。
+    pub fn exclude_path(&mut self, path: &std::path::Path) {
+        let selected = self
+            .selected
+            .and_then(|i| self.hits.get(i))
+            .filter(|h| h.path != path)
+            .map(|h| (h.path.clone(), h.line, h.range.clone()));
+        self.hits.retain(|h| h.path != path);
+        self.selected = selected.and_then(|(p, line, range)| {
+            self.hits
+                .iter()
+                .position(|h| h.path == p && h.line == line && h.range == range)
+        });
+        self.scroll_to = None;
+    }
+
     /// 結果依檔案分組：同一個檔案的命中是連續的（搜尋是一個檔案一個檔案掃的，更新單一檔案時也放回原位）。
     pub fn file_groups(&self) -> Vec<FileGroup> {
         let mut out: Vec<FileGroup> = Vec::new();
@@ -384,6 +401,25 @@ fn describe(s: &Summary, text_scope: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn excluding_a_file_removes_its_hits_and_keeps_the_selection_on_the_same_hit() {
+        let hit = |path: &str, line: usize| feditor_core::grep::Hit {
+            path: path.into(),
+            line,
+            range: 0..1,
+            text: String::new(),
+            text_offset: 0,
+        };
+        let mut fs = FolderSearch::default();
+        fs.hits = vec![hit("a", 0), hit("a", 1), hit("b", 0), hit("c", 5)];
+        fs.selected = Some(3); // c 的第一筆
+        fs.exclude_path(std::path::Path::new("a"));
+        assert_eq!(fs.hits.len(), 2);
+        assert_eq!(fs.selected, Some(1), "選的還是 c，編號往前移");
+        fs.exclude_path(std::path::Path::new("c"));
+        assert_eq!(fs.selected, None, "選的那一筆被排除了");
+        assert_eq!(fs.file_groups().len(), 1);
+    }
     use super::*;
 
     fn wait_done(fs: &mut FolderSearch) {

@@ -1524,4 +1524,9 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("清除捲動歷史", "Clear scrollback"),
     ("在編輯器開啟「{}」", "Open “{}” in the editor"),
     ("把選取的文字開在新分頁", "Open selected text in a new tab"),
+    // ── 搜尋結果右鍵功能表 ──
+    ("複製這一行的文字", "Copy the text of this line"),
+    ("複製相對路徑", "Copy relative path"),
+    ("複製路徑和行號", "Copy path and line number"),
+    ("從結果中排除這個檔案", "Exclude this file from the results"),
 ];

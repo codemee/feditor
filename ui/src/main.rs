@@ -231,6 +231,58 @@ fn same_file(doc: Option<&std::path::Path>, hit: &std::path::Path) -> bool {
 }
 
 /// 結果表格「內容」欄的一行文字：去掉行首空白，命中的字用選取色標出。
+/// 搜尋結果列的右鍵功能表：複製、在檔案管理員顯示、從結果排除（開啟不放進來：單擊那一列就是開啟）。`index` 是這一列對應的命中編號；
+/// `line` 為真是命中表格的列（多一個「複製這一行」與「複製路徑和行號」）。
+fn result_menu(
+    ui: &mut egui::Ui,
+    folder: &folder_search::FolderSearch,
+    index: usize,
+    line: bool,
+    action: &mut Option<Action>,
+) {
+    let hit = &folder.hits[index];
+    let mut pick = |ui: &mut egui::Ui, label: &str, a: Action| {
+        if ui.button(label).clicked() {
+            *action = Some(a);
+            ui.close();
+        }
+    };
+    if line {
+        pick(ui, t("複製這一行的文字"), Action::CopyText(hit.text.clone()));
+    }
+    // 目前文件的搜尋結果沒有檔案路徑可以複製、顯示、排除
+    if folder.text_scope {
+        return;
+    }
+    if line {
+        ui.separator();
+    }
+    pick(
+        ui,
+        t("複製完整路徑"),
+        Action::CopyText(hit.path.display().to_string()),
+    );
+    pick(
+        ui,
+        t("複製相對路徑"),
+        Action::CopyText(folder.display_path(hit)),
+    );
+    if line {
+        pick(
+            ui,
+            t("複製路徑和行號"),
+            Action::CopyText(format!("{}:{}", hit.path.display(), hit.line + 1)),
+        );
+    }
+    pick(ui, t("在檔案管理員中顯示"), Action::RevealPath(hit.path.clone()));
+    ui.separator();
+    pick(
+        ui,
+        t("從結果中排除這個檔案"),
+        Action::ExcludeHitFile(hit.path.clone()),
+    );
+}
+
 fn hit_job(ui: &egui::Ui, hit: &feditor_core::grep::Hit) -> egui::text::LayoutJob {
     let chars: Vec<char> = hit.text.chars().collect();
     let start = hit
@@ -1187,6 +1239,12 @@ enum Action {
     EditorCommand(&'static str),
     /// 右鍵功能表：轉換選取的文字（大小寫、行排序、去掉外層包覆…）。
     EditorTransform(editor_menu::Transform),
+    /// 搜尋結果右鍵功能表：把一段文字複製到剪貼簿。
+    CopyText(String),
+    /// 搜尋結果右鍵功能表：在檔案管理員中顯示這個檔案。
+    RevealPath(PathBuf),
+    /// 搜尋結果右鍵功能表：把這個檔案從結果中拿掉。
+    ExcludeHitFile(PathBuf),
     /// 終端機右鍵功能表：把一段文字開在新的分頁（新文件）。
     OpenTextInTab(String),
     /// 分頁右鍵功能表：關閉窗格裡的一批分頁（保留 `CloseKeep` 指定的），有未儲存的逐一詢問。
@@ -3672,6 +3730,9 @@ impl App {
                     }
                 }
             }
+            Action::CopyText(text) => ctx.copy_text(text),
+            Action::RevealPath(path) => self.reveal_in_file_manager(&path),
+            Action::ExcludeHitFile(path) => self.folder.exclude_path(&path),
             Action::OpenTextInTab(text) => {
                 let mut doc = Document::new();
                 doc.buffer = feditor_core::Buffer::from_text(&text);
@@ -7830,8 +7891,15 @@ impl App {
                             );
                         });
                     });
-                    if row.response().clicked() {
+                    let response = row.response();
+                    if response.clicked() {
                         action = Some(Action::GotoHit(group.start));
+                    }
+                    // 目前文件的結果沒有檔案可以操作，檔案表格就沒有選單
+                    if !folder.text_scope {
+                        response.context_menu(|ui| {
+                            result_menu(ui, folder, group.start, false, &mut action)
+                        });
                     }
                 });
             });
@@ -7898,9 +7966,11 @@ impl App {
                                 .selectable(false),
                         );
                     });
-                    if row.response().clicked() {
+                    let response = row.response();
+                    if response.clicked() {
                         action = Some(Action::GotoHit(i));
                     }
+                    response.context_menu(|ui| result_menu(ui, folder, i, true, &mut action));
                 });
             });
         action
