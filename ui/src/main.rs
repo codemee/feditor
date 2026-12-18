@@ -1187,6 +1187,8 @@ enum Action {
     EditorCommand(&'static str),
     /// 右鍵功能表：轉換選取的文字（大小寫、行排序、去掉外層包覆…）。
     EditorTransform(editor_menu::Transform),
+    /// 終端機右鍵功能表：把一段文字開在新的分頁（新文件）。
+    OpenTextInTab(String),
     /// 分頁右鍵功能表：關閉窗格裡的一批分頁（保留 `CloseKeep` 指定的），有未儲存的逐一詢問。
     CloseTabs(panes::PaneId, pane_ops::CloseKeep),
     /// 分頁右鍵功能表：複製第幾個分頁的檔案路徑（第三個值為真只複製檔名）。
@@ -3669,6 +3671,12 @@ impl App {
                         self.push(LogKind::Info, message.to_owned());
                     }
                 }
+            }
+            Action::OpenTextInTab(text) => {
+                let mut doc = Document::new();
+                doc.buffer = feditor_core::Buffer::from_text(&text);
+                self.tabs.push(&mut self.doc, &mut self.editor, doc);
+                self.tab_changed();
             }
             Action::CloseTabs(pane, keep) => self.close_tabs_except(pane, keep),
             Action::CopyTabPath(pane, i, name_only) => {

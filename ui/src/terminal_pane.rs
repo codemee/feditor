@@ -1593,7 +1593,7 @@ pub(crate) fn draw_body(
     pane: &mut TerminalPane,
     body: egui::Rect,
     opts: &TerminalOptions,
-) {
+) -> Option<crate::Action> {
     let ctx = ui.ctx().clone();
     let dark = ui.visuals().dark_mode;
     let bg = ui.visuals().extreme_bg_color;
@@ -1665,7 +1665,7 @@ pub(crate) fn draw_body(
         ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
             ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
         });
-        return;
+        return None;
     }
     // 還在等使用者按 UAC：先顯示說明（shell 要等 helper 連上才有）
     if pane.elevation.is_some() {
@@ -1677,7 +1677,7 @@ pub(crate) fn draw_body(
                 .color(admin_accent(dark)),
             );
         });
-        return;
+        return None;
     }
     let preedit = pane
         .preedit
@@ -1688,7 +1688,7 @@ pub(crate) fn draw_body(
             cursor: 0,
         });
     let Some(term) = pane.term.as_mut() else {
-        return;
+        return None;
     };
     term.resize(size, (cw as u16, ch as u16));
 
@@ -1918,6 +1918,86 @@ pub(crate) fn draw_body(
         pane.mouse_button = None;
     }
 
+    // 右鍵功能表：程式沒有要求滑鼠回報時（或按住 Shift，這時 `report` 也是假的）才開；
+    // 程式要求滑鼠回報時，右鍵屬於程式（vim、htop、Claude Code 這類）
+    let mut action: Option<crate::Action> = None;
+    let mut menu_search = false;
+    if !report {
+        if resp.secondary_clicked() {
+            pane.want_focus = true;
+        }
+        let cwd = term.cwd();
+        resp.context_menu(|ui| {
+            let selected = term.term.lock().selection_to_string().filter(|s| !s.is_empty());
+            let has_selection = selected.is_some();
+            let key = |k: egui::Key| {
+                ui.ctx()
+                    .format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, k))
+            };
+            let (copy_key, paste_key, find_key) = (key(egui::Key::C), key(egui::Key::V), key(egui::Key::F));
+            ui.set_min_width(200.0);
+            if ui
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new(t("複製")).shortcut_text(copy_key),
+                )
+                .clicked()
+            {
+                if let Some(text) = &selected {
+                    ctx.copy_text(text.clone());
+                }
+                ui.close();
+            }
+            if ui
+                .add(egui::Button::new(t("貼上")).shortcut_text(paste_key))
+                .clicked()
+            {
+                // 剪貼簿內容由 eframe 讀好、下一個畫面以貼上事件送來；終端機要先拿回鍵盤焦點才收得到
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                pane.want_focus = true;
+                ui.close();
+            }
+            if ui.button(t("全選")).clicked() {
+                let mut g = term.term.lock();
+                let (top, bottom, last) = (g.topmost_line(), g.bottommost_line(), g.last_column());
+                let mut sel = Selection::new(SelectionType::Simple, Point::new(top, Column(0)), Side::Left);
+                sel.update(Point::new(bottom, last), Side::Right);
+                g.selection = Some(sel);
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .add(egui::Button::new(t("搜尋")).shortcut_text(find_key))
+                .clicked()
+            {
+                menu_search = true;
+                ui.close();
+            }
+            if ui.button(t("清除捲動歷史")).clicked() {
+                let mut g = term.term.lock();
+                g.grid_mut().clear_history();
+                g.selection = None;
+                ui.close();
+            }
+            if let Some(text) = &selected {
+                ui.separator();
+                if let Some(path) = path_from_selection(text, cwd.as_deref()) {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    if ui.button(tf!("在編輯器開啟「{}」", name)).clicked() {
+                        action = Some(crate::Action::OpenLocalFile(path));
+                        ui.close();
+                    }
+                }
+                if ui.button(t("把選取的文字開在新分頁")).clicked() {
+                    action = Some(crate::Action::OpenTextInTab(text.clone()));
+                    ui.close();
+                }
+            }
+        });
+    }
     // 搜尋：搜尋字串改了、或過了一小段時間就重新掃描整個終端機（含歷史）；要跳到目前這一筆時把畫面捲過去
     if let Some(search) = pane.search.as_mut() {
         let changed = search.query != search.scanned_query;
@@ -2451,8 +2531,41 @@ pub(crate) fn draw_body(
         pane.search = None;
         pane.want_focus = true;
     }
+    if menu_search {
+        // 同 `TerminalPane::open_search`（`term` 還借著 `pane`，不能呼叫整個 pane 的方法）
+        pane.search.get_or_insert_with(Search::default).focus_input = true;
+    }
+    action
 }
 
+/// 選取的文字如果是一個存在的檔案或資料夾路徑就回傳它：相對路徑相對於終端機目前的資料夾，
+/// 可以帶引號，也認得編譯器輸出常見的 `路徑:行` 與 `路徑:行:欄` 後綴（只開檔案，不跳到那一行）。
+fn path_from_selection(text: &str, cwd: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let text = text.trim().trim_matches(['"', '\'', '`']).trim();
+    if text.is_empty() || text.contains('\n') || text.len() > 1024 {
+        return None;
+    }
+    let mut candidate = text;
+    for _ in 0..3 {
+        let path = std::path::Path::new(candidate);
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            cwd?.join(path)
+        };
+        if full.exists() {
+            return Some(full);
+        }
+        // 拿掉結尾的「:數字」再試（最多兩個：行與欄）
+        match candidate.rsplit_once(':') {
+            Some((head, tail)) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => {
+                candidate = head;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
 /// WCAG 相對亮度。
 fn luminance(c: Color32) -> f32 {
     let channel = |v: u8| {
@@ -2695,6 +2808,22 @@ impl Palette {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_selected_path_opens_only_when_it_exists_and_ignores_quotes_and_line_suffixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.rs");
+        std::fs::write(&file, "fn main() {}").unwrap();
+        let cwd = Some(dir.path());
+        assert_eq!(path_from_selection("main.rs", cwd), Some(file.clone()));
+        assert_eq!(path_from_selection("  \"main.rs\"  ", cwd), Some(file.clone()), "引號與空白");
+        assert_eq!(path_from_selection("main.rs:12", cwd), Some(file.clone()), "路徑:行");
+        assert_eq!(path_from_selection("main.rs:12:5", cwd), Some(file.clone()), "路徑:行:欄");
+        assert_eq!(path_from_selection(file.to_str().unwrap(), None), Some(file.clone()), "絕對路徑不需要 cwd");
+        assert_eq!(path_from_selection("missing.rs", cwd), None);
+        assert_eq!(path_from_selection("main.rs", None), None, "相對路徑沒有 cwd 就不知道在哪");
+        assert_eq!(path_from_selection("two\nlines", cwd), None);
+        assert_eq!(path_from_selection("   ", cwd), None);
+    }
     use super::*;
     use crate::settings::DEFAULT_TERMINAL_MIN_CONTRAST as MIN_CONTRAST;
     use alacritty_terminal::vte::ansi::Rgb;

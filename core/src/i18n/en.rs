@@ -1520,4 +1520,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("複製檔名", "Copy file name"),
     ("在檔案管理員中顯示", "Show in file manager"),
     ("在終端機開啟所在的資料夾", "Open containing folder in a terminal"),
+    // ── 終端機右鍵功能表 ──
+    ("清除捲動歷史", "Clear scrollback"),
+    ("在編輯器開啟「{}」", "Open “{}” in the editor"),
+    ("把選取的文字開在新分頁", "Open selected text in a new tab"),
 ];

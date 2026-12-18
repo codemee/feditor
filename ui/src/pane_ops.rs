@@ -1391,12 +1391,14 @@ impl App {
                 let options = settings.view;
                 if id == layout.focus {
                     if let Some(terminal) = doc.terminal.as_mut() {
-                        crate::terminal_pane::draw_body(
+                        if let Some(a) = crate::terminal_pane::draw_body(
                             ui,
                             terminal,
                             body,
                             &crate::terminal_pane::TerminalOptions::from_settings(settings),
-                        );
+                        ) {
+                            action = Some(a);
+                        }
                     } else {
                         let reveal = std::mem::take(&mut find.reveal);
                         let highlight = find.current_chars.clone();
@@ -1435,12 +1437,14 @@ impl App {
                     if let Some(terminal) = d.terminal.as_mut() {
                         // 沒有焦點的窗格不能搶鍵盤焦點（剛開啟、還記著「要焦點」的終端機會一畫出來就搶走）
                         terminal.want_focus = false;
-                        crate::terminal_pane::draw_body(
+                        if let Some(a) = crate::terminal_pane::draw_body(
                             ui,
                             terminal,
                             body,
                             &crate::terminal_pane::TerminalOptions::from_settings(settings),
-                        );
+                        ) {
+                            action = Some(a);
+                        }
                     } else {
                         show_pane_editor(ui, id, d, e, options, None, None, false, &*settings);
                     }
