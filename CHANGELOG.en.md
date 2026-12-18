@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-18
+
 ### Fixed
 - **Blurry FEditor icon in the Linux application menu**: the icon is 256 pixels but was placed in the `512x512` icon folder, so the desktop took it for a 512-pixel icon, read it at half size and scaled it up. It now goes in `~/.local/share/icons/hicolor/256x256/apps/`, and the `512x512` copy left by older versions is removed on the next start.
 
