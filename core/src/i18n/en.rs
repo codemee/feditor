@@ -131,7 +131,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("錄製的巨集", "Recorded macro"),
     ("儲存錄好的巨集", "Save the recorded macro"),
     ("為這支巨集取個名字：", "Give this macro a name:"),
-    ("放棄", "Discard"),
     ("重新命名巨集", "Rename macro"),
     ("「{}」的新名稱：", "New name for “{}”:"),
     (
@@ -191,7 +190,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "確定要刪除巨集「{}」嗎？檔案會被刪除。",
         "Delete macro “{}”? The file will be deleted.",
     ),
-    ("刪除", "Delete"),
     ("已刪除巨集 {}", "Deleted macro {}"),
     ("無法刪除 {}：{}", "Cannot delete {}: {}"),
     ("找不到設定資料夾", "The settings folder was not found"),
@@ -402,7 +400,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "The user settings folder was not found; settings will not be saved",
     ),
     ("儲存", "Save"),
-    ("不儲存", "Don't save"),
     ("取消", "Cancel"),
     (
         "「{}」有尚未儲存的修改。要在{}之前儲存嗎？",
@@ -509,7 +506,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "“{}” was changed by another program, and you also have unsaved changes in the editor. Reload it? (Your changes will be discarded)",
     ),
     ("重新載入", "Reload"),
-    ("保留我的版本", "Keep my version"),
     ("開啟檔案", "Open file"),
     (
         "{} 已經開啟，切換到該分頁",
@@ -701,7 +697,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("留空使用系統預設", "Leave empty for the system default"),
     ("安全界線", "Margin guide"),
     ("Tab 欄數", "Tab width"),
-    ("全部不儲存", "Don't save any"),
     ("程式碼", "Source code"),
     ("設定檔", "Config files"),
     (
@@ -976,7 +971,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Search for the runtime environment again",
     ),
     ("{}：找不到", "{}: not found"),
-    ("知道了", "OK"),
     ("已加入 feditor 指令", "feditor command added"),
     (
         "已在 {} 建立 feditor 指令。\n\n請確認這個資料夾在 PATH 裡，否則終端機找不到指令。如果還沒有，把下面這行加到 ~/.zshrc（bash 用 ~/.bashrc）之後重開終端機：\n\nexport PATH=\"$HOME/.local/bin:$PATH\"\n\n之後在終端機輸入 feditor 檔案 就能開啟檔案。",
@@ -1075,7 +1069,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "An external program (for example an AI coding agent) asked to install this. Read it before pressing Install.",
     ),
     ("要安裝這個{}嗎？", "Install this {}?"),
-    ("覆蓋並安裝", "Overwrite and install"),
     ("安裝要求已逾時，沒有安裝", "The install request timed out; nothing was installed"),
     ("已取消安裝{}", "Canceled installing the {}"),
     ("使用者沒有同意安裝", "The user did not agree to the installation"),

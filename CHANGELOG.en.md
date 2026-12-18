@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-18
+
 ### Added
 - **Context menus**: the editor, tabs, the terminal, the search result tables and the Markdown preview now have context menus, each with only the items that make sense there.
   - **Editor**: clipboard, Surround with (built-in plus custom; a custom prefix and suffix can be saved to the menu, edited and removed, stored as `wrap_custom` in the settings file), Remove surrounding (detected or with a given prefix and suffix), search only in the selection, Convert (case, sort, dedupe, reverse lines), line operations, Code, Macros, open the link under the caret.
