@@ -26,13 +26,28 @@ Markdown 預覽把 `$…$`（行內）與 `$$…$$`（獨立一行）裡的 LaTe
 
 RaTeX 支援大部分 KaTeX 的語法：
 
+| 類別 | 寫法 | 結果 |
+|---|---|---|
+| 行內公式 | `$E = mc^2$` | $E = mc^2$ |
+| 分數與根號 | `\frac{a}{b}`、`\sqrt{x^2+y^2}`、`\sqrt[3]{x}` | $\frac{a}{b}$、$\sqrt{x^2+y^2}$、$\sqrt[3]{x}$ |
+| 上下標 | `x^2`、`a_{i,j}`、`\sum_{i=1}^{n} i`、`\int_0^\infty` | $x^2$、$a_{i,j}$、$\sum_{i=1}^{n} i$、$\int_0^\infty$ |
+| 希臘字母 | `\alpha \beta \Gamma \Omega` | $\alpha \beta \Gamma \Omega$ |
+| 矩陣 | `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` | $\begin{pmatrix} a & b \\ c & d \end{pmatrix}$ |
+| 文字 | `\text{面積} = \pi r^2` | $\text{面積} = \pi r^2$ |
+
+「結果」欄是 GitHub 畫出來的，字型與間距和 FEditor 的預覽略有不同；在 FEditor 裡開這份文件，預覽會用自己的排版畫同樣的公式。
+
+獨立公式用 `$$` 包住，置中，分數與上下限用大的排法：
+
 ```text
-分數與根號   \frac{a}{b}   \sqrt{x^2+y^2}   \sqrt[3]{x}
-上下標       x^2   a_{i,j}   \sum_{i=1}^{n} i   \int_0^\infty
-希臘字母     \alpha \beta \Gamma \Omega
-矩陣         \begin{pmatrix} a & b \\ c & d \end{pmatrix}
-文字         \text{面積} = \pi r^2
+$$
+\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+$$
 ```
+
+$$
+\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+$$
 
 不支援的指令會被當成語法錯誤，顯示原文與原因。
 

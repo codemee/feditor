@@ -26,13 +26,28 @@ The Markdown preview draws LaTeX math between `$…$` (inline) and `$$…$$` (di
 
 RaTeX supports most of KaTeX's syntax:
 
+| Kind | Write | Result |
+|---|---|---|
+| Inline formula | `$E = mc^2$` | $E = mc^2$ |
+| Fractions, roots | `\frac{a}{b}`, `\sqrt{x^2+y^2}`, `\sqrt[3]{x}` | $\frac{a}{b}$, $\sqrt{x^2+y^2}$, $\sqrt[3]{x}$ |
+| Scripts | `x^2`, `a_{i,j}`, `\sum_{i=1}^{n} i`, `\int_0^\infty` | $x^2$, $a_{i,j}$, $\sum_{i=1}^{n} i$, $\int_0^\infty$ |
+| Greek letters | `\alpha \beta \Gamma \Omega` | $\alpha \beta \Gamma \Omega$ |
+| Matrices | `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` | $\begin{pmatrix} a & b \\ c & d \end{pmatrix}$ |
+| Text | `\text{area} = \pi r^2` | $\text{area} = \pi r^2$ |
+
+The "Result" column is drawn by GitHub, so its fonts and spacing differ slightly from FEditor's preview; open this page in FEditor and the preview draws the same formulas with its own layout.
+
+A display formula is wrapped in `$$`, centered, with fractions and limits in the large layout:
+
 ```text
-Fractions, roots   \frac{a}{b}   \sqrt{x^2+y^2}   \sqrt[3]{x}
-Scripts            x^2   a_{i,j}   \sum_{i=1}^{n} i   \int_0^\infty
-Greek letters      \alpha \beta \Gamma \Omega
-Matrices           \begin{pmatrix} a & b \\ c & d \end{pmatrix}
-Text               \text{area} = \pi r^2
+$$
+\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+$$
 ```
+
+$$
+\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+$$
 
 Commands that are not supported are treated as syntax errors, with the source and the reason shown.
 
