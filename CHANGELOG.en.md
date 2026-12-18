@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Added
+- **Context menus**: the editor, tabs, the terminal, the search result tables and the Markdown preview now have context menus, each with only the items that make sense there.
+  - **Editor**: clipboard, Surround with (built-in plus custom; a custom prefix and suffix can be saved to the menu, edited and removed, stored as `wrap_custom` in the settings file), Remove surrounding (detected or with a given prefix and suffix), search only in the selection, Convert (case, sort, dedupe, reverse lines), line operations, Code, Macros, open the link under the caret.
+  - **Tabs**: rename, close others / left / right / all (asking for each unsaved one), copy path or name, reveal in the file manager, open the folder in a terminal.
+  - **Terminal**: copy, paste, select all, find, clear scrollback, open a selected file path, open the selected text in a new tab. While a program asks for mouse reporting the right button still belongs to it; hold Shift to get FEditor's menu.
+  - **Search results**: copy paths and line text, reveal in the file manager, exclude this file from the results.
+  - **Markdown preview**: copy the Markdown source of this block.
+  - See [Context menus](docs/context-menus.en.md).
+
 ## [0.26.0] - 2026-12-17
 
 ### Added

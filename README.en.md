@@ -284,6 +284,21 @@ The `>_` toolbar button (Ctrl+Shift+`) adds a terminal running the system's defa
 - **Folder scope** accepts a file name filter (such as `*.rs;*.toml`), runs in the background and can be stopped at any time. It detects encodings automatically and skips binary files, files over 20 MiB, and `.git` / `target` / `node_modules`; at most 5000 results are listed (every match is one result, so a line with three matches lists three).
 - **Folder scope can replace too**: select a row in the table and press "replace this match" to open that file, replace in its tab (undoable) and move on to the next result; "replace all" asks first: files already open in tabs are changed in their tabs (undoable, not saved yet), the other files are written to disk directly (keeping their encoding and line endings; this cannot be undone).
 
+## Context menus
+
+Right-clicking these places opens a menu with only the items that make sense there:
+
+| Where | Items |
+|---|---|
+| Editor | Cut / Copy / Paste / Select all; **Surround with** (built-in brackets, quotes and Markdown marks, or type your own prefix and suffix, save it to the menu, and edit or remove it later); **Remove surrounding** (detected automatically, or type the prefix and suffix to remove); search only in the selection, search the selected text or the word under the caret, search in folder; Convert (case, sort lines, remove duplicate lines, reverse lines); line operations; Code (comment, indent, format); Macros; Open link when the caret is on a link |
+| Tabs | Rename; close this / others / left / right / all tabs (asking for each unsaved one); copy full path, copy file name; reveal in the file manager; open the folder in a terminal |
+| Terminal | Copy, Paste, Select all, Find, Clear scrollback; "Open in the editor" when the selection is an existing file path (understands `path:line:col`); open the selected text in a new tab |
+| Search results | Copy full / relative path, reveal in the file manager, exclude this file from the results; the hit table adds copy the text of this line and copy path and line number |
+| Markdown preview | Copy the Markdown source of this block (the block is found from where you clicked); diagrams and formulas keep their own copy and save lists |
+
+- While the program running in a terminal asks for mouse reporting (vim, htop, Claude Code and the like), the right button belongs to that program and no menu opens; hold Shift while right-clicking to get FEditor's menu.
+- Custom "Surround with" items are stored in the settings file as `wrap_custom = prefix|suffix` (one per line, at most 30) and are shown apart from the built-in ones.
+- For the design and implementation see [Context menus](docs/context-menus.en.md).
 ## Appearance and settings
 
 The "⋯" on the right of the toolbar (left of the window buttons) is the **settings** panel; its last page, "About", shows the version:
@@ -364,6 +379,7 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md): folding the title bar into the toolbar, resizing from the window edges, and what it took to make the Snap Layouts flyout appear.
 - [Troubleshooting log: the window shakes while dragging its edge](docs/troubleshooting-resize-jitter.en.md): backend comparisons and validation of DX12/DirectComposition, replacing OpenGL and removing the one-pixel maximization exception.
 - [Troubleshooting log: random color blocks on math formulas](docs/troubleshooting-math-color-blocks.en.md): diagnosing the GPU misreading fully transparent texture tiles, and the workaround.
+- [Context menus](docs/context-menus.en.md): the items of each context menu, the special handling in the terminal and the preview, and the settings-file format of custom surround items.
 - [Development guide](docs/development.en.md): project layout, design decisions, building, testing, releasing.
 - [Changelog](CHANGELOG.en.md).
 - [Third-party notices](THIRD-PARTY-NOTICES.md).
