@@ -260,7 +260,9 @@ mod tests {
         );
         let dir = tempfile::tempdir().unwrap();
         let icon = icon_path(dir.path());
-        assert!(icon.to_string_lossy().contains(&format!("/{w}x{h}/apps/")), "{w}x{h} → {}", icon.display());
+        // 逐段比對路徑（Windows 的分隔符號是 `\`，不能比對字串）
+        let size_dir = icon.parent().and_then(Path::parent).and_then(Path::file_name);
+        assert_eq!(size_dir, Some(std::ffi::OsStr::new(&format!("{w}x{h}"))), "{}", icon.display());
         // 舊版留下的 512x512 圖示：安裝時清掉
         let legacy = legacy_icon_path(dir.path());
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
