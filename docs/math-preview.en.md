@@ -29,11 +29,27 @@ RaTeX supports most of KaTeX's syntax:
 | Kind | Write | Result |
 |---|---|---|
 | Inline formula | `$E = mc^2$` | $E = mc^2$ |
-| Fractions, roots | `\frac{a}{b}`, `\sqrt{x^2+y^2}`, `\sqrt[3]{x}` | $\frac{a}{b}$, $\sqrt{x^2+y^2}$, $\sqrt[3]{x}$ |
-| Scripts | `x^2`, `a_{i,j}`, `\sum_{i=1}^{n} i`, `\int_0^\infty` | $x^2$, $a_{i,j}$, $\sum_{i=1}^{n} i$, $\int_0^\infty$ |
+| Fraction | `\frac{a}{b}` | $\frac{a}{b}$ |
+| Square root | `\sqrt{x^2+y^2}` | $\sqrt{x^2+y^2}$ |
+| Cube root | `\sqrt[3]{x}` | $\sqrt[3]{x}$ |
+| Superscript | `x^2` | $x^2$ |
+| Subscript | `a_{i,j}` | $a_{i,j}$ |
+| Sum | `\sum_{i=1}^{n} i` | $\sum_{i=1}^{n} i$ |
+| Integral | `\int_0^\infty` | $\int_0^\infty$ |
 | Greek letters | `\alpha \beta \Gamma \Omega` | $\alpha \beta \Gamma \Omega$ |
-| Matrices | `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` | $\begin{pmatrix} a & b \\ c & d \end{pmatrix}$ |
 | Text | `\text{area} = \pi r^2` | $\text{area} = \pi r^2$ |
+
+Each cell holds one formula (GitHub fails to draw some when a cell holds several). A matrix separates rows with `\\`, which Markdown eats inside a table, so it goes in a display formula:
+
+```text
+$$
+\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+$$
+```
+
+$$
+\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+$$
 
 The "Result" column is drawn by GitHub, so its fonts and spacing differ slightly from FEditor's preview; open this page in FEditor and the preview draws the same formulas with its own layout.
 
