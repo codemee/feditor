@@ -529,9 +529,71 @@ impl App {
                             action = Some(crate::Action::OpenLocalFile(path));
                         }
                     }
+                    if let Some(a) = self.preview_menu(ui, id, content) {
+                        action = Some(a);
+                    }
                 }
             }
         });
+        action
+    }
+
+    /// 預覽的右鍵功能表（Markdown 預覽）：以按下去的位置判斷是哪個區塊，可以複製那個區塊的原始碼
+    /// （不放「在編輯器中定位」：同步捲動開著時編輯器本來就會跟著捲過去）。
+    /// 文字選取的複製仍然用 Ctrl+C。預覽內容不是整片可以掛 `context_menu` 的單一元件（滑鼠要能點連結、選字），
+    /// 所以這裡自己看右鍵事件，用 `Popup` 開在按下去的位置。
+    fn preview_menu(
+        &self,
+        ui: &mut egui::Ui,
+        id: PaneId,
+        area: egui::Rect,
+    ) -> Option<crate::Action> {
+        use egui::{PopupKind, SetOpenCommand};
+        let ctx = ui.ctx().clone();
+        let preview = self.previews.get(&id)?;
+        let Some(preview::Rendered::Markdown(_, lines)) = preview.rendered() else {
+            return None;
+        };
+        let menu_id = egui::Id::new(("preview_menu", id));
+        let target_id = menu_id.with("target");
+        let total_lines = self.doc.buffer.line_count();
+        // 這一幀已經有別的選單開了（例如圖表、公式自己的右鍵功能表）就不要再開
+        let busy = egui::Popup::is_any_open(&ctx) && !egui::Popup::is_id_open(&ctx, menu_id);
+        let clicked = ctx
+            .input(|i| {
+                i.pointer
+                    .button_clicked(egui::PointerButton::Secondary)
+                    .then(|| i.pointer.interact_pos())
+                    .flatten()
+            })
+            .filter(|p| area.contains(*p) && !busy);
+        let opened = clicked.and_then(|pos| {
+            let y = pos.y - area.min.y + preview.sync.offset;
+            let (start, end) =
+                crate::scroll_sync::block_at_offset(lines, &preview.sync.tops, total_lines, y)?;
+            ctx.data_mut(|d| d.insert_temp(target_id, (pos, start, end)));
+            Some(())
+        });
+        let (pos, start, end) = ctx.data(|d| d.get_temp::<(egui::Pos2, usize, usize)>(target_id))?;
+        let mut action = None;
+        egui::Popup::new(menu_id, ctx.clone(), pos, ui.layer_id())
+            .kind(PopupKind::Menu)
+            .layout(egui::Layout::top_down_justified(egui::Align::Min))
+            .style(egui::containers::menu::menu_style)
+            .gap(0.0)
+            .open_memory(opened.map(|_| SetOpenCommand::Bool(true)))
+            .show(|ui| {
+                if ui.button(t("複製這個區塊的 Markdown 原始碼")).clicked() {
+                    let buf = &self.doc.buffer;
+                    let from = buf.line_start(start.min(total_lines));
+                    let to = if end >= total_lines { buf.len_chars() } else { buf.line_start(end) };
+                    let text = buf.slice(from..to);
+                    action = Some(crate::Action::CopyText(
+                        text.trim_end_matches(['\r', '\n']).to_owned(),
+                    ));
+                    ui.close();
+                }
+            });
         action
     }
 }

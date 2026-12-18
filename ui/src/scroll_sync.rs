@@ -201,9 +201,38 @@ pub fn line_at_offset(lines: &[usize], tops: &[f32], total_lines: usize, offset:
     start + frac * (end - start)
 }
 
+/// 預覽內容（從內容頂端算起）`y` 像素處的區塊，在原文佔的行範圍 `(起始行, 結束行)`（結束行不含，至少涵蓋一行）。
+/// 沒有區塊資訊（外掛轉出來的內容）或 `y` 超出內容就是 `None`。
+pub fn block_at_offset(
+    lines: &[usize],
+    tops: &[f32],
+    total_lines: usize,
+    y: f32,
+) -> Option<(usize, usize)> {
+    let n = lines.len();
+    if n == 0 || tops.len() != n + 1 || y < 0.0 || y > tops[n] {
+        return None;
+    }
+    let i = tops[..n].partition_point(|&t| t <= y).saturating_sub(1);
+    let (start, end) = span_of(lines, total_lines, i);
+    let (start, end) = (start as usize, end as usize);
+    Some((start, end.max(start + 1).min(total_lines.max(start + 1))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_in_the_preview_maps_to_the_source_lines_of_its_block() {
+        let (lines, tops) = ([0usize, 4, 10], [0.0f32, 100.0, 150.0, 400.0]);
+        assert_eq!(block_at_offset(&lines, &tops, 20, 50.0), Some((0, 4)));
+        assert_eq!(block_at_offset(&lines, &tops, 20, 100.0), Some((4, 10)));
+        assert_eq!(block_at_offset(&lines, &tops, 20, 399.0), Some((10, 20)), "最後一個區塊到文件結尾");
+        assert_eq!(block_at_offset(&lines, &tops, 20, 401.0), None, "超出內容");
+        assert_eq!(block_at_offset(&lines, &tops, 20, -1.0), None);
+        assert_eq!(block_at_offset(&[], &[0.0], 20, 0.0), None, "沒有區塊資訊");
+    }
 
     // 三個區塊：從第 0、4、10 行開始，文件共 20 行；頂端在 0、100、150 像素，內容高 400
     const LINES: [usize; 3] = [0, 4, 10];

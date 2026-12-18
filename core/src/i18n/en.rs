@@ -1529,4 +1529,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("複製相對路徑", "Copy relative path"),
     ("複製路徑和行號", "Copy path and line number"),
     ("從結果中排除這個檔案", "Exclude this file from the results"),
+    // ── 預覽右鍵功能表 ──
+    ("複製這個區塊的 Markdown 原始碼", "Copy the Markdown source of this block"),
 ];
