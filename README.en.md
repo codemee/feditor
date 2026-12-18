@@ -152,6 +152,8 @@ After installing, restart the agent (or start a new conversation) so it loads th
 
 Operations are driven by **toolbar buttons**; there are no menus. Buttons show only icons, with the text description (and shortcut) in the tooltip.
 
+The buttons of **confirmation dialogs** (unsaved changes, rename, delete, install and so on) have **access keys**, shown as an underlined letter, for example <u>S</u>ave, Do<u>n</u>'t save, <u>C</u>ancel. In a dialog without a text box, pressing the letter alone is the same as pressing that button; in a dialog with a text box (for example rename) the letter would be typed into the box, so press **Alt+letter** instead. Enter always presses the first button and Esc cancels. Letters never repeat within one dialog; the Chinese interface puts the letter in parentheses, as in "儲存(<u>S</u>)".
+
 | Button | Shortcut | Description |
 |---|---|---|
 | New / Open / Save / Save As | Ctrl+N / O / S / Shift+S | Basic file operations; unsaved changes are asked about before closing or switching documents |

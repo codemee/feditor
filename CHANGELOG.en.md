@@ -12,6 +12,7 @@
   - **Search results**: copy paths and line text, reveal in the file manager, exclude this file from the results.
   - **Markdown preview**: copy the Markdown source of this block.
   - See [Context menus](docs/context-menus.en.md).
+- **Access keys on the buttons of confirmation dialogs**: the buttons of the unsaved changes, rename, reload, close terminal, delete, remove and install dialogs show an underlined access-key letter (written as "儲存(S)" in the Chinese interface). Without a text box the letter alone or Alt+letter presses the button; with a text box only Alt+letter does, and letters are typed into the box as usual. Letters never repeat within one dialog. The operating system's own message boxes are not covered.
 
 ## [0.26.0] - 2026-12-17
 
