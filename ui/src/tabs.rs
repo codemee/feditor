@@ -275,6 +275,11 @@ impl TabSet {
         (d.name(), full, d.dirty)
     }
 
+    /// 第 `i` 個分頁的檔案路徑；沒存過檔的文件與終端機沒有（`live` 同 [`TabSet::doc_in`]）。
+    pub fn doc_path(&self, live: Option<&Document>, i: usize) -> Option<std::path::PathBuf> {
+        self.doc_in(live, i).path.clone()
+    }
+
     /// 分頁標籤：（檔名, 完整路徑, 有沒有未儲存的修改）。
     pub fn label(&self, doc: &Document, i: usize) -> (String, String, bool) {
         self.label_with(Some(doc), i)

@@ -59,6 +59,30 @@ pub enum TabCmd {
     Rename(usize),
 }
 
+/// 「關閉其他分頁」這類操作要留下哪些分頁（以第幾個分頁表示）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseKeep {
+    /// 只留這一個。
+    Only(usize),
+    /// 留這一個和它左邊的（關閉右側）。
+    UpTo(usize),
+    /// 留這一個和它右邊的（關閉左側）。
+    From(usize),
+    /// 都不留。
+    Nothing,
+}
+
+impl CloseKeep {
+    pub fn keeps(self, tab: usize) -> bool {
+        match self {
+            CloseKeep::Only(i) => tab == i,
+            CloseKeep::UpTo(i) => tab <= i,
+            CloseKeep::From(i) => tab >= i,
+            CloseKeep::Nothing => false,
+        }
+    }
+}
+
 /// 搬動分頁的去處。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -253,6 +277,12 @@ impl App {
     pub(crate) fn pane_tab_busy(&self, id: PaneId, i: usize) -> bool {
         let live = (id == self.layout.focus).then_some(&self.doc);
         self.set_ref(id).is_some_and(|s| s.terminal_busy(live, i))
+    }
+
+    /// 窗格 `id` 的第 `i` 個分頁的檔案路徑（沒存過檔的文件、終端機沒有）。
+    pub(crate) fn pane_tab_path(&self, id: PaneId, i: usize) -> Option<std::path::PathBuf> {
+        let live = (id == self.layout.focus).then_some(&self.doc);
+        self.set_ref(id).and_then(|s| s.doc_path(live, i))
     }
 
     /// 窗格 `id` 的第 `i` 個分頁是不是終端機。
@@ -862,6 +892,68 @@ impl App {
                 });
         });
     }
+    /// 分頁的右鍵功能表：重新命名、關閉（其他、左側、右側、全部）、檔案路徑與所在資料夾的捷徑。
+    fn tab_context_menu(&self, ui: &mut egui::Ui, pane: PaneId, i: usize, action: &mut Option<Action>) {
+        let count = self.pane_tab_count(pane);
+        let live = (pane == self.layout.focus).then_some(&self.doc);
+        let path = self.set_ref(pane).and_then(|s| s.doc_path(live, i));
+        let mut pick = |ui: &mut egui::Ui, label: &str, enabled: bool, a: Action| {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                *action = Some(a);
+                ui.close();
+            }
+        };
+        pick(
+            ui,
+            t("重新命名"),
+            true,
+            Action::PaneTab(pane, TabCmd::Rename(i)),
+        );
+        ui.separator();
+        pick(
+            ui,
+            t("關閉這個分頁"),
+            true,
+            Action::PaneTab(pane, TabCmd::Close(i)),
+        );
+        pick(
+            ui,
+            t("關閉其他分頁"),
+            count > 1,
+            Action::CloseTabs(pane, CloseKeep::Only(i)),
+        );
+        pick(
+            ui,
+            t("關閉左側的分頁"),
+            i > 0,
+            Action::CloseTabs(pane, CloseKeep::From(i)),
+        );
+        pick(
+            ui,
+            t("關閉右側的分頁"),
+            i + 1 < count,
+            Action::CloseTabs(pane, CloseKeep::UpTo(i)),
+        );
+        pick(
+            ui,
+            t("關閉全部分頁"),
+            true,
+            Action::CloseTabs(pane, CloseKeep::Nothing),
+        );
+        // 存過檔的檔案才有路徑可以複製、顯示
+        if path.is_some() {
+            ui.separator();
+            pick(ui, t("複製完整路徑"), true, Action::CopyTabPath(pane, i, false));
+            pick(ui, t("複製檔名"), true, Action::CopyTabPath(pane, i, true));
+            pick(ui, t("在檔案管理員中顯示"), true, Action::RevealTab(pane, i));
+            pick(
+                ui,
+                t("在終端機開啟所在的資料夾"),
+                true,
+                Action::OpenTerminalAtTab(pane, i),
+            );
+        }
+    }
     /// 一個分頁：整個是一個元件，名稱在左，× 在右側內部，滑鼠移到分頁上才畫出 ×
     ///（× 的位置一直保留，顯示與隱藏時分頁寬度不會跳動）。可以拖曳。
     fn tab_widget(&self, ui: &mut egui::Ui, pane: PaneId, i: usize) -> Option<Action> {
@@ -1095,6 +1187,10 @@ impl App {
         }
         if response.middle_clicked() {
             action = Some(Action::PaneTab(pane, TabCmd::Close(i)));
+        }
+        // 右鍵功能表：拖曳中不開
+        if self.tab_drag.is_none() {
+            response.context_menu(|ui| self.tab_context_menu(ui, pane, i, &mut action));
         }
         if close_resp.hovered() {
             close_resp.on_hover_text(t("關閉分頁"));

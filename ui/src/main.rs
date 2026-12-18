@@ -1187,6 +1187,14 @@ enum Action {
     EditorCommand(&'static str),
     /// 右鍵功能表：轉換選取的文字（大小寫、行排序、去掉外層包覆…）。
     EditorTransform(editor_menu::Transform),
+    /// 分頁右鍵功能表：關閉窗格裡的一批分頁（保留 `CloseKeep` 指定的），有未儲存的逐一詢問。
+    CloseTabs(panes::PaneId, pane_ops::CloseKeep),
+    /// 分頁右鍵功能表：複製第幾個分頁的檔案路徑（第三個值為真只複製檔名）。
+    CopyTabPath(panes::PaneId, usize, bool),
+    /// 分頁右鍵功能表：在檔案管理員中顯示這個分頁的檔案。
+    RevealTab(panes::PaneId, usize),
+    /// 分頁右鍵功能表：在新的終端機開啟這個分頁的檔案所在的資料夾。
+    OpenTerminalAtTab(panes::PaneId, usize),
     /// 把一對自訂的前後文字加進「用文字包住」選單（存在設定檔）。
     AddCustomWrap(String, String),
     /// 從「用文字包住」選單移除第幾個自訂項目。
@@ -1428,6 +1436,8 @@ struct App {
     settings_tab_request: std::cell::Cell<Option<usize>>,
     /// 使用者的巨集清單（來自巨集資料夾）。
     macros: Vec<macro_lib::MacroEntry>,
+    /// 「關閉其他分頁」等進行到一半時，還沒處理的分頁編號（都在有焦點的窗格，由小到大排，從最後面一個一個取）。
+    closing_tabs: Vec<usize>,
     /// 編輯區右鍵功能表裡自訂的包覆文字。
     menu_text: editor_menu::CustomText,
     /// 巨集面板是否展開，以及巨集按鈕的位置。
@@ -1523,6 +1533,7 @@ impl App {
             settings_tab_request: std::cell::Cell::new(None),
             macros: Vec::new(),
             menu_text: editor_menu::CustomText::default(),
+            closing_tabs: Vec::new(),
             macro_open: false,
             macro_anchor: None,
             capturing_shortcut: None,
@@ -2443,15 +2454,25 @@ impl App {
                 }
             }
             Then::CloseTab => match answer {
-                Yes if self.save() => self.close_active_tab(),
-                No => self.close_active_tab(),
-                _ => {}
+                Yes if self.save() => {
+                    self.close_active_tab();
+                    self.next_tab_close();
+                }
+                No => {
+                    self.close_active_tab();
+                    self.next_tab_close();
+                }
+                // 取消，或儲存失敗／另存新檔被取消：後面還沒處理的分頁也都不關了
+                _ => self.closing_tabs.clear(),
             },
             Then::CloseRunningTerminal => {
                 // 取消時鍵盤焦點要回到終端機（關閉時由換分頁處理）
                 self.pending_editor_focus = true;
                 if answer == Yes {
                     self.close_active_tab();
+                    self.next_tab_close();
+                } else {
+                    self.closing_tabs.clear();
                 }
             }
             Then::ClosePane => {
@@ -3088,6 +3109,46 @@ impl App {
         self.tab_changed();
     }
 
+    /// 關閉窗格 `pane` 裡 `keep` 以外的分頁：有未儲存的修改、或終端機裡還有程式在跑，就逐一詢問；
+    /// 中途按「取消」，已經關掉的不會回來，還沒處理的留著。
+    fn close_tabs_except(&mut self, pane: panes::PaneId, keep: pane_ops::CloseKeep) {
+        if self.modal.is_some() || self.set_ref(pane).is_none() {
+            return;
+        }
+        self.focus_pane(pane);
+        self.closing_tabs = (0..self.tabs.len()).filter(|&i| !keep.keeps(i)).collect();
+        self.next_tab_close();
+    }
+
+    /// 接著關下一個等著關的分頁（由後往前關，前面的編號才不會因為關掉後面的而位移）。
+    /// 碰到要詢問的就停下來，等回答之後由 [`App::resolve_modal`] 再接著呼叫。
+    fn next_tab_close(&mut self) {
+        while let Some(i) = self.closing_tabs.pop() {
+            self.close_tab(i);
+            if self.modal.is_some() {
+                return;
+            }
+        }
+    }
+
+    /// 在檔案管理員中顯示檔案（Windows 與 macOS 會選取它，其他系統開它所在的資料夾）。
+    fn reveal_in_file_manager(&mut self, path: &std::path::Path) {
+        let mut command;
+        if cfg!(windows) {
+            command = std::process::Command::new("explorer");
+            command.arg(format!("/select,{}", path.display()));
+        } else if cfg!(target_os = "macos") {
+            command = std::process::Command::new("open");
+            command.arg("-R").arg(path);
+        } else {
+            command = std::process::Command::new("xdg-open");
+            command.arg(path.parent().unwrap_or(path));
+        }
+        if let Err(e) = command.spawn() {
+            self.push(LogKind::Error, tf!("無法開啟 {}：{}", path.display(), e));
+        }
+    }
+
     /// 檔案交談窗預設要開的資料夾：目前檔案所在的資料夾；終端機分頁用它目前的工作資料夾。
     /// 還沒存檔的文件、或資料夾已經不存在時回傳 `None`，由系統決定。
     fn dialog_dir(&self) -> Option<PathBuf> {
@@ -3607,6 +3668,34 @@ impl App {
                         };
                         self.push(LogKind::Info, message.to_owned());
                     }
+                }
+            }
+            Action::CloseTabs(pane, keep) => self.close_tabs_except(pane, keep),
+            Action::CopyTabPath(pane, i, name_only) => {
+                if let Some(path) = self.pane_tab_path(pane, i) {
+                    let text = if name_only {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    } else {
+                        path.display().to_string()
+                    };
+                    ctx.copy_text(text);
+                }
+            }
+            Action::RevealTab(pane, i) => {
+                if let Some(path) = self.pane_tab_path(pane, i) {
+                    self.reveal_in_file_manager(&path);
+                }
+            }
+            Action::OpenTerminalAtTab(pane, i) => {
+                let dir = self
+                    .pane_tab_path(pane, i)
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                    .filter(|d| d.is_dir());
+                if let Some(dir) = dir {
+                    self.focus_pane(pane);
+                    let _ = self.open_terminal(None, Some(dir), None);
                 }
             }
             Action::AddCustomWrap(prefix, suffix) => {
@@ -11869,6 +11958,52 @@ mod tests {
             output.textures_delta.clear();
         }
         assert!(width < 480.0, "名稱很短時面板不該被撐寬：{width}");
+    }
+
+    #[test]
+    fn closing_other_tabs_keeps_the_chosen_ones_and_asks_about_each_unsaved_one_in_turn() {
+        let mut app = App::new(None, Settings::default());
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            app.new_document(); // 共四個分頁
+        }
+        let pane = app.layout.focus;
+        let name_of = |app: &App, i: usize| app.pane_label(pane, i).0;
+        let keep_name = name_of(&app, 1);
+        app.handle(Action::CloseTabs(pane, pane_ops::CloseKeep::Only(1)), &ctx);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(name_of(&app, 0), keep_name, "留下的是指定的那一個");
+
+        // 有未儲存的：停下來問，答「不儲存」之後接著關下一個
+        let mut app = App::new(None, Settings::default());
+        for _ in 0..3 {
+            app.new_document();
+        }
+        let pane = app.layout.focus;
+        for i in [3usize, 1] {
+            app.switch_tab(i);
+            app.doc.buffer.insert(0, "x");
+            app.doc.sync();
+        }
+        app.handle(Action::CloseTabs(pane, pane_ops::CloseKeep::Nothing), &ctx);
+        assert!(app.modal.is_some(), "最後面那個未儲存的先問");
+        assert_eq!(app.tabs.len(), 4, "還沒回答，什麼都沒關");
+        app.resolve_modal(Then::CloseTab, modal::Answer::No, None, &ctx);
+        assert!(app.modal.is_some(), "下一個未儲存的也要問");
+        assert_eq!(app.tabs.len(), 2, "第一份處理完就關了，中間乾淨的直接關掉，停在下一個未儲存的");
+        app.resolve_modal(Then::CloseTab, modal::Answer::Cancel, None, &ctx);
+        assert!(app.closing_tabs.is_empty(), "取消：剩下的都不關了");
+        assert!(app.tabs.len() >= 2);
+    }
+
+    #[test]
+    fn close_keep_says_which_tabs_stay() {
+        use pane_ops::CloseKeep::*;
+        let kept = |k: pane_ops::CloseKeep| (0..5).filter(|&i| k.keeps(i)).collect::<Vec<_>>();
+        assert_eq!(kept(Only(2)), vec![2]);
+        assert_eq!(kept(UpTo(2)), vec![0, 1, 2]);
+        assert_eq!(kept(From(2)), vec![2, 3, 4]);
+        assert!(kept(Nothing).is_empty());
     }
 
     #[test]

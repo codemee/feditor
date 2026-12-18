@@ -1510,4 +1510,14 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("儲存修改", "Save changes"),
     ("把輸入欄的內容存回正在修改的那個項目", "Save the text in the fields back to the item being edited"),
     ("修改這個自訂項目：內容會放進下面的輸入欄，改好按「儲存修改」（再按一次取消）", "Edit this custom item: it is loaded into the fields below; press “Save changes” when done (press again to cancel)"),
+    // ── 分頁右鍵功能表 ──
+    ("關閉這個分頁", "Close tab"),
+    ("關閉其他分頁", "Close other tabs"),
+    ("關閉左側的分頁", "Close tabs to the left"),
+    ("關閉右側的分頁", "Close tabs to the right"),
+    ("關閉全部分頁", "Close all tabs"),
+    ("複製完整路徑", "Copy full path"),
+    ("複製檔名", "Copy file name"),
+    ("在檔案管理員中顯示", "Show in file manager"),
+    ("在終端機開啟所在的資料夾", "Open containing folder in a terminal"),
 ];
