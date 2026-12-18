@@ -61,20 +61,18 @@
 
 **Keep the local socket exactly as it is and add a separate network listener that is off by default.**
 
-```
-  Machine A                                           Machine B
- ┌─────────────────────┐                      ┌────────────────────────────────┐
- │ feditor terminal    │                      │ FEditor                        │
- │   send --host B …   │                      │                                │
- │        │            │   TCP (encrypted,    │  ┌───────────────┐             │
- │        ▼            │ ──authenticated)────▶│  │ network       │ off by      │
- │  network client     │                      │  │ listener:     │ default     │
- └─────────────────────┘                      │  │ auth → filter │             │
-                                              │  └──────┬────────┘             │
-                                              │         │ the same Request     │
-                       local socket (unchanged)│         ▼                      │
-   feditor terminal ──────────────────────────▶│  mpsc channel → handle_send    │
-                                              └────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph A["Machine A"]
+        A1["feditor terminal<br/>send --host B …"] --> A2["network client"]
+    end
+    subgraph B["Machine B (FEditor)"]
+        B1["network listener (off by default)<br/>auth → filter requests"]
+        B2["mpsc channel → handle_send"]
+        B1 -- "the same Request" --> B2
+    end
+    A2 -- "TCP (encrypted, authenticated)" --> B1
+    L["feditor terminal (local)"] -- "local socket (unchanged)" --> B2
 ```
 
 - **Two entrances, one handling path**: the network listener and the local socket both produce the same `Request`, so the terminal logic is not written twice.
@@ -149,18 +147,16 @@ feditor terminal list --host MACHINE
 
 **Pairing flow** (like Bluetooth):
 
-```
- Machine B (receiver)                              Machine A (sender)
- Settings → LAN → "Add pairing"
- shows a 6-digit pairing code                      feditor pair B-ADDRESS --code 123456
-        │                                                │
-        │◀──────── Noise handshake carrying the code ────│
-        ▼                                                ▼
- shows "machine A wants to pair, allow?"            (waiting)
- the user presses "Allow"
-        │                                                │
-        ▼                                                ▼
- remembers A's public key and name                 remembers B's public key and name
+```mermaid
+sequenceDiagram
+    participant B as Machine B (receiver)
+    participant A as Machine A (sender)
+    Note over B: Settings → LAN → "Add pairing"<br/>shows a 6-digit pairing code
+    Note over A: feditor pair B-ADDRESS --code 123456
+    A->>B: Noise handshake carrying the code
+    Note over B: shows "machine A wants to pair, allow?"<br/>the user presses "Allow"
+    Note over A: (waiting)
+    Note over A,B: each side remembers the other's public key and name
 ```
 
 - Later connections authenticate each other with the remembered public keys; no code is needed, and a key mismatch is refused (the machine may have been replaced or impersonated, and the user is told).

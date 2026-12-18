@@ -26,24 +26,19 @@
 
 終端機不是一個元件，而是**四層**接在一起。出問題時，先判斷是哪一層。
 
+```mermaid
+flowchart TD
+    L4["[4] 介面層<br/>egui 視窗：畫格子、選取、捲軸、IME、分頁<br/>terminal_pane.rs"]
+    L3["[3] 模擬器<br/>解析跳脫序列，維護格子表、游標、模式<br/>alacritty_terminal"]
+    L2["[2] 偽終端機<br/>PTY / ConPTY：雙向的位元組管線<br/>conpty.rs、pty_tap.rs"]
+    L1["[1] 程式<br/>shell、vim、Claude Code、Codex ..."]
+    L4 <-- "格子表、事件" --> L3
+    L3 <-- "位元組" --> L2
+    L2 <-- "stdin / stdout" --> L1
 ```
-[4] 介面層    egui 視窗：畫格子、選取、捲軸、IME、分頁    terminal_pane.rs
-     ^
-     |  格子表、事件
-     v
-[3] 模擬器    解析跳脫序列，維護格子表、游標、模式    alacritty_terminal
-     ^
-     |  位元組
-     v
-[2] 偽終端機  PTY / ConPTY：雙向的位元組管線    conpty.rs、pty_tap.rs
-     ^
-     |  stdin / stdout
-     v
-[1] 程式      shell、vim、Claude Code、Codex ...
 
-輸入方向：按鍵 -> 翻成位元組 -> [2] -> [1]
-輸出方向：[1] -> [2] -> 解析 -> 格子表 -> 畫面
-```
+- 輸入方向：按鍵 → 翻成位元組 → [2] → [1]
+- 輸出方向：[1] → [2] → 解析 → 格子表 → 畫面
 
 | 層 | 負責什麼 | 常見症狀 |
 |---|---|---|

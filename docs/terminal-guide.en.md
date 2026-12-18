@@ -26,24 +26,19 @@ This guide turns every terminal problem we met, from the day terminal tabs arriv
 
 A terminal is not one component but **four layers** stacked together. When something breaks, first decide which layer.
 
+```mermaid
+flowchart TD
+    L4["[4] UI<br/>egui window: grid, selection, scroll bar, IME, tabs<br/>terminal_pane.rs"]
+    L3["[3] Emulator<br/>parse sequences, keep grid, cursor, modes<br/>alacritty_terminal"]
+    L2["[2] PTY<br/>PTY / ConPTY: a two-way byte pipe<br/>conpty.rs, pty_tap.rs"]
+    L1["[1] Program<br/>shell, vim, Claude Code, Codex ..."]
+    L4 <-- "grid, events" --> L3
+    L3 <-- "bytes" --> L2
+    L2 <-- "stdin / stdout" --> L1
 ```
-[4] UI        egui window: grid, selection, scroll bar, IME, tabs    terminal_pane.rs
-     ^
-     |  grid, events
-     v
-[3] Emulator  parse sequences, keep grid, cursor, modes    alacritty_terminal
-     ^
-     |  bytes
-     v
-[2] PTY       PTY / ConPTY: a two-way byte pipe    conpty.rs, pty_tap.rs
-     ^
-     |  stdin / stdout
-     v
-[1] Program   shell, vim, Claude Code, Codex ...
 
-Input:  key -> bytes -> [2] -> [1]
-Output: [1] -> [2] -> parse -> grid -> screen
-```
+- Input: key → bytes → [2] → [1]
+- Output: [1] → [2] → parse → grid → screen
 
 | Layer | Responsible for | Typical symptom |
 |---|---|---|

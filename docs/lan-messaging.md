@@ -61,19 +61,18 @@
 
 **本機的 socket 原樣保留，另外新增一個預設關閉的網路監聽。**
 
-```
-  機器 A                                              機器 B
- ┌─────────────────────┐                      ┌────────────────────────────────┐
- │ feditor terminal    │                      │ FEditor                        │
- │   send --host B …   │                      │                                │
- │        │            │   TCP（加密、認證）    │  ┌───────────────┐             │
- │        ▼            │ ────────────────────▶ │  │ 網路監聽       │ 預設關閉    │
- │  網路用戶端          │                      │  │ 認證→過濾請求  │             │
- └─────────────────────┘                      │  └──────┬────────┘             │
-                                              │         │ 同一種 Request       │
-                       本機 socket（不變）      │         ▼                      │
-   feditor terminal ──────────────────────────▶│  mpsc 通道 → handle_send       │
-                                              └────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph A["機器 A"]
+        A1["feditor terminal<br/>send --host B …"] --> A2["網路用戶端"]
+    end
+    subgraph B["機器 B（FEditor）"]
+        B1["網路監聽（預設關閉）<br/>認證 → 過濾請求"]
+        B2["mpsc 通道 → handle_send"]
+        B1 -- "同一種 Request" --> B2
+    end
+    A2 -- "TCP（加密、認證）" --> B1
+    L["feditor terminal（本機）"] -- "本機 socket（不變）" --> B2
 ```
 
 - **兩條入口，同一個處理**：網路監聽與本機 socket 都產生同一種 `Request`，所以終端機的邏輯不用寫兩份。
@@ -148,18 +147,16 @@ feditor terminal list --host 機器名
 
 **配對流程**（像藍牙）：
 
-```
- 機器 B（接收端）                                機器 A（寄件端）
- 設定面板 → 區網 → 「新增配對」
- 顯示 6 位數配對碼                               feditor pair B的位址 --code 123456
-        │                                              │
-        │◀──────────── Noise 握手，帶配對碼 ───────────│
-        ▼                                              ▼
- 顯示「機器A 想配對，是否允許？」                  （等待）
- 使用者按「允許」
-        │                                              │
-        ▼                                              ▼
- 記住 A 的公鑰與機器名                           記住 B 的公鑰與機器名
+```mermaid
+sequenceDiagram
+    participant B as 機器 B（接收端）
+    participant A as 機器 A（寄件端）
+    Note over B: 設定面板 → 區網 → 「新增配對」<br/>顯示 6 位數配對碼
+    Note over A: feditor pair B的位址 --code 123456
+    A->>B: Noise 握手，帶配對碼
+    Note over B: 顯示「機器A 想配對，是否允許？」<br/>使用者按「允許」
+    Note over A: （等待）
+    Note over A,B: 雙方各自記住對方的公鑰與機器名
 ```
 
 - 之後的連線用已記住的公鑰互相認證，不再需要配對碼，公鑰對不上就拒絕（可能是換了機器或被冒充，要提示使用者）。

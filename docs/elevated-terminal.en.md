@@ -20,23 +20,17 @@ So FEditor starts another copy of itself as administrator (the helper). The help
 
 ## 2. The big picture
 
-```
- FEditor (normal)                                  helper (administrator)
- +----------------------------+                    +----------------------------+
- | terminal pane (Terminal)   |  1. runas + UAC    | feditor.exe                |
- |   RemotePty                | -----------------> |   --elevated-host          |
- |     reader / writer threads|                    |   ConPTY + shell (in a Job)|
- |                            |  2. connect, Hello |                            |
- |                            | <----------------- |                            |
- |                            |  3. Spawn          |                            |
- |                            | -----------------> |                            |
- |                            |  4. Started(pid)   |                            |
- |                            | <----------------- |                            |
- |                            |  Input / Resize    |                            |
- |                            | -----------------> |                            |
- |                            |  Output / Exited   |                            |
- |                            | <----------------- |                            |
- +----------------------------+  (local socket)    +----------------------------+
+```mermaid
+sequenceDiagram
+    participant F as FEditor (normal)<br/>terminal pane, RemotePty,<br/>reader / writer threads
+    participant H as helper (administrator)<br/>feditor.exe --elevated-host<br/>ConPTY + shell (in a Job)
+    F->>H: 1. runas + UAC, start the helper
+    H->>F: 2. connect, send Hello
+    F->>H: 3. Spawn
+    H->>F: 4. Started(pid)
+    F->>H: Input / Resize
+    H->>F: Output / Exited
+    Note over F,H: all over a local socket
 ```
 
 | Step | Who | What |

@@ -36,24 +36,22 @@ When you run Codex in a FEditor terminal, the commands Codex runs (including `!`
 
 The Codex screen (TUI) is only a front end; the app-server runs the session and the commands. The TUI can connect in two ways:
 
+**Embedded**: every window brings its own app-server.
+
+```mermaid
+flowchart TD
+    T3["terminal #3"] --> P3["codex TUI + app-server (one process)"]
+    P3 --> E3["commands inherit #3's own environment<br/>FEDITOR_TERMINAL is right"]
+    T5["terminal #5"] --> P5["codex TUI + app-server (one process)"]
+    P5 --> E5["commands inherit #5's own environment<br/>FEDITOR_TERMINAL is right"]
 ```
-[Embedded] every window brings its own app-server
 
-  terminal #3
-  └─ codex TUI + app-server (one process)
-     └─ commands inherit #3's own environment → FEDITOR_TERMINAL is right
+**Shared daemon (LocalDaemon, the default)**: all windows connect to one background process.
 
-  terminal #5
-  └─ codex TUI + app-server (one process)
-     └─ commands inherit #5's own environment → FEDITOR_TERMINAL is right
-
-[Shared daemon (LocalDaemon, the default)] all windows connect to one background process
-
-  terminal #3 ── codex TUI ──┐
-                             ├── Unix socket ──> background daemon (separate process)
-  terminal #5 ── codex TUI ──┘                    └─ every window's commands run here
-                                                     inherit the environment from daemon start
-                                                     → may belong to another terminal
+```mermaid
+flowchart TD
+    T3["terminal #3<br/>codex TUI"] -- "Unix socket" --> D["background daemon (separate process)<br/>every window's commands run here<br/>and inherit the environment from daemon start<br/>→ may belong to another terminal"]
+    T5["terminal #5<br/>codex TUI"] -- "Unix socket" --> D
 ```
 
 - **Shared daemon is the default**: the feature `daemon_auto_start` is on by default; the TUI connects at start-up (and starts one if there is none).

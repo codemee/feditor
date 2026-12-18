@@ -27,12 +27,12 @@ Markdown 預覽把 ` ```mermaid ` 程式碼區塊畫成圖表（` ```dot ` 的 G
 
 ## 技術細節
 
-```text
-Mermaid 文字
-  → merman（純 Rust，用編輯區字型量測文字）
-  → SVG
-  → resvg（字型資料庫只有編輯區字型與 CJK 後備字型）
-  → 依顯示像素取樣的圖 → egui 貼圖
+```mermaid
+flowchart TD
+    A["Mermaid 文字"] --> B["merman<br/>（純 Rust，用編輯區字型量測文字）"]
+    B --> C["SVG"]
+    C --> D["resvg<br/>（字型資料庫只有編輯區字型與 CJK 後備字型）"]
+    D --> E["依顯示像素取樣的圖 → egui 貼圖"]
 ```
 
 - egui 不能畫真正的向量圖，所以「向量」是指**每次依實際顯示大小重新取樣**；SVG 本身有快取。

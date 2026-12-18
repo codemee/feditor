@@ -67,17 +67,16 @@ A provider only reads the configuration file and produces `CommandSpec`s; **it d
 
 ## 4. Discovery flow
 
-```
-a file is opened / the tab changes
-   └─ Resolver (background thread, existing cache and re-search)
-        ├─ 1. interpreters: the existing discover (unchanged)
-        └─ 2. project commands (new)
-             a. pick providers by language (Python -> pyproject; Rust -> Cargo)
-             b. look for the configuration file from the file's folder upwards
-                (stop conditions as in project_root: a .git folder, the home folder, the disk root)
-             c. the provider reads it -> Finding (unreadable or unparsable files are skipped, no error)
-             d. for each Finding's tool run tool detection -> ToolStatus
-             e. build the result: runnable ProjectCommands + "tool missing" notices
+```mermaid
+flowchart TD
+    A["A file is opened / the tab changes"] --> R["Resolver (background thread, existing cache and re-search)"]
+    R --> I["Interpreters: the existing discover (unchanged)"]
+    R --> P["Project commands (new)"]
+    P --> P1["Pick providers by language<br/>(Python → pyproject; Rust → Cargo)"]
+    P1 --> P2["Look for the configuration file from the file's folder upwards<br/>(stop conditions as in project_root: a .git folder, the home folder, the disk root)"]
+    P2 --> P3["The provider reads it → Finding<br/>(unreadable or unparsable files are skipped, no error)"]
+    P3 --> P4["For each Finding's tool run tool detection → ToolStatus"]
+    P4 --> P5["Build the result: runnable ProjectCommands<br/>plus ‘tool missing’ notices"]
 ```
 
 - The result sits next to the existing `Resolved` (`Resolved.items` stays the interpreters, plus a new `project: ProjectResolved`), sharing the same background thread and the 30 s / 5 s staleness. After the user installs a tool, the existing "search again" updates it.

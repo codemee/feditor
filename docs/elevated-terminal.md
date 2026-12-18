@@ -20,23 +20,17 @@
 
 ## 2. 全貌
 
-```
- FEditor (normal)                                  helper (administrator)
- +----------------------------+                    +----------------------------+
- | terminal pane (Terminal)   |  1. runas + UAC    | feditor.exe                |
- |   RemotePty                | -----------------> |   --elevated-host          |
- |     reader / writer threads|                    |   ConPTY + shell (in a Job)|
- |                            |  2. connect, Hello |                            |
- |                            | <----------------- |                            |
- |                            |  3. Spawn          |                            |
- |                            | -----------------> |                            |
- |                            |  4. Started(pid)   |                            |
- |                            | <----------------- |                            |
- |                            |  Input / Resize    |                            |
- |                            | -----------------> |                            |
- |                            |  Output / Exited   |                            |
- |                            | <----------------- |                            |
- +----------------------------+  (local socket)    +----------------------------+
+```mermaid
+sequenceDiagram
+    participant F as FEditor（一般權限）<br/>終端機畫面、RemotePty、讀寫執行緒
+    participant H as helper（系統管理員）<br/>feditor.exe --elevated-host<br/>ConPTY + shell（放在 Job 裡）
+    F->>H: 1. runas + UAC，啟動 helper
+    H->>F: 2. 連上來，送 Hello
+    F->>H: 3. Spawn
+    H->>F: 4. Started(pid)
+    F->>H: Input / Resize
+    H->>F: Output / Exited
+    Note over F,H: 全程走本機 socket
 ```
 
 | 步驟 | 誰做 | 做什麼 |

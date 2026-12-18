@@ -6,16 +6,17 @@ When FEditor closes, an AI agent (Claude Code, Codex…) still running in a term
 
 ## How it works
 
-```text
-On close (and whenever the session is saved)     On the next start
-┌─────────────────────────────────────┐      ┌───────────────────────────────────────┐
-│ For every terminal:                  │      │ Restore the terminal (same folder,     │
-│  which processes run under the shell?│      │ same shell)                            │
-│  does a command line match the table?│ ───▶ │        ↓                               │
-│  yes → record its id in session.conf │      │ session.conf has agent = id?           │
-└─────────────────────────────────────┘      │        ↓                               │
-                                             │ send the resume command from the table │
-                                             └───────────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph S["On close (and whenever the session is saved)"]
+        S1["For every terminal: which processes run under the shell?"] --> S2{"Does a command line match the table?"}
+        S2 -- yes --> S3["Record its id in session.conf"]
+    end
+    subgraph O["On the next start"]
+        O1["Restore the terminal (same folder, same shell)"] --> O2{"Does session.conf have agent = id?"}
+        O2 -- yes --> O3["Send the resume command from the table"]
+    end
+    S3 --> O1
 ```
 
 | Item | Notes |

@@ -36,24 +36,22 @@
 
 Codex 的畫面（TUI）只是前端，真正執行 session 與指令的是 app-server。TUI 啟動時有兩種接法：
 
+**內嵌（Embedded）**：每個視窗自己帶一個 app-server。
+
+```mermaid
+flowchart TD
+    T3["終端機 #3"] --> P3["codex TUI + app-server（同一個行程）"]
+    P3 --> E3["指令繼承 #3 自己的環境<br/>FEDITOR_TERMINAL 正確"]
+    T5["終端機 #5"] --> P5["codex TUI + app-server（同一個行程）"]
+    P5 --> E5["指令繼承 #5 自己的環境<br/>FEDITOR_TERMINAL 正確"]
 ```
-【內嵌 Embedded】每個視窗自己帶一個 app-server
 
-  終端機 #3
-  └─ codex TUI + app-server（同一個行程）
-     └─ 指令：繼承 #3 自己的環境 → FEDITOR_TERMINAL 正確
+**共用 daemon（LocalDaemon，預設）**：所有視窗連到同一個背景行程。
 
-  終端機 #5
-  └─ codex TUI + app-server（同一個行程）
-     └─ 指令：繼承 #5 自己的環境 → FEDITOR_TERMINAL 正確
-
-【共用 daemon（LocalDaemon，預設）】所有視窗連到同一個背景行程
-
-  終端機 #3 ── codex TUI ──┐
-                           ├── Unix socket ──> 背景 daemon（獨立行程）
-  終端機 #5 ── codex TUI ──┘                    └─ 所有視窗的指令都在這裡執行
-                                                   繼承 daemon 啟動時的環境
-                                                   → 可能是別的終端機的
+```mermaid
+flowchart TD
+    T3["終端機 #3<br/>codex TUI"] -- "Unix socket" --> D["背景 daemon（獨立行程）<br/>所有視窗的指令都在這裡執行<br/>繼承 daemon 啟動時的環境<br/>→ 可能是別的終端機的"]
+    T5["終端機 #5<br/>codex TUI"] -- "Unix socket" --> D
 ```
 
 - **預設是共用 daemon**：功能 `daemon_auto_start` 預設開啟，TUI 啟動時會去連（沒有就啟動）。

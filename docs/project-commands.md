@@ -67,17 +67,16 @@ pub struct Finding {
 
 ## 4. 探測流程
 
-```
-開啟檔案 / 切換分頁
-   └─ Resolver（背景執行緒，沿用現有的快取與重新搜尋）
-        ├─ 1. 直譯器：照現在的 discover（不變）
-        └─ 2. 專案命令（新）
-             a. 依語言挑提供者（Python → pyproject；Rust → Cargo）
-             b. 從檔案所在資料夾往上找設定檔
-                （停止條件同 project_root：有 .git、家目錄、磁碟根目錄）
-             c. 提供者讀設定檔 → Finding（讀不了或解析失敗就略過，不報錯）
-             d. 對每個 Finding 的 tool 做工具偵測 → ToolStatus
-             e. 組成結果：可執行的 ProjectCommand 清單 + 「缺少工具」的說明清單
+```mermaid
+flowchart TD
+    A["開啟檔案 / 切換分頁"] --> R["Resolver（背景執行緒，沿用現有的快取與重新搜尋）"]
+    R --> I["直譯器：照現在的 discover（不變）"]
+    R --> P["專案命令（新）"]
+    P --> P1["依語言挑提供者<br/>（Python → pyproject；Rust → Cargo）"]
+    P1 --> P2["從檔案所在資料夾往上找設定檔<br/>（停止條件同 project_root：有 .git、家目錄、磁碟根目錄）"]
+    P2 --> P3["提供者讀設定檔 → Finding<br/>（讀不了或解析失敗就略過，不報錯）"]
+    P3 --> P4["對每個 Finding 的 tool 做工具偵測 → ToolStatus"]
+    P4 --> P5["組成結果：可執行的 ProjectCommand 清單<br/>加上「缺少工具」的說明清單"]
 ```
 
 - 結果放在現有 `Resolved` 旁邊（`Resolved.items` 是直譯器，另加 `project: ProjectResolved`），共用同一份背景執行緒與 30 秒／5 秒的過期重找。使用者裝好工具後按現有的「重新搜尋」就會更新。

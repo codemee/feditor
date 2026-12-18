@@ -38,11 +38,11 @@ Checked right before the pixels go to the GPU: every pixel was correct (zero bad
 
 `upload` in `ui/src/math.rs`:
 
-```text
-texture pixels
-  → add a 1px transparent border
-  → on fully transparent pixels, every other one (checkerboard) gets alpha 1/255
-  → upload
+```mermaid
+flowchart TD
+    A["Texture pixels"] --> B["Add a 1px transparent border"]
+    B --> C["On fully transparent pixels, every other one (checkerboard) gets alpha 1/255"]
+    C --> D["Upload"]
 ```
 
 - An opacity of 1/255 is invisible, yet it keeps the content of each small tile from being all identical.

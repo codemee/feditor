@@ -74,12 +74,13 @@ OpenGL was retained during the source investigation; the subsequent experiment b
 
 `wgpu_options()` in `ui/src/main.rs`:
 
-```text
-Is WGPU_BACKEND set?
- ├─ no  → try to get an adapter from OpenGL
- │        ├─ got one → use OpenGL
- │        └─ none    → fall back to DX12 (Vulkan crashes on this machine)
- └─ yes → do what the user said (dx12 / vulkan / gl)
+```mermaid
+flowchart TD
+    A{"Is WGPU_BACKEND unset?"}
+    A -- yes --> B{"Can OpenGL give an adapter?"}
+    B -- yes --> C["Use OpenGL"]
+    B -- no --> D["Fall back to DX12<br/>(Vulkan crashes on this machine)"]
+    A -- no --> E["Do what the user said<br/>(dx12 / vulkan / gl)"]
 ```
 
 - The present mode is also `AutoNoVsync` with at most one queued frame. egui only repaints on change, so this does not cost extra power.

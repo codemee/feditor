@@ -27,12 +27,12 @@ The Markdown preview draws ` ```mermaid ` code blocks as diagrams (Graphviz grap
 
 ## Technical details
 
-```text
-Mermaid text
-  → merman (pure Rust, measures text with the editor font)
-  → SVG
-  → resvg (font database holds only the editor font and a CJK fallback)
-  → image sampled at the displayed pixels → egui texture
+```mermaid
+flowchart TD
+    A["Mermaid text"] --> B["merman<br/>(pure Rust, measures text with the editor font)"]
+    B --> C["SVG"]
+    C --> D["resvg<br/>(font database holds only the editor font and a CJK fallback)"]
+    D --> E["image sampled at the displayed pixels → egui texture"]
 ```
 
 - egui cannot draw true vector graphics, so "vector" means **re-sampling at the actual display size** every time; the SVG itself is cached.

@@ -44,12 +44,13 @@
 
 `ui/src/main.rs` 的 `wgpu_options()`：
 
-```text
-沒設 WGPU_BACKEND？
- ├─ 是 → 試著向 OpenGL 要一張顯示卡
- │        ├─ 要得到 → 用 OpenGL
- │        └─ 要不到 → 退回 DX12（這台機器的 Vulkan 會崩潰）
- └─ 否 → 照使用者設的（dx12 / vulkan / gl）
+```mermaid
+flowchart TD
+    A{"沒設 WGPU_BACKEND？"}
+    A -- 是 --> B{"向 OpenGL 要得到顯示卡？"}
+    B -- 要得到 --> C["用 OpenGL"]
+    B -- 要不到 --> D["退回 DX12<br/>（這台機器的 Vulkan 會崩潰）"]
+    A -- 否 --> E["照使用者設的<br/>（dx12 / vulkan / gl）"]
 ```
 
 - 呈現模式同時改成 `AutoNoVsync`、最多排一幀。egui 只在有變化時才重畫，所以不會多耗電。

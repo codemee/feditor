@@ -722,6 +722,44 @@ mod tests {
         let px = rasterize(&svg, 40, 20, dark).unwrap();
         assert_eq!(&px[0..4], &[0x10, 0x20, 0x30, 255]);
     }
+    /// 說明文件（README 與 docs）裡所有 ```mermaid 區塊都要畫得出來：改文件時打錯語法會在這裡被抓到。
+    /// 這只保證 FEditor 自己的預覽畫得出來；GitHub 用的 Mermaid 版本不同，推上去之後仍要看一眼。
+    #[test]
+    fn every_mermaid_block_in_the_docs_renders() {
+        let Some(engine) = engine() else { return };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files: Vec<std::path::PathBuf> = ["README.md", "README.en.md"]
+            .iter()
+            .map(|f| root.join(f))
+            .collect();
+        files.extend(
+            std::fs::read_dir(root.join("docs"))
+                .unwrap()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "md")),
+        );
+        let mut count = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let mut block: Option<Vec<&str>> = None;
+            for (i, line) in text.lines().enumerate() {
+                match (&mut block, line.trim_end()) {
+                    (None, "```mermaid") => block = Some(Vec::new()),
+                    (Some(lines), "```") => {
+                        let code = lines.join("\n");
+                        if let Err(e) = to_svg(&engine, &code, Look::default()) {
+                            panic!("{} 第 {} 行附近的 mermaid 區塊畫不出來：{e}", file.display(), i + 1);
+                        }
+                        count += 1;
+                        block = None;
+                    }
+                    (Some(lines), l) => lines.push(l),
+                    _ => {}
+                }
+            }
+        }
+        assert!(count > 0, "至少要有一個 mermaid 區塊");
+    }
     #[test]
     fn flowchart_has_no_foreign_object_so_text_survives_resvg() {
         let Some(engine) = engine() else { return };

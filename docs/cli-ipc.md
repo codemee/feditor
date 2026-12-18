@@ -19,16 +19,16 @@
 
 ## 1. 全貌
 
-```
- feditor terminal send …    執行中的 FEditor
- （命令列行程，馬上結束）      ┌──────────────────────────────┐
-        │                    │ 背景執行緒：每個連線一條       │
-        │  本機 socket        │   讀請求 → 丟進通道 → 等回覆   │
-        ├───────────────────▶│            │                  │
-        │   一行一筆文字       │            ▼                  │
-        │                    │ 畫面執行緒：handle_send()      │
-        │◀───────────────────┤   找終端機／開終端機／送內容    │
-        │   OK 或 ERR        └──────────────────────────────┘
+```mermaid
+sequenceDiagram
+    participant C as feditor terminal send …<br/>（命令列行程，馬上結束）
+    participant T as 執行中的 FEditor<br/>背景執行緒（每個連線一條）
+    participant U as 畫面執行緒
+    C->>T: 本機 socket，一行文字
+    T->>U: 讀請求 → 丟進通道 → 等回覆
+    U->>U: handle_send()：找終端機、開終端機、送內容
+    U-->>T: 處理結果
+    T-->>C: OK 或 ERR
 ```
 
 - **誰先搶到鎖檔誰就是主角**：鎖由系統在行程結束（含當掉）時放掉；主角在本機 socket 上監聽，細節見[第 7 節](#7-傳輸層)。
@@ -98,11 +98,16 @@ macOS 的 Finder 是用 Apple Event 送路徑，程式直接呼叫 `parse_target
 
 設定面板打開「允許區網訊息」才會有的第二條入口（`ui/src/lan.rs`），**預設關閉**。和本機 socket 不同的地方：
 
-```
-伺服器 → CHALLENGE <32 個十六進位字元的隨機數> <伺服器的識別碼>    連上來就先送
-用戶端 → FEDITOR4 <用戶端的識別碼> <HMAC 的十六進位>              HMAC-SHA256(這一對的金鑰, 隨機數 ‖ 請求全文)
-用戶端 → send⇥… / text⇥… / key⇥… / list / to⇥… / port⇥…         和本機的 send 系列一樣，到空行結束
-伺服器 → OK / OK⇥資訊 / ERR⇥原因
+```mermaid
+sequenceDiagram
+    participant C as 用戶端
+    participant S as 伺服器
+    S->>C: CHALLENGE 隨機數（32 個十六進位字元）、伺服器的識別碼（連上來就先送）
+    C->>S: FEDITOR4 用戶端的識別碼、HMAC（十六進位）
+    Note right of C: HMAC-SHA256(這一對的金鑰, 隨機數 ‖ 請求全文)
+    C->>S: send、text、key、list、to、port 各行（欄位以 Tab 分隔）
+    Note right of C: 和本機的 send 系列一樣，到空行結束
+    S-->>C: OK、OK 加資訊、或 ERR 加原因（Tab 分隔）
 ```
 
 | 項目 | 做法 |
@@ -117,10 +122,13 @@ macOS 的 Finder 是用 Apple Event 送路徑，程式直接呼叫 `parse_target
 
 **配對**（`PAIR`，不送任何內容）：
 
-```
-伺服器 → CHALLENGE <隨機數> <伺服器的識別碼>
-用戶端 → PAIR <用戶端識別碼> <用戶端名稱的十六進位> <HMAC(配對碼, 隨機數, "pair", 識別碼, 名稱)>
-伺服器 → OK⇥<伺服器識別碼> <伺服器名稱的十六進位> <新金鑰 XOR 密流> <HMAC(配對碼, 隨機數, "r", …)>
+```mermaid
+sequenceDiagram
+    participant C as 用戶端
+    participant S as 伺服器
+    S->>C: CHALLENGE 隨機數、伺服器的識別碼
+    C->>S: PAIR 用戶端識別碼、用戶端名稱（十六進位）、HMAC(配對碼, 隨機數, "pair", 識別碼, 名稱)
+    S-->>C: OK（Tab）伺服器識別碼、伺服器名稱（十六進位）、新金鑰 XOR 密流、HMAC(配對碼, 隨機數, "r", …)
 ```
 
 - **配對碼**是接收端按「新增配對」才產生的一次性密碼：20 個英數字（約 100 位元）、5 分鐘、最多 5 次嘗試、用過一次就作廢，只存在記憶體裡。

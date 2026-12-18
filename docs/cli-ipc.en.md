@@ -19,16 +19,16 @@ This page explains how the `feditor` command line talks to a **FEditor that is a
 
 ## 1. Overview
 
-```
- feditor terminal send …    the running FEditor
- (command-line process,      ┌───────────────────────────────────┐
-  exits right away)          │ background threads: one per       │
-        │                    │ connection: read → queue → wait   │
-        │  local socket      │            │                      │
-        ├───────────────────▶│            ▼                      │
-        │   one text line    │ UI thread: handle_send()          │
-        │◀───────────────────┤   find / open terminal, send      │
-        │   OK or ERR        └───────────────────────────────────┘
+```mermaid
+sequenceDiagram
+    participant C as feditor terminal send …<br/>(command-line process, exits right away)
+    participant T as the running FEditor<br/>background threads (one per connection)
+    participant U as UI thread
+    C->>T: local socket, one text line
+    T->>U: read → queue → wait
+    U->>U: handle_send(): find or open the terminal, send
+    U-->>T: result
+    T-->>C: OK or ERR
 ```
 
 - **Whoever takes the lock file first is the primary**: the system releases the lock when the process ends (even on a crash); the primary listens on a local socket, details in [section 7](#7-the-transport).
@@ -98,11 +98,16 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 
 A second entrance (`ui/src/lan.rs`) that exists only when "Allow LAN messages" is ticked in the settings panel; it is **off by default**. How it differs from the local socket:
 
-```
-server → CHALLENGE <32 hex characters of a random value> <server id>    sent right on connect
-client → FEDITOR4 <client id> <hex of the HMAC>                         HMAC-SHA256(this pair's key, random value ‖ whole request)
-client → send⇥… / text⇥… / key⇥… / list / to⇥… / port⇥…               same as the local send family, up to the blank line
-server → OK / OK⇥info / ERR⇥reason
+```mermaid
+sequenceDiagram
+    participant C as client
+    participant S as server
+    S->>C: CHALLENGE random value (32 hex characters), server id (sent right on connect)
+    C->>S: FEDITOR4 client id, HMAC (hex)
+    Note right of C: HMAC-SHA256(this pair's key, random value ‖ whole request)
+    C->>S: the send, text, key, list, to and port lines (fields separated by Tab)
+    Note right of C: same as the local send family, up to the blank line
+    S-->>C: OK, OK plus info, or ERR plus reason (Tab separated)
 ```
 
 | Item | How |
@@ -117,10 +122,13 @@ server → OK / OK⇥info / ERR⇥reason
 
 **Pairing** (`PAIR`, no content is sent):
 
-```
-server → CHALLENGE <random value> <server id>
-client → PAIR <client id> <hex of the client name> <HMAC(pairing code, random value, "pair", id, name)>
-server → OK⇥<server id> <hex of the server name> <new key XOR keystream> <HMAC(pairing code, random value, "r", …)>
+```mermaid
+sequenceDiagram
+    participant C as client
+    participant S as server
+    S->>C: CHALLENGE random value, server id
+    C->>S: PAIR client id, client name (hex), HMAC(pairing code, random value, "pair", id, name)
+    S-->>C: OK (Tab) server id, server name (hex), new key XOR keystream, HMAC(pairing code, random value, "r", …)
 ```
 
 - The **pairing code** is a one-time password created only when the receiver presses "Add pairing": 20 letters and digits (about 100 bits), 5 minutes, at most 5 tries, void after one use, kept in memory only.
