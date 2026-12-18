@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><svg width="438" height="102" viewBox="0 0 438 102" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="#ffffff"/>
+<defs>
+<marker id="startarrow" markerWidth="10" markerHeight="7"
+refX="0" refY="3.5" orient="auto">
+<polygon points="10 0, 10 7, 0 3.5" fill="context-stroke" />
+</marker>
+<marker id="endarrow" markerWidth="10" markerHeight="7"
+refX="10" refY="3.5" orient="auto">
+<polygon points="0 0, 10 3.5, 0 7" fill="context-stroke" />
+</marker>
+
+</defs><style>
+.a14 { font-size: 14px; font-family: Consolas, sans-serif; }
+text { fill: #000000; }
+</style>
+<g >
+
+            <ellipse cx="75" cy="47" rx="45" ry="17" fill="#ffffff" 
+            stroke-width="1" stroke="#000000"/>
+
+            </g>
+<text dominant-baseline="middle" text-anchor="middle" 
+            x="75" y="33" class="a14"><tspan x = "75" dy="1.0em">Start</tspan></text><g >
+
+            <rect x="256" y="35" width="66" height="24" fill="#add8e6ff" 
+            stroke-width="1" stroke="#000000" rx="0"  />
+
+            </g>
+<text dominant-baseline="middle" text-anchor="middle" 
+            x="289" y="33" class="a14"><tspan x = "289" dy="1.0em">Work</tspan></text><g >
+
+            <ellipse cx="399" cy="47" rx="17" ry="17" fill="#ffffff" 
+            stroke-width="1" stroke="#000000"/>
+
+            </g>
+<text dominant-baseline="middle" text-anchor="middle" 
+            x="399" y="33" class="a14"><tspan x = "399" dy="1.0em">c</tspan></text><text dominant-baseline="middle" text-anchor="middle" 
+            x="188" y="21" class="a14"><tspan x = "188" dy="1.0em">send</tspan></text><g >
+
+            <path id="arrow0" d="M 120 47 C 150 47, 158 47, 188 47 S 226 47, 256 47 " stroke="#000000" stroke-width="1"   marker-end="url(#endarrow)" 
+            fill="transparent" />
+
+            </g>
+<text><textPath href="#arrow0" startOffset="50%" text-anchor="middle" class="a14"></textPath></text><g >
+
+            <path id="arrow1" d="M 322 47 C 352 47, 352 47, 382 47 " stroke="#000000" stroke-width="1" stroke-dasharray="5,5"  marker-end="url(#endarrow)" 
+            fill="transparent" />
+
+            </g>
+<text><textPath href="#arrow1" startOffset="50%" text-anchor="middle" class="a14"></textPath></text></svg>

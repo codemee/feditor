@@ -57,6 +57,10 @@ digraph G {
 }
 ```
 
+What it looks like (GitHub does not draw DOT and shows only the source above, so here is the graph as FEditor's preview draws it):
+
+![The graph that the DOT above becomes in the FEditor preview](images/dot-example.en.svg)
+
 - Layout is done by the pure-Rust [layout-rs](https://github.com/nadavrot/layout), so **less syntax is supported than in Graphviz**: nodes, edges, `rankdir`, `shape`, `style`, `label` and colors work; advanced features such as `subgraph cluster` (group boxes) are not drawn. A syntax error shows the source and the reason.
 - The graph size **follows the preview font size** (original size at 14; it scales with Ctrl +/−; the range is about 0.57–3.4×); it shrinks if it does not fit the preview pane. Mermaid diagrams do the same, and likewise never grow wider than the pane.
 - Dark theme: lines and text become light; fill colors you set yourself (such as `lightblue`) are mixed half and half with the background so light text stays readable.
