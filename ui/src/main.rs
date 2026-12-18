@@ -11,6 +11,7 @@ mod desktop_entry;
 mod conpty;
 mod document;
 mod editor;
+mod editor_menu;
 // 管理員終端機的傳輸格式：只有 Windows 會用到，但沒有平台相關的程式，所以到處都能跑單元測試。
 // 還沒有程式用到它（畫面端接上之後拿掉這個 allow）
 #[allow(dead_code)]
@@ -1178,6 +1179,28 @@ enum Action {
     SetFolderScope(bool),
     /// 開啟（以目前編輯區的選取為範圍）或關閉「只在選取範圍內搜尋」。
     SetFindScope(bool),
+    /// 右鍵功能表：剪下、複製、貼上（貼上要等系統送來剪貼簿的內容，下一個畫面才處理）。
+    EditorCut,
+    EditorCopy,
+    EditorPaste,
+    /// 右鍵功能表：執行一個編輯指令（見 `editor::commands`）。
+    EditorCommand(&'static str),
+    /// 右鍵功能表：轉換選取的文字（大小寫、行排序、去掉外層包覆…）。
+    EditorTransform(editor_menu::Transform),
+    /// 把一對自訂的前後文字加進「用文字包住」選單（存在設定檔）。
+    AddCustomWrap(String, String),
+    /// 從「用文字包住」選單移除第幾個自訂項目。
+    RemoveCustomWrap(usize),
+    /// 把「用文字包住」選單裡第幾個自訂項目改成這一對。
+    UpdateCustomWrap(usize, String, String),
+    /// 右鍵功能表：拿掉每個選取外面（或選取本身兩端）的這一對前後文字。
+    UnwrapWith(String, String),
+    /// 右鍵功能表：開啟尋找面板，範圍限定在目前選取的文字。
+    FindInSelection,
+    /// 右鍵功能表：搜尋這段文字（選取的文字或游標下的單字）；`folder` 為真是在資料夾中搜尋。
+    FindText { text: String, folder: bool },
+    /// 右鍵功能表：用系統的方式開游標下的網址。
+    OpenWebLink(String),
     /// 資料夾範圍是否包含子資料夾。
     SetRecursive(bool),
     /// 打開搜尋結果的第幾筆。
@@ -1190,6 +1213,27 @@ struct FontScan {
     families: Vec<String>,
     /// 作業系統預設的等寬字型家族名稱。
     default_name: Option<String>,
+}
+
+/// 這份文件目前生效的語言名稱（見 [`App::doc_lang`]）。
+fn document_lang(doc: &Document) -> Option<&'static str> {
+    if doc.terminal.is_some() {
+        return None;
+    }
+    let path = doc.path.as_deref();
+    let lang = syntax::resolve(doc.lang, path, &doc.buffer).or_else(|| {
+        // 沒有副檔名的檔案（`deploy`）：自動模式下看 shebang 判斷是什麼腳本；使用者指定了純文字就不猜
+        if doc.lang != syntax::LangChoice::Auto {
+            return None;
+        }
+        let n = doc.buffer.len_chars().min(400);
+        if n == 0 {
+            None
+        } else {
+            syntax::detect(&doc.buffer.slice(0..n))
+        }
+    })?;
+    Some(lang.name)
 }
 
 /// 設定編輯區（與輸出窗格）使用的等寬字級。
@@ -1295,8 +1339,6 @@ struct App {
     /// 最近開啟的檔案要不要通知作業系統（Windows 的跳躍清單、macOS 的 Dock）：只有正式啟動才開，測試不會動到真的系統。
     os_recent_enabled: bool,
     /// 「用文字包住選取」自訂欄位的內容（前面、後面；\n 代表換行）。
-    wrap_prefix: String,
-    wrap_suffix: String,
     /// 最後一個回答的對話框裡，單選項目選了第幾個（錄製的巨集要不要限定檔案類型）。
     modal_choice: usize,
     log: Vec<(LogKind, String)>,
@@ -1386,6 +1428,8 @@ struct App {
     settings_tab_request: std::cell::Cell<Option<usize>>,
     /// 使用者的巨集清單（來自巨集資料夾）。
     macros: Vec<macro_lib::MacroEntry>,
+    /// 編輯區右鍵功能表裡自訂的包覆文字。
+    menu_text: editor_menu::CustomText,
     /// 巨集面板是否展開，以及巨集按鈕的位置。
     macro_open: bool,
     macro_anchor: Option<egui::Rect>,
@@ -1431,8 +1475,6 @@ impl App {
             last_macro: None,
             modal_choice: 0,
             os_recent_enabled: false,
-            wrap_prefix: String::new(),
-            wrap_suffix: String::new(),
             log: Vec::new(),
             last_title: String::new(),
             startup_paths: Vec::new(),
@@ -1480,6 +1522,7 @@ impl App {
             settings_anchor: None,
             settings_tab_request: std::cell::Cell::new(None),
             macros: Vec::new(),
+            menu_text: editor_menu::CustomText::default(),
             macro_open: false,
             macro_anchor: None,
             capturing_shortcut: None,
@@ -2498,23 +2541,7 @@ impl App {
     /// 作用中文件目前生效的語言名稱（狀態列「語言」顯示的那個）：終端機分頁、純文字、認不出來的是 `None`。
     /// 沒存檔的文件也有（看內容猜）。巨集的適用範圍（`@lang`）比對的就是它。
     fn doc_lang(&self) -> Option<&'static str> {
-        if self.doc.terminal.is_some() {
-            return None;
-        }
-        let path = self.doc.path.as_deref();
-        let lang = syntax::resolve(self.doc.lang, path, &self.doc.buffer).or_else(|| {
-            // 沒有副檔名的檔案（`deploy`）：自動模式下看 shebang 判斷是什麼腳本；使用者指定了純文字就不猜
-            if self.doc.lang != syntax::LangChoice::Auto {
-                return None;
-            }
-            let n = self.doc.buffer.len_chars().min(400);
-            if n == 0 {
-                None
-            } else {
-                syntax::detect(&self.doc.buffer.slice(0..n))
-            }
-        })?;
-        Some(lang.name)
+        document_lang(&self.doc)
     }
 
     /// 這份文件的專案命令（`cargo run`、`uv run`…）：語言有提供者才找；第一次問會在背景搜尋，回傳 `None`。
@@ -3398,6 +3425,12 @@ impl App {
                 | Action::Reload(_)
                 | Action::TogglePreview
                 | Action::Wrap(..)
+                | Action::EditorCut
+                | Action::EditorCopy
+                | Action::EditorPaste
+                | Action::EditorCommand(_)
+                | Action::EditorTransform(_)
+                | Action::UnwrapWith(..)
                 | Action::SetRuntime(..)
                 | Action::SetProjectCommand(..)
                 | Action::RefreshRuntime(_)
@@ -3512,6 +3545,137 @@ impl App {
                     }
                 }
             }
+            Action::EditorCut => {
+                if self.doc.terminal.is_none() {
+                    self.editor.clamp(&self.doc.buffer);
+                    if let Some(text) = self.editor.cut(&mut self.doc.buffer) {
+                        ctx.copy_text(text);
+                        self.doc.sync();
+                        self.find.invalidate();
+                    }
+                }
+            }
+            Action::EditorCopy => {
+                if self.doc.terminal.is_none() {
+                    if let Some(text) = self.editor.selected_text(&self.doc.buffer) {
+                        ctx.copy_text(text);
+                    }
+                }
+            }
+            // 系統剪貼簿的內容由 eframe 讀好後，下一個畫面以貼上事件送給編輯區（焦點已經交還）
+            Action::EditorPaste => {
+                if self.doc.terminal.is_none() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                }
+            }
+            Action::EditorCommand(name) => {
+                if self.doc.terminal.is_none() {
+                    self.editor.clamp(&self.doc.buffer);
+                    if self.editor.command(&mut self.doc.buffer, name) == Some(true) {
+                        self.doc.sync();
+                        self.find.invalidate();
+                    }
+                }
+            }
+            Action::EditorTransform(transform) => {
+                if self.doc.terminal.is_none() {
+                    use editor::transform as tr;
+                    use editor_menu::Transform;
+                    self.editor.clamp(&self.doc.buffer);
+                    let (editor, buffer) = (&mut self.editor, &mut self.doc.buffer);
+                    let changed = match transform {
+                        Transform::Case(kind) => {
+                            editor.transform_selections(buffer, |s| tr::change_case(s, kind))
+                        }
+                        Transform::SortLines { descending } => {
+                            editor.transform_lines(buffer, |l| tr::sort_lines(l, descending))
+                        }
+                        Transform::DedupeLines => editor.transform_lines(buffer, tr::dedupe_lines),
+                        Transform::ReverseLines => {
+                            editor.transform_lines(buffer, tr::reverse_lines)
+                        }
+                        Transform::Unwrap => editor.unwrap_selections(buffer, None),
+                    };
+                    if changed {
+                        self.doc.sync();
+                        self.find.invalidate();
+                    } else {
+                        let message = match transform {
+                            Transform::Unwrap => t("選取的外面沒有成對的引號或括號"),
+                            Transform::Case(_) => t("選取的文字沒有需要轉換的字母"),
+                            _ => t("這些行不需要重排"),
+                        };
+                        self.push(LogKind::Info, message.to_owned());
+                    }
+                }
+            }
+            Action::AddCustomWrap(prefix, suffix) => {
+                let pair = (prefix, suffix);
+                let list = &mut self.settings.custom_wraps;
+                if !(pair.0.is_empty() && pair.1.is_empty())
+                    && !list.contains(&pair)
+                    && list.len() < settings::MAX_CUSTOM_WRAPS
+                {
+                    list.push(pair);
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::RemoveCustomWrap(i) => {
+                if i < self.settings.custom_wraps.len() {
+                    self.settings.custom_wraps.remove(i);
+                    // 正在修改的項目被移除就取消修改；排在後面的項目編號往前移
+                    self.menu_text.wrap_editing = match self.menu_text.wrap_editing {
+                        Some(j) if j == i => None,
+                        Some(j) if j > i => Some(j - 1),
+                        other => other,
+                    };
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::UpdateCustomWrap(i, prefix, suffix) => {
+                let pair = (prefix, suffix);
+                let list = &mut self.settings.custom_wraps;
+                let duplicate = list.iter().enumerate().any(|(j, p)| j != i && *p == pair);
+                if i < list.len() && !(pair.0.is_empty() && pair.1.is_empty()) && !duplicate {
+                    list[i] = pair;
+                    self.menu_text.wrap_editing = None;
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::UnwrapWith(prefix, suffix) => {
+                if self.doc.terminal.is_none() && !(prefix.is_empty() && suffix.is_empty()) {
+                    self.editor.clamp(&self.doc.buffer);
+                    let (editor, buffer) = (&mut self.editor, &mut self.doc.buffer);
+                    if editor.unwrap_selections(buffer, Some((&prefix, &suffix))) {
+                        self.doc.sync();
+                        self.find.invalidate();
+                    } else {
+                        self.push(LogKind::Info, t("選取的外面沒有這一對前後文字").to_owned());
+                    }
+                }
+            }
+            Action::FindInSelection => {
+                if self.doc.terminal.is_none() && !self.editor.sel.is_empty() {
+                    // 開面板時編輯區的選取會被帶進搜尋框；這裡要的是「範圍」，不要動到搜尋的文字
+                    let query = self.find.query.clone();
+                    self.open_search(ctx, Some(false), false);
+                    self.find.query = query;
+                    self.handle(Action::SetFindScope(true), ctx);
+                }
+            }
+            Action::FindText { text, folder } => {
+                if self.doc.terminal.is_none() && !text.is_empty() {
+                    self.open_search(ctx, Some(folder), false);
+                    self.find.query = text;
+                    if folder {
+                        self.find.scope = None; // 資料夾範圍不能再限定選取範圍
+                        self.handle(Action::RunFolderSearch, ctx);
+                    } else {
+                        self.find_changed();
+                    }
+                }
+            }
+            Action::OpenWebLink(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             Action::SetFolderScope(on) => {
                 self.clear_hit_highlight();
                 if on {
@@ -4276,30 +4440,33 @@ impl App {
                                 ui.close();
                             }
                         }
-                        ui.separator();
-                        ui.label(t("自訂（\\n 代表換行，\\t 代表 Tab）"));
-                        ui.horizontal(|ui| {
-                            ui.label(t("前面"));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wrap_prefix)
-                                    .desired_width(70.0),
-                            );
-                            ui.label(t("後面"));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wrap_suffix)
-                                    .desired_width(70.0),
-                            );
-                        });
-                        let empty = self.wrap_prefix.is_empty() && self.wrap_suffix.is_empty();
-                        if ui
-                            .add_enabled(!empty, egui::Button::new(t("套用")))
-                            .clicked()
-                        {
-                            action = Some(Action::Wrap(
-                                unescape_wrap_text(&self.wrap_prefix),
-                                unescape_wrap_text(&self.wrap_suffix),
-                            ));
+                        if editor_menu::custom_wrap_items(
+                            ui,
+                            &self.settings.custom_wraps,
+                            &mut self.menu_text,
+                            &mut action,
+                        ) {
                             ui.close();
+                        }
+                        match editor_menu::pair_fields(
+                            ui,
+                            &mut self.menu_text.wrap_prefix,
+                            &mut self.menu_text.wrap_suffix,
+                            t("套用"),
+                            Some((&self.settings.custom_wraps, self.menu_text.wrap_editing)),
+                            &mut self.menu_text.focus_prefix,
+                        ) {
+                            Some(editor_menu::PairClick::Apply(prefix, suffix)) => {
+                                action = Some(Action::Wrap(prefix, suffix));
+                                ui.close();
+                            }
+                            Some(editor_menu::PairClick::Add(prefix, suffix)) => {
+                                action = Some(Action::AddCustomWrap(prefix, suffix));
+                            }
+                            Some(editor_menu::PairClick::Update(i, prefix, suffix)) => {
+                                action = Some(Action::UpdateCustomWrap(i, prefix, suffix));
+                            }
+                            None => {}
                         }
                     },
                 );

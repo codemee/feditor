@@ -1136,6 +1136,8 @@ impl App {
     /// 拖曳分頁時畫出放置區的預覽。
     pub(crate) fn panes_ui(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let ctx = ui.ctx().clone();
+        // 「用文字包住」選單關掉了，就不要讓自訂項目還停在修改中
+        self.menu_text.expire(ctx.cumulative_pass_nr());
         let mut action = None;
         // 整個編輯區四周留一圈空隙，窗格卡片才不會貼著視窗邊緣、工具列與狀態列
         let full = ui.available_rect_before_wrap();
@@ -1286,6 +1288,8 @@ impl App {
                     find,
                     settings,
                     layout,
+                    macros,
+                    menu_text,
                     ..
                 } = &mut *self;
                 let options = settings.view;
@@ -1303,9 +1307,10 @@ impl App {
                         let scope = find.scope.clone();
                         let before = doc.buffer.len_chars();
                         // 使用者在編輯區改了文字：標成未儲存，之前找到的位置與筆數作廢
-                        if show_pane_editor(
+                        let (changed, response) = show_pane_editor(
                             ui, id, doc, editor, options, highlight, scope, reveal, &*settings,
-                        ) {
+                        );
+                        if changed {
                             find.invalidate();
                             // 「只在選取範圍內搜尋」的範圍跟著這次編輯移動
                             find.shift_scope(
@@ -1313,6 +1318,21 @@ impl App {
                                 doc.buffer.len_chars() as isize - before as isize,
                             );
                         }
+                        // 右鍵功能表：只在開著的時候才算內容（選取的文字、游標下的連結…）
+                        response.context_menu(|ui| {
+                            let info = crate::editor_menu::MenuInfo {
+                                buffer: &doc.buffer,
+                                state: editor,
+                                macros,
+                                lang: crate::document_lang(doc),
+                                scope_on: find.scope.is_some(),
+                                base_dir: doc.path.as_deref().and_then(|p| p.parent()),
+                                custom_wraps: &settings.custom_wraps,
+                            };
+                            if let Some(a) = crate::editor_menu::show(ui, &info, menu_text) {
+                                action = Some(a);
+                            }
+                        });
                     }
                 } else if let Some(set) = layout.others.get_mut(&id) {
                     let (d, e) = set.active_slot_mut();
@@ -1495,7 +1515,7 @@ impl App {
     }
 }
 
-/// 畫一個窗格的編輯畫面。回傳使用者這一幀有沒有改了文字。
+/// 畫一個窗格的編輯畫面。回傳使用者這一幀有沒有改了文字，以及編輯區的滑鼠回應（右鍵功能表掛在上面）。
 pub(crate) fn show_pane_editor(
     ui: &mut egui::Ui,
     pane: PaneId,
@@ -1506,7 +1526,7 @@ pub(crate) fn show_pane_editor(
     scope: Option<Range<usize>>,
     reveal: bool,
     settings: &crate::settings::Settings,
-) -> bool {
+) -> (bool, egui::Response) {
     let resolved = syntax::resolve(doc.lang, doc.path.as_deref(), &doc.buffer);
     // Tab 欄寬依這份文件的檔案類型（沒有語言的純文字用預設的）；畫完還原，免得影響別的窗格與狀態列
     let previous_tab =
@@ -1522,7 +1542,7 @@ pub(crate) fn show_pane_editor(
     let mut options = options;
     options.word_wrap = settings.word_wrap_for(resolved.map(|l| l.name));
     let language = if options.syntax { resolved } else { None };
-    EditorView {
+    let output = EditorView {
         id: editor_id(pane),
         buffer: &mut doc.buffer,
         state: editor,
@@ -1534,5 +1554,5 @@ pub(crate) fn show_pane_editor(
     }
     .show(ui);
     feditor_core::motion::set_tab_width(previous_tab);
-    doc.sync()
+    (doc.sync(), output.response)
 }

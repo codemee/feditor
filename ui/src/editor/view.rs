@@ -697,8 +697,27 @@ impl EditorView<'_> {
                 {
                     ui.memory_mut(|m| m.request_focus(id));
                 }
-                if response.clicked() || response.drag_started() || response.dragged() {
+                if response.clicked()
+                    || response.secondary_clicked()
+                    || response.drag_started()
+                    || response.dragged()
+                {
                     response.request_focus();
+                }
+                // 右鍵：按在選取範圍外就把游標移到那裡（選取範圍內、多重游標時保持不動），再開右鍵功能表
+                if response.secondary_clicked() && state.extra.is_empty() && state.preedit.is_none()
+                {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        let (idx, end) = char_at(&mut layouts, ui, state, buffer, pos);
+                        let range = state.sel.range();
+                        if state.sel.is_empty() || !(range.start..=range.end).contains(&idx) {
+                            state.set_caret(buffer, idx, false);
+                            if end {
+                                state.mark_row_end(buffer);
+                            }
+                            touched = true;
+                        }
+                    }
                 }
                 // 在已選取的文字上按住拖曳：搬動（按住 Ctrl 放開是複製）選取的文字，不是重新選取
                 let mut drop_idx: Option<usize> = None;

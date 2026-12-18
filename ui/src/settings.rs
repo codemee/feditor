@@ -103,7 +103,61 @@ pub fn zoom_steps(accum: &mut f32, zoom_delta: f32) -> i32 {
     steps as i32
 }
 
-/// 編輯區的顯示選項。
+/// 自訂包住文字最多存幾個。
+pub const MAX_CUSTOM_WRAPS: usize = 30;
+
+/// 把（前, 後）寫成設定檔的一行：`前|後`。換行、Tab、反斜線、`|`、空白（設定檔讀值時會去掉頭尾空白）
+/// 都用反斜線跳脫（`\n` `\t` `\\` `\p` `\s`），所以不論內容是什麼都是單行、也不會被誤判。
+pub fn escape_pair(prefix: &str, suffix: &str) -> String {
+    let escape = |s: &str| -> String {
+        let mut out = String::new();
+        for c in s.chars() {
+            match c {
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '|' => out.push_str("\\p"),
+                ' ' => out.push_str("\\s"),
+                c => out.push(c),
+            }
+        }
+        out
+    };
+    format!("{}|{}", escape(prefix), escape(suffix))
+}
+
+/// [`escape_pair`] 的反向；格式不對、或前後都是空的回傳 `None`。
+pub fn parse_pair(value: &str) -> Option<(String, String)> {
+    let (a, b) = value.split_once('|')?;
+    let unescape = |s: &str| -> String {
+        let mut out = String::new();
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('p') => out.push('|'),
+                Some('s') => out.push(' '),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        }
+        out
+    };
+    let (prefix, suffix) = (unescape(a), unescape(b));
+    (!(prefix.is_empty() && suffix.is_empty())).then_some((prefix, suffix))
+}
+
 fn parse_bool(value: &str) -> Option<bool> {
     match value.trim_matches('"').to_ascii_lowercase().as_str() {
         "true" | "on" | "yes" | "1" => Some(true),
@@ -112,6 +166,7 @@ fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+/// 編輯區的顯示選項。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewOptions {
     /// 用符號標出空白、Tab 與換行。
@@ -221,6 +276,8 @@ pub struct Settings {
     pub tab_spaces: bool,
     /// 按 Enter 時依語言自動加深／減淺縮排（預設開）。
     pub auto_indent: bool,
+    /// 使用者加到「用文字包住」選單的自訂（前, 後）。設定檔裡一行一個 wrap_custom = 前|後（見 [scape_pair]）。
+    pub custom_wraps: Vec<(String, String)>,
     /// 在檔案總管（Windows）、Finder（macOS）的右鍵選單加入 FEditor。
     pub shell_menu: bool,
     /// 在 `~/.local/bin` 加入 `feditor` 指令（macOS、Linux）。
@@ -295,6 +352,7 @@ impl Default for Settings {
             recent_files: Vec::new(),
             tab_spaces: false,
             auto_indent: true,
+            custom_wraps: Vec::new(),
             shell_menu: false,
             cli_command: false,
             desktop_entry: false,
@@ -549,6 +607,13 @@ impl Settings {
                         settings.auto_indent = on;
                     }
                 }
+                "wrap_custom" => {
+                    if let Some(pair) = parse_pair(value) {
+                        if !settings.custom_wraps.contains(&pair) && settings.custom_wraps.len() < MAX_CUSTOM_WRAPS {
+                            settings.custom_wraps.push(pair);
+                        }
+                    }
+                }
                 "terminal_font_size" => {
                     if let Ok(size) = value.parse::<f32>() {
                         settings.terminal_font_size = if size.is_finite() {
@@ -666,6 +731,9 @@ impl Settings {
             self.tab_width, self.tab_spaces
         ));
         text.push_str(&format!("auto_indent = {}\n", self.auto_indent));
+        for (prefix, suffix) in self.custom_wraps.iter().take(MAX_CUSTOM_WRAPS) {
+            text.push_str(&format!("wrap_custom = {}\n", escape_pair(prefix, suffix)));
+        }
         text.push_str(&format!("shell_menu = {}\n", self.shell_menu));
         text.push_str(&format!("cli_command = {}\n", self.cli_command));
         text.push_str(&format!("desktop_entry = {}\n", self.desktop_entry));
@@ -1306,6 +1374,28 @@ mod tests {
         assert_eq!(back.wrap_styles, s.wrap_styles);
     }
 
+    #[test]
+    fn custom_wraps_round_trip_through_the_settings_file_whatever_they_contain() {
+        let mut s = Settings::default();
+        assert!(s.custom_wraps.is_empty());
+        s.custom_wraps = vec![
+            ("<b>".into(), "</b>".into()),
+            (" ".into(), "\n".into()),                // 只有空白與換行
+            ("a|b=c".into(), "\\n\t ".into()),         // 含 | = 反斜線 Tab
+            ("```\n".into(), "\n```".into()),
+            ("".into(), "後面".into()),                // 前面是空的
+        ];
+        let text = s.to_text();
+        assert_eq!(
+            text.lines().filter(|l| l.starts_with("wrap_custom")).count(),
+            5,
+            "一個一行，換行不會把設定檔弄壞"
+        );
+        assert_eq!(Settings::parse(&text).custom_wraps, s.custom_wraps);
+        // 重複的、前後都空的、格式不對的都略過
+        let parsed = Settings::parse("wrap_custom = (|)\nwrap_custom = (|)\nwrap_custom = |\nwrap_custom = nope");
+        assert_eq!(parsed.custom_wraps, vec![("(".to_owned(), ")".to_owned())]);
+    }
     #[test]
     fn auto_indent_is_on_by_default_and_round_trips() {
         assert!(Settings::default().auto_indent);

@@ -52,6 +52,34 @@ impl EditorState {
         (first..=last).map(|l| buf.line_text(l)).collect()
     }
 
+    /// 把選到的（兩行以上的）行整批交給 `f` 重排或篩選，換完選取整段新的行。
+    /// 只選一行、或重排後沒有變化回傳 `false`。
+    pub fn transform_lines(
+        &mut self,
+        buf: &mut Buffer,
+        f: impl Fn(Vec<String>) -> Vec<String>,
+    ) -> bool {
+        self.interrupt_composition();
+        let (a, b) = self.selected_lines(buf);
+        if a == b {
+            return false;
+        }
+        let old = Self::lines_text(buf, a, b);
+        let new = f(old.clone());
+        if new.is_empty() || new == old {
+            return false;
+        }
+        let start = buf.line_start(a);
+        self.rewrite_lines(buf, a, b, &new, |p| p);
+        let len = new.iter().map(|l| l.chars().count() + 1).sum::<usize>() - 1;
+        self.sel = Selection {
+            anchor: start,
+            head: start + len,
+        };
+        self.after_line_edit(buf);
+        true
+    }
+
     /// 把選到的行往上（`up`）或往下搬一行。到頭了回傳 `false`。
     pub fn move_lines(&mut self, buf: &mut Buffer, up: bool) -> bool {
         self.interrupt_composition();
@@ -425,6 +453,26 @@ mod tests {
         let mut s = EditorState::default();
         s.sel = Selection { anchor, head };
         (Buffer::from_text(text), s)
+    }
+
+    #[test]
+    fn transform_lines_replaces_the_selected_lines_and_selects_the_result() {
+        let (mut b, mut s) = setup("x\nc\na\nb\ny", 2, 7); // 選 c、a、b
+        assert!(s.transform_lines(&mut b, |l| super::super::transform::sort_lines(l, false)));
+        assert_eq!(b.text(), "x\na\nb\nc\ny");
+        assert_eq!(s.sel.range(), 2..7, "選取涵蓋整段新的行");
+        b.undo();
+        assert_eq!(b.text(), "x\nc\na\nb\ny");
+        // 一行以內、沒有變化都不動
+        let (mut b, mut s) = setup("b\na", 0, 1);
+        assert!(!s.transform_lines(&mut b, |l| l));
+        let (mut b, mut s) = setup("a\nb", 0, 3);
+        assert!(!s.transform_lines(&mut b, |l| super::super::transform::sort_lines(l, false)));
+        // 去重會讓行變少，選取跟著縮短
+        let (mut b, mut s) = setup("a\na\nb", 0, 5);
+        assert!(s.transform_lines(&mut b, super::super::transform::dedupe_lines));
+        assert_eq!(b.text(), "a\nb");
+        assert_eq!(s.sel.range(), 0..3);
     }
 
     #[test]

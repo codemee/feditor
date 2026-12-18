@@ -6,5 +6,6 @@ pub mod lineops;
 pub mod model;
 pub mod multi;
 pub mod rewrap;
+pub mod transform;
 pub mod view;
 pub mod wrap;

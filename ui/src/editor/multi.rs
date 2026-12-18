@@ -295,6 +295,122 @@ impl EditorState {
         true
     }
 
+    /// 把每個選取（有幾個都一樣）各自換成 `f(選取的文字)`，換完選取仍選著新的文字。
+    /// 沒有內容的游標不動；結果和原文一樣的選取不動。整個動作是一個復原步驟。
+    pub fn transform_selections(&mut self, buf: &mut Buffer, f: impl Fn(&str) -> String) -> bool {
+        self.interrupt_composition();
+        let (all, primary) = self.all_selections();
+        let edits = all
+            .iter()
+            .map(|s| {
+                let range = s.range();
+                if range.is_empty() {
+                    return None;
+                }
+                let old = buf.slice(range.clone());
+                let new = normalize_newlines(&f(&old));
+                (new != old).then_some((range, new))
+            })
+            .collect();
+        self.replace_selections(buf, all, primary, edits)
+    }
+
+    /// 拿掉每個選取外面的一對包覆（引號、括號、`**`、程式碼區塊…），選取留在裡面的文字上。
+    /// 選取外面沒有、但選取本身從頭到尾被一對包住時，拿掉選取自己的那一對。找不到任何包覆回傳 `false`。
+    ///
+    /// `custom` 有值時，只認這一對前後文字（使用者自己輸入的），不看內建的清單。
+    pub fn unwrap_selections(&mut self, buf: &mut Buffer, custom: Option<(&str, &str)>) -> bool {
+        self.interrupt_composition();
+        let (all, primary) = self.all_selections();
+        // 往前後各看幾個字元：內建的最長 4 個，自訂的看它自己的長度
+        let (look_before, look_after) = match custom {
+            Some((p, s)) => (p.chars().count(), s.chars().count()),
+            None => (4, 4),
+        };
+        let edits = all
+            .iter()
+            .map(|s| {
+                let range = s.range();
+                if range.is_empty() {
+                    return None;
+                }
+                let selected = buf.slice(range.clone());
+                let before = buf.slice(range.start.saturating_sub(look_before)..range.start);
+                let after = buf.slice(range.end..(range.end + look_after).min(buf.len_chars()));
+                let (pl, sl, outside) =
+                    super::transform::find_wrapper(&before, &selected, &after, custom)?;
+                if outside {
+                    Some(((range.start - pl)..(range.end + sl), selected))
+                } else {
+                    let inner: String = selected
+                        .chars()
+                        .skip(pl)
+                        .take(selected.chars().count() - pl - sl)
+                        .collect();
+                    Some((range, inner))
+                }
+            })
+            .collect();
+        self.replace_selections(buf, all, primary, edits)
+    }
+
+    /// 套用「第 i 個選取換成什麼」：`edits[i]` 是 `Some((被換掉的範圍, 新文字))` 或 `None`（不動）。
+    /// 換掉的選取之後選著新文字，沒動的選取跟著前面的增減位移。範圍和前一個重疊的編輯會被略過。
+    fn replace_selections(
+        &mut self,
+        buf: &mut Buffer,
+        all: Vec<Selection>,
+        primary: usize,
+        edits: Vec<Option<Edit>>,
+    ) -> bool {
+        let mut prev_end = 0;
+        let edits: Vec<Option<Edit>> = edits
+            .into_iter()
+            .map(|e| {
+                e.filter(|(r, _)| {
+                    let ok = r.start >= prev_end;
+                    if ok {
+                        prev_end = r.end;
+                    }
+                    ok
+                })
+            })
+            .collect();
+        if edits.iter().all(Option::is_none) {
+            return false;
+        }
+        buf.break_group();
+        let depth = buf.undo_depth();
+        for (range, text) in edits.iter().flatten().rev() {
+            buf.replace(range.clone(), text);
+        }
+        buf.merge_undo_since(depth);
+        buf.break_group();
+        let mut shift: isize = 0;
+        let mut out = Vec::with_capacity(all.len());
+        for (s, edit) in all.iter().zip(&edits) {
+            match edit {
+                Some((range, text)) => {
+                    let len = text.chars().count();
+                    let start = (range.start as isize + shift) as usize;
+                    out.push(Selection {
+                        anchor: start,
+                        head: start + len,
+                    });
+                    shift += len as isize - range.len() as isize;
+                }
+                None => out.push(Selection {
+                    anchor: (s.anchor as isize + shift) as usize,
+                    head: (s.head as isize + shift) as usize,
+                }),
+            }
+        }
+        self.set_selections(buf, out, primary);
+        self.goal_col = None;
+        self.scroll_to_caret = true;
+        true
+    }
+
     pub(super) fn multi_insert(&mut self, buf: &mut Buffer, text: &str) -> bool {
         let text = normalize_newlines(text);
         self.edit_each(buf, |_, s, _| (s.range(), text.clone()))
@@ -435,6 +551,65 @@ mod tests {
 
     fn carets(s: &EditorState) -> Vec<usize> {
         s.all_selections().0.iter().map(|x| x.head).collect()
+    }
+
+    #[test]
+    fn transforming_selections_changes_each_one_keeps_them_selected_and_is_one_undo_step() {
+        let (mut b, mut s) = setup("ab cd ef", &[(0, 2), (6, 8)]);
+        assert!(s.transform_selections(&mut b, |t| t.to_uppercase()));
+        assert_eq!(b.text(), "AB cd EF");
+        assert_eq!(
+            s.all_selections().0.iter().map(|x| x.range()).collect::<Vec<_>>(),
+            vec![0..2, 6..8],
+            "換完仍然選著新文字"
+        );
+        b.undo();
+        assert_eq!(b.text(), "ab cd ef", "多個選取一起還原");
+
+        // 長度會變：後面的選取跟著位移
+        let (mut b, mut s) = setup("a b", &[(0, 1), (2, 3)]);
+        assert!(s.transform_selections(&mut b, |t| format!("{t}{t}{t}")));
+        assert_eq!(b.text(), "aaa bbb");
+        assert_eq!(
+            s.all_selections().0.iter().map(|x| x.range()).collect::<Vec<_>>(),
+            vec![0..3, 4..7]
+        );
+
+        // 沒內容的游標、結果沒變的選取都不動
+        let (mut b, mut s) = setup("AB", &[(0, 2)]);
+        assert!(!s.transform_selections(&mut b, |t| t.to_uppercase()));
+        let (mut b, mut s) = setup("ab", &[(1, 1)]);
+        assert!(!s.transform_selections(&mut b, |t| t.to_uppercase()));
+    }
+
+    #[test]
+    fn unwrapping_removes_the_pair_around_or_inside_the_selection() {
+        // 選的是引號裡面的字
+        let (mut b, mut s) = setup("say \"hello\" now", &[(5, 10)]);
+        assert!(s.unwrap_selections(&mut b, None));
+        assert_eq!(b.text(), "say hello now");
+        assert_eq!(s.sel.range(), 4..9, "選取留在 hello 上");
+        // 連括號一起選
+        let (mut b, mut s) = setup("f (a b) g", &[(2, 7)]);
+        assert!(s.unwrap_selections(&mut b, None));
+        assert_eq!(b.text(), "f a b g");
+        assert_eq!(s.sel.range(), 2..5);
+        // 一次拿掉兩處
+        let (mut b, mut s) = setup("[a] [b]", &[(0, 3), (4, 7)]);
+        assert!(s.unwrap_selections(&mut b, None));
+        assert_eq!(b.text(), "a b");
+        b.undo();
+        assert_eq!(b.text(), "[a] [b]");
+        // 自訂的前後文字
+        let (mut b, mut s) = setup("a <b>x</b> (y)", &[(5, 6)]);
+        assert!(!s.unwrap_selections(&mut b, Some(("<i>", "</i>"))), "不是這一對就不動");
+        assert!(s.unwrap_selections(&mut b, Some(("<b>", "</b>"))));
+        assert_eq!(b.text(), "a x (y)");
+        assert_eq!(s.sel.range(), 2..3);
+        // 找不到包覆
+        let (mut b, mut s) = setup("plain text", &[(0, 5)]);
+        assert!(!s.unwrap_selections(&mut b, None));
+        assert_eq!(b.text(), "plain text");
     }
 
     #[test]
