@@ -1531,4 +1531,20 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("從結果中排除這個檔案", "Exclude this file from the results"),
     // ── 預覽右鍵功能表 ──
     ("複製這個區塊的 Markdown 原始碼", "Copy the Markdown source of this block"),
+    // ── 對話框按鈕的助憶鍵（& 後面那個字母；中文標籤的字母寫在括號裡）──
+    ("全部取代(&R)", "&Replace all"),
+    ("取消(&C)", "&Cancel"),
+    ("知道了(&O)", "&OK"),
+    ("儲存(&S)", "&Save"),
+    ("不儲存(&N)", "Do&n't save"),
+    ("全部不儲存(&A)", "Don't save &any"),
+    ("放棄(&D)", "&Discard"),
+    ("重新命名(&R)", "&Rename"),
+    ("重新載入(&R)", "&Reload"),
+    ("保留我的版本(&K)", "&Keep my version"),
+    ("關閉終端機(&T)", "Close &terminal"),
+    ("覆蓋並安裝(&O)", "&Overwrite and install"),
+    ("安裝(&I)", "&Install"),
+    ("移除(&R)", "&Remove"),
+    ("刪除(&D)", "&Delete"),
 ];

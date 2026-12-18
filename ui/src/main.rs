@@ -2049,8 +2049,8 @@ impl App {
                 rest = paths.len() - open
             ),
         )
-        .button(t("全部取代"), modal::Answer::Yes)
-        .button(t("取消"), modal::Answer::Cancel);
+        .button(t("全部取代(&R)"), modal::Answer::Yes)
+        .button(t("取消(&C)"), modal::Answer::Cancel);
         self.modal = Some(Pending::new(spec, Then::ReplaceInFolder));
     }
 
@@ -2150,7 +2150,7 @@ impl App {
 
     /// 顯示一個只有「知道了」的告知對話框。
     fn show_notice(&mut self, title: &str, message: String) {
-        let spec = modal::Spec::new(title, message).button(t("知道了"), modal::Answer::Yes);
+        let spec = modal::Spec::new(title, message).button(t("知道了(&O)"), modal::Answer::Yes);
         self.modal = Some(Pending::new(spec, Then::Notice));
     }
 
@@ -2164,15 +2164,15 @@ impl App {
                 before
             ),
         )
-        .button(t("儲存"), modal::Answer::Yes)
-        .button(t("不儲存"), modal::Answer::No);
+        .button(t("儲存(&S)"), modal::Answer::Yes)
+        .button(t("不儲存(&N)"), modal::Answer::No);
         let spec = if discard_all {
-            spec.button(t("全部不儲存"), modal::Answer::NoToAll)
+            spec.button(t("全部不儲存(&A)"), modal::Answer::NoToAll)
         } else {
             spec
         };
         self.modal = Some(Pending::new(
-            spec.button(t("取消"), modal::Answer::Cancel),
+            spec.button(t("取消(&C)"), modal::Answer::Cancel),
             then,
         ));
     }
@@ -2181,8 +2181,8 @@ impl App {
     fn ask_recording_name(&mut self, source: String, text: Option<String>, error: Option<String>) {
         let text = text.unwrap_or_else(|| self.unused_macro_name());
         let mut spec = modal::Spec::new(t("儲存錄好的巨集"), t("為這支巨集取個名字："))
-            .button(t("儲存"), modal::Answer::Yes)
-            .button(t("放棄"), modal::Answer::No)
+            .button(t("儲存(&S)"), modal::Answer::Yes)
+            .button(t("放棄(&D)"), modal::Answer::No)
             .no_dismiss(); // Esc 或點到外面不關閉，免得錄好的東西一不小心就丟了
         // 目前的檔案有語言時，可以把巨集限定在這一種檔案；輸入有誤重新詢問時，保留使用者剛才的選擇
         let mut input = modal::Input::new(text);
@@ -2304,8 +2304,8 @@ impl App {
         };
         let text = text.unwrap_or_else(|| entry.name.clone());
         let mut spec = modal::Spec::new(t("重新命名巨集"), tf!("「{}」的新名稱：", entry.name))
-            .button(t("重新命名"), modal::Answer::Yes)
-            .button(t("取消"), modal::Answer::Cancel);
+            .button(t("重新命名(&R)"), modal::Answer::Yes)
+            .button(t("取消(&C)"), modal::Answer::Cancel);
         spec.error = error;
         self.modal =
             Some(Pending::new(spec, Then::RenameMacro(i)).with_input(modal::Input::new(text)));
@@ -2348,8 +2348,8 @@ impl App {
                 n = number
             ),
         )
-        .button(t("重新命名"), modal::Answer::Yes)
-        .button(t("取消"), modal::Answer::Cancel);
+        .button(t("重新命名(&R)"), modal::Answer::Yes)
+        .button(t("取消(&C)"), modal::Answer::Cancel);
         self.modal = Some(
             Pending::new(spec, Then::RenameTerminal)
                 .with_input(modal::Input::new(text).select(0..len)),
@@ -2368,8 +2368,8 @@ impl App {
             t("重新命名檔案"),
             tf!("「{old}」的新檔名（檔案留在同一個資料夾）：", old = old),
         )
-        .button(t("重新命名"), modal::Answer::Yes)
-        .button(t("取消"), modal::Answer::Cancel);
+        .button(t("重新命名(&R)"), modal::Answer::Yes)
+        .button(t("取消(&C)"), modal::Answer::Cancel);
         spec.error = error;
         self.modal = Some(
             Pending::new(spec, Then::RenameFile)
@@ -3107,8 +3107,8 @@ impl App {
                     self.doc.name()
                 ),
             )
-            .button(t("重新載入"), modal::Answer::Yes)
-            .button(t("保留我的版本"), modal::Answer::No);
+            .button(t("重新載入(&R)"), modal::Answer::Yes)
+            .button(t("保留我的版本(&K)"), modal::Answer::No);
             self.modal = Some(Pending::new(spec, Then::External));
         } else {
             // 沒有未儲存的修改：直接重新載入，不會詢問
@@ -3150,8 +3150,8 @@ impl App {
                 t("關閉終端機"),
                 t("這個終端機裡還有程式正在執行，關閉分頁會讓它一起結束。要關閉嗎？"),
             )
-            .button(t("關閉終端機"), modal::Answer::Yes)
-            .button(t("取消"), modal::Answer::Cancel);
+            .button(t("關閉終端機(&T)"), modal::Answer::Yes)
+            .button(t("取消(&C)"), modal::Answer::Cancel);
             self.modal = Some(Pending::new(spec, Then::CloseRunningTerminal));
         } else {
             self.close_active_tab();
@@ -3432,8 +3432,8 @@ impl App {
     fn reload(&mut self, encoding: &'static Encoding) {
         if self.doc.dirty {
             let spec = modal::Spec::new(t("重新載入"), t("重新載入會捨棄尚未儲存的修改，確定嗎？"))
-                .button(t("重新載入"), modal::Answer::Yes)
-                .button(t("取消"), modal::Answer::Cancel);
+                .button(t("重新載入(&R)"), modal::Answer::Yes)
+                .button(t("取消(&C)"), modal::Answer::Cancel);
             self.modal = Some(Pending::new(spec, Then::Reload(encoding)));
         } else {
             self.do_reload(encoding);
@@ -4910,8 +4910,8 @@ impl App {
             t("另存為自訂配色"),
             tf!("為這套{mode}配色取個名字：", mode = mode),
         )
-        .button(t("儲存"), modal::Answer::Yes)
-        .button(t("取消"), modal::Answer::Cancel);
+        .button(t("儲存(&S)"), modal::Answer::Yes)
+        .button(t("取消(&C)"), modal::Answer::Cancel);
         spec.error = error;
         self.modal =
             Some(Pending::new(spec, Then::SaveSchemeAs).with_input(modal::Input::new(text)));
@@ -5087,8 +5087,8 @@ impl App {
         message.push_str("\n\n");
         message.push_str(t("這是外部程式（例如 AI 程式助理）要求安裝的，請看過內容再按「安裝」。"));
         let spec = modal::Spec::new(tf!("要安裝這個{}嗎？", kind.label()), message)
-            .button(t("取消"), modal::Answer::Cancel)
-            .button(if overwrite { t("覆蓋並安裝") } else { t("安裝") }, modal::Answer::Yes);
+            .button(t("取消(&C)"), modal::Answer::Cancel)
+            .button(if overwrite { t("覆蓋並安裝(&O)") } else { t("安裝(&I)") }, modal::Answer::Yes);
         self.modal = Some(Pending::new(
             spec,
             Then::InstallExtension(Box::new(InstallJob {
@@ -5150,8 +5150,8 @@ impl App {
             message.push_str(t("這是外部程式（例如 AI 程式助理）要求移除的，請確認再按「移除」。"));
         }
         let spec = modal::Spec::new(tf!("要移除這個{}嗎？", kind.label()), message)
-            .button(t("取消"), modal::Answer::Cancel)
-            .button(t("移除"), modal::Answer::Yes);
+            .button(t("取消(&C)"), modal::Answer::Cancel)
+            .button(t("移除(&R)"), modal::Answer::Yes);
         self.modal = Some(Pending::new(
             spec,
             Then::InstallExtension(Box::new(InstallJob {
@@ -5323,8 +5323,8 @@ impl App {
             t("刪除巨集"),
             tf!("確定要刪除巨集「{}」嗎？檔案會被刪除。", entry.name),
         )
-        .button(t("刪除"), modal::Answer::Yes)
-        .button(t("取消"), modal::Answer::Cancel);
+        .button(t("刪除(&D)"), modal::Answer::Yes)
+        .button(t("取消(&C)"), modal::Answer::Cancel);
         self.modal = Some(Pending::new(spec, Then::DeleteMacro(i)));
     }
 

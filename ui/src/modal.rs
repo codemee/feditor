@@ -62,6 +62,55 @@ impl Spec {
     }
 }
 
+/// 解析按鈕標籤裡的助憶鍵標記：`&` 後面那個字元是助憶鍵（`&&` 是字面的 `&`），標記本身不顯示。
+/// 回傳要顯示的文字，以及助憶鍵在顯示文字裡的字元位置與字元；沒有標記就是 `None`。
+/// 中文標籤照一般的寫法放在字尾，例如「儲存(&S)」顯示成「儲存(S)」、S 加底線；英文是「&Save」。
+pub fn parse_mnemonic(label: &str) -> (String, Option<(usize, char)>) {
+    let mut text = String::new();
+    let mut mark = None;
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            match chars.peek().copied() {
+                Some('&') => {
+                    chars.next();
+                    text.push('&');
+                }
+                Some(next) if mark.is_none() => {
+                    chars.next();
+                    mark = Some((text.chars().count(), next));
+                    text.push(next);
+                }
+                _ => {}
+            }
+        } else {
+            text.push(c);
+        }
+    }
+    (text, mark)
+}
+
+/// 按鈕上顯示的文字：助憶鍵那個字加底線，其餘照一般按鈕文字（顏色交給按鈕決定，hover 時才會跟著變）。
+fn button_text(ui: &egui::Ui, text: &str, mark: Option<usize>) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let font_id = egui::TextStyle::Button.resolve(ui.style());
+    let plain = TextFormat {
+        font_id: font_id.clone(),
+        color: egui::Color32::PLACEHOLDER,
+        ..Default::default()
+    };
+    let marked = TextFormat {
+        underline: egui::Stroke::new(1.0, egui::Color32::PLACEHOLDER),
+        ..plain.clone()
+    };
+    let mut job = LayoutJob::default();
+    for (i, c) in text.chars().enumerate() {
+        let format = if Some(i) == mark { &marked } else { &plain };
+        job.append(&c.to_string(), 0.0, format.clone());
+    }
+    job
+}
+
 /// 對話框裡的單行文字輸入。
 #[derive(Clone, Debug)]
 pub struct Input {
@@ -103,6 +152,7 @@ pub fn show(ctx: &egui::Context, spec: &Spec, mut input: Option<&mut Input>) -> 
     let mut answer = None;
     let has_input = input.is_some();
     let input_id = egui::Id::unique("modal_input");
+    let mut keys: Vec<(egui::Key, Answer)> = Vec::new();
     let response = egui::Modal::new(egui::Id::unique("app_modal")).show(ctx, |ui| {
         ui.set_width(360.0);
         {
@@ -155,7 +205,11 @@ pub fn show(ctx: &egui::Context, spec: &Spec, mut input: Option<&mut Input>) -> 
             // 右到左排列：先放最後一個，第一個按鈕最後放、落在最左邊
             for (i, (label, a)) in spec.buttons.iter().enumerate().rev() {
                 let primary = i == 0;
-                let mut button = egui::Button::new(label.as_str());
+                let (text, mark) = parse_mnemonic(label);
+                if let Some(key) = mark.and_then(|(_, c)| egui::Key::from_name(&c.to_string().to_uppercase())) {
+                    keys.push((key, *a));
+                }
+                let mut button = egui::Button::new(button_text(ui, &text, mark.map(|(i, _)| i)));
                 if primary {
                     button = button.fill(ui.visuals().selection.bg_fill);
                 }
@@ -169,6 +223,19 @@ pub fn show(ctx: &egui::Context, spec: &Spec, mut input: Option<&mut Input>) -> 
                 }
             }
         });
+        // 助憶鍵：Alt+字母永遠有效；沒有文字框時直接按字母也行（有文字框時字母要打進框裡）
+        if answer.is_none() {
+            ui.input_mut(|i| {
+                for (key, a) in &keys {
+                    if i.consume_key(egui::Modifiers::ALT, *key)
+                        || (!has_input && i.consume_key(egui::Modifiers::NONE, *key))
+                    {
+                        answer = Some(*a);
+                        break;
+                    }
+                }
+            });
+        }
     });
     if answer.is_none() && response.should_close() {
         answer = spec.dismiss;
@@ -219,5 +286,69 @@ mod tests {
         assert_eq!(run(&spec, Some(&mut input)), None);
         assert!(input.focused, "第一個影格就取得焦點");
         assert_eq!(input.text, "report.txt");
+    }
+
+    #[test]
+    fn the_character_after_an_ampersand_is_the_mnemonic_and_double_ampersand_is_literal() {
+        assert_eq!(parse_mnemonic("&Save"), ("Save".to_owned(), Some((0, 'S'))));
+        assert_eq!(parse_mnemonic("Do&n't save"), ("Don't save".to_owned(), Some((2, 'n'))));
+        assert_eq!(parse_mnemonic("儲存(&S)"), ("儲存(S)".to_owned(), Some((3, 'S'))), "中文標籤：字母在括號裡");
+        assert_eq!(parse_mnemonic("Q&&A"), ("Q&A".to_owned(), None), "&& 是字面的 &，不是助憶鍵");
+        assert_eq!(parse_mnemonic("A&B&C"), ("ABC".to_owned(), Some((1, 'B'))), "只認第一個");
+        assert_eq!(parse_mnemonic("沒有"), ("沒有".to_owned(), None));
+        assert_eq!(parse_mnemonic("結尾&"), ("結尾".to_owned(), None), "結尾的 & 不算");
+    }
+
+    /// 在第一個影格按下 `key`（帶 `modifiers`），回傳對話框的答案。
+    fn press(spec: &Spec, input: Option<&mut Input>, key: egui::Key, modifiers: egui::Modifiers) -> Option<Answer> {
+        let ctx = egui::Context::default();
+        let mut out = None;
+        let mut input = input;
+        let raw = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            out = show(ui.ctx(), spec, input.as_deref_mut());
+        });
+        output.textures_delta.clear();
+        out
+    }
+
+    fn save_dialog() -> Spec {
+        Spec::new("尚未儲存", "要儲存嗎？")
+            .button("儲存(&S)", Answer::Yes)
+            .button("不儲存(&N)", Answer::No)
+            .button("取消(&C)", Answer::Cancel)
+    }
+
+    #[test]
+    fn a_mnemonic_letter_answers_a_dialog_without_a_text_box() {
+        use egui::{Key, Modifiers};
+        assert_eq!(press(&save_dialog(), None, Key::N, Modifiers::NONE), Some(Answer::No));
+        assert_eq!(press(&save_dialog(), None, Key::C, Modifiers::NONE), Some(Answer::Cancel));
+        assert_eq!(press(&save_dialog(), None, Key::S, Modifiers::ALT), Some(Answer::Yes), "Alt+字母也行");
+        assert_eq!(press(&save_dialog(), None, Key::X, Modifiers::NONE), None, "沒有這個助憶鍵");
+        assert_eq!(press(&save_dialog(), None, Key::S, Modifiers::CTRL), None, "Ctrl+字母不是助憶鍵");
+    }
+
+    #[test]
+    fn with_a_text_box_only_alt_plus_the_letter_answers() {
+        use egui::{Key, Modifiers};
+        let spec = Spec::new("改名", "新名稱")
+            .button("重新命名(&R)", Answer::Yes)
+            .button("取消(&C)", Answer::Cancel);
+        let mut input = Input::new("a.txt");
+        assert_eq!(press(&spec, Some(&mut input), Key::C, Modifiers::NONE), None, "字母要打進文字框");
+        let mut input = Input::new("a.txt");
+        assert_eq!(press(&spec, Some(&mut input), Key::C, Modifiers::ALT), Some(Answer::Cancel));
+        let mut input = Input::new("a.txt");
+        assert_eq!(press(&spec, Some(&mut input), Key::R, Modifiers::ALT), Some(Answer::Yes));
     }
 }
