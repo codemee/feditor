@@ -29,7 +29,7 @@ pub fn want_assoc(on: bool) {
     ASSOC_WANTED.store(on, Ordering::SeqCst);
 }
 
-/// 內建的圖示（512 像素）。
+/// 內建的圖示（256 像素，所以放在 `256x256` 圖示目錄；放錯尺寸的目錄，桌面會照目錄的尺寸縮放而變糊）。
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
 /// 這個系統支援嗎：只有 Linux。
@@ -51,8 +51,23 @@ fn desktop_path(data: &Path) -> PathBuf {
 }
 
 fn icon_path(data: &Path) -> PathBuf {
+    data.join("icons/hicolor/256x256/apps")
+        .join(format!("{NAME}.png"))
+}
+
+/// 0.27.0 以前把 256 像素的圖示放在 `512x512`，選單裡的圖示因此只讀進一半大小而變糊；安裝與移除時都清掉它。
+fn legacy_icon_path(data: &Path) -> PathBuf {
     data.join("icons/hicolor/512x512/apps")
         .join(format!("{NAME}.png"))
+}
+
+/// 刪掉檔案，本來就沒有也算成功。
+fn remove_if_exists(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}：{e}", path.display())),
+    }
 }
 
 /// 把路徑寫成 `.desktop` 的 `Exec` 參數：用雙引號包起來，`"` `` ` `` `$` `\` 依規格跳脫（含 key-value 那一層的反斜線加倍），`%` 寫成 `%%`。
@@ -146,7 +161,7 @@ pub fn install(data: &Path, exe: &Path) -> Result<(), String> {
         }
         std::fs::write(path, bytes).map_err(|e| format!("{}：{e}", path.display()))?;
     }
-    Ok(())
+    remove_if_exists(&legacy_icon_path(data))
 }
 
 /// 移除 `data` 裡 FEditor 建立的 `.desktop` 與圖示。不是 FEditor 建立的 `.desktop` 不動（回傳 `false`）。
@@ -155,12 +170,8 @@ pub fn remove(data: &Path) -> Result<bool, String> {
     if !is_ours(&desktop) {
         return Ok(false);
     }
-    for path in [desktop, icon_path(data)] {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}：{e}", path.display())),
-        }
+    for path in [desktop, icon_path(data), legacy_icon_path(data)] {
+        remove_if_exists(&path)?;
     }
     Ok(true)
 }
@@ -238,6 +249,28 @@ mod tests {
         assert_eq!(remove(dir.path()), Ok(true));
         assert!(!desktop.exists() && !icon_path(dir.path()).exists());
         assert_eq!(remove(dir.path()), Ok(false), "已經沒有了");
+    }
+
+    #[test]
+    fn the_icon_goes_in_the_directory_of_its_real_size_and_the_old_512_copy_is_cleaned_up() {
+        // 圖示放在哪個尺寸的目錄，就要真的是那個尺寸，否則桌面會縮放成模糊的圖示
+        let (w, h) = (
+            u32::from_be_bytes(ICON_PNG[16..20].try_into().unwrap()),
+            u32::from_be_bytes(ICON_PNG[20..24].try_into().unwrap()),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let icon = icon_path(dir.path());
+        assert!(icon.to_string_lossy().contains(&format!("/{w}x{h}/apps/")), "{w}x{h} → {}", icon.display());
+        // 舊版留下的 512x512 圖示：安裝時清掉
+        let legacy = legacy_icon_path(dir.path());
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, ICON_PNG).unwrap();
+        install(dir.path(), Path::new("/x/feditor")).unwrap();
+        assert!(icon.exists() && !legacy.exists());
+        // 移除時也清掉
+        std::fs::write(&legacy, ICON_PNG).unwrap();
+        assert_eq!(remove(dir.path()), Ok(true));
+        assert!(!icon.exists() && !legacy.exists());
     }
 
     #[test]
