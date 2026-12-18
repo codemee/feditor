@@ -16,6 +16,7 @@ The Markdown preview draws LaTeX math between `$…$` (inline) and `$$…$$` (di
 | Copy → Copy LaTeX source | Copies the formula's LaTeX text |
 | Copy → Copy image, Copy SVG | Copies an image (black on white, 2× sampling) or an SVG (black, transparent background); they do not follow the light or dark preview, which is the most portable when pasting into a document |
 | Save → Save as SVG / PNG | Opens a save dialog and writes a file with the same content as the copy items |
+| A ` ```math ` code block | Same as a `$$…$$` display formula (GitHub writes it this way too); its content is not run through Markdown, so the `\\` that separates matrix rows is kept |
 | Right-click a formula | The same lists in one menu (copy and save together) |
 | Syntax error | An inline formula shows its source in red (hover for the reason); a display formula shows its source with the reason below in red |
 
@@ -39,17 +40,19 @@ RaTeX supports most of KaTeX's syntax:
 | Greek letters | `\alpha \beta \Gamma \Omega` | $\alpha \beta \Gamma \Omega$ |
 | Text | `\text{area} = \pi r^2` | $\text{area} = \pi r^2$ |
 
-Each cell holds one formula (GitHub fails to draw some when a cell holds several). A matrix separates rows with `\\`, which Markdown eats inside a table, so it goes in a display formula:
+Each cell holds one formula (GitHub fails to draw some when a cell holds several).
 
-```text
-$$
+A matrix separates rows with `\\`, but GitHub runs `$$` through Markdown first and turns `\\` into `\`, so the matrix collapses into one row. To keep `\\`, write the display formula in a ` ```math ` code block (its content is handed to the math engine as it is). The FEditor preview understands ` ```math ` too, like GitHub:
+
+````text
+```math
 \begin{pmatrix} a & b \\ c & d \end{pmatrix}
-$$
 ```
+````
 
-$$
+```math
 \begin{pmatrix} a & b \\ c & d \end{pmatrix}
-$$
+```
 
 The "Result" column is drawn by GitHub, so its fonts and spacing differ slightly from FEditor's preview; open this page in FEditor and the preview draws the same formulas with its own layout.
 

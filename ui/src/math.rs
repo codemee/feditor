@@ -360,4 +360,18 @@ mod tests {
         assert!(a.baseline > 0.0 && a.baseline < a.size.y);
         assert!(render(&ctx, r"\frac{a", false, 16.0, egui::Color32::WHITE).is_err());
     }
+
+    #[test]
+    fn a_matrix_with_double_backslash_rows_is_drawn() {
+        let tex = r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}";
+        let svg = export_svg(tex, true);
+        assert!(svg.is_ok(), "{svg:?}");
+        // 兩列：比單列的高
+        let one = export_svg(r"\begin{pmatrix} a & b \end{pmatrix}", true).unwrap();
+        let height = |s: &str| -> f32 {
+            let i = s.find("height=\"").unwrap() + 8;
+            s[i..].split('"').next().unwrap().trim_end_matches("pt").parse().unwrap()
+        };
+        assert!(height(svg.as_ref().unwrap()) > height(&one));
+    }
 }

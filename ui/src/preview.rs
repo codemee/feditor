@@ -452,6 +452,11 @@ impl MdBuilder {
             }
             TagEnd::CodeBlock => {
                 if let Some((lang, text)) = self.code_block.take() {
+                    // GitHub 相容：```math 區塊就是獨立公式（內容不經過 Markdown 處理，`\\` 換列才不會被吃掉）
+                    if lang.eq_ignore_ascii_case("math") {
+                        self.push_block(Block::Math(text.trim().to_owned()));
+                        return;
+                    }
                     self.push_block(Block::Code {
                         lang,
                         text: text.trim_end_matches('\n').to_owned(),
@@ -1097,6 +1102,9 @@ mod tests {
         assert!(spans.iter().any(|s| !s.math && s.text.contains("勢能")));
         assert_eq!(blocks[1], Block::Math(r"\int_0^1 x\,dx".to_owned()));
         assert!(matches!(blocks[2], Block::Paragraph(_)));
+        // GitHub 的 ```math 區塊也是獨立公式，`\\` 保留（矩陣換列）
+        let fenced = parse_markdown("```math\n\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n```\n");
+        assert_eq!(fenced, vec![Block::Math(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}".to_owned())]);
         // 程式碼裡的 $ 不是數學式
         let code = parse_markdown("`$x$` 與\n\n```\n$$y$$\n```\n");
         assert!(!code.iter().any(|b| matches!(b, Block::Math(_))));
