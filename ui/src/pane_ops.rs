@@ -476,6 +476,20 @@ impl App {
         })
     }
 
+    /// 所有窗格裡有未儲存修改的檔案路徑（沒存過檔的文件沒有路徑，不在裡面）。
+    pub(crate) fn dirty_paths(&self) -> Vec<std::path::PathBuf> {
+        self.all_dirty()
+            .into_iter()
+            .filter_map(|(pane, i)| {
+                if pane == self.layout.focus {
+                    self.tabs.doc_path(Some(&self.doc), i)
+                } else {
+                    self.layout.others.get(&pane)?.doc_path(None, i)
+                }
+            })
+            .collect()
+    }
+
     /// 所有窗格裡有未儲存修改的分頁：（窗格, 分頁編號）。
     pub(crate) fn all_dirty(&self) -> Vec<(PaneId, usize)> {
         let mut out = Vec::new();

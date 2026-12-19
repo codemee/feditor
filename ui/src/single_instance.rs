@@ -17,8 +17,11 @@
 //! 用戶端 → to<TAB><目的地的終端機編號>、lookup（只問 to 那個終端機的名稱，回 OK<TAB><名稱>）、list（只問現在有哪些終端機，回 OK<TAB>每行「#編號<TAB>名稱<TAB>資料夾」，行與欄的分隔照上面的跳脫）、paste、delay<TAB><毫秒>、from<TAB><送出者的終端機編號>、new<TAB><名稱><TAB><shell><TAB><資料夾>（send 才有；new 是先開新終端機，三個欄位都可以空）
 //! 用戶端 → （空行，結束）
 //! 伺服器 → OK（send 是處理完才回；開了新終端機時是 OK<TAB><它的名稱>；失敗回 ERR<TAB><原因>）
-//! 伺服器 → DONE（只有 wait 才有：那些檔案都關閉之後）
+//! 伺服器 → DONE<TAB><結束碼>（只有 wait 才有：那些檔案都關閉之後；結束碼見 `wait_files`。舊版只回 DONE，當作 0）
 //! ```
+//!
+//! `--wait` 而沒有 FEditor 在執行時：這個行程不能同時是視窗本身（檔案一關它就該結束，視窗卻要留著），
+//! 所以放掉主角身分，另外啟動一個 FEditor 當視窗，自己再轉交過去等。
 //! 第一行必須是這個固定的開頭加上同一個使用者名稱：別的程式亂送的資料開頭對不上就直接丟掉。
 
 use crate::cli::{NewTerminal, SendArgs, SendItem, Target};
@@ -118,8 +121,8 @@ const MAGIC_SEND: &str = "FEDITOR3";
 /// 轉交來的一批要開的檔案，或一個 `terminal` 子命令的要求（送內容、開新終端機、查名稱、列清單）。
 pub struct Request {
     pub targets: Vec<Target>,
-    /// 對方在等：這些檔案都關閉之後，對 `done` 送一個訊號（或直接丟掉它，表示不用等了）。
-    pub done: Option<mpsc::Sender<()>>,
+    /// 對方在等：這些檔案都關閉之後，對 `done` 送結束碼（或直接丟掉它，表示不用等了）。
+    pub done: Option<mpsc::Sender<i32>>,
     pub send: Option<SendRequest>,
     /// `feditor install …` 的請求（要使用者在視窗裡確認）。
     pub install: Option<InstallRequest>,
@@ -370,8 +373,8 @@ fn ask_at(
 
 /// 啟動時的角色。
 pub enum Claim {
-    /// 已經有 FEditor 在執行，路徑已經交給它了：這個行程可以結束。
-    Forwarded,
+    /// 已經有 FEditor 在執行，路徑已經交給它了：這個行程可以結束（`wait` 時是檔案關閉之後），結束碼是對方回報的。
+    Forwarded(i32),
     /// 我是第一個：用 [`serve`] 開始接收別人轉交的路徑。
     Primary(Primary),
     /// 沒辦法協調（連不上、對方不是 FEditor、建不了 socket…）：照常自己啟動。
@@ -422,6 +425,17 @@ pub fn claim(targets: &[Target], wait: bool, new_window: bool) -> Claim {
 }
 
 pub fn claim_at(name: &str, targets: &[Target], wait: bool, new_window: bool) -> Claim {
+    claim_with(name, targets, wait, new_window, &spawn_host)
+}
+
+/// 同 [`claim_at`]；`spawn` 是「沒有 FEditor 在執行又要等」時用來啟動視窗的函式（測試時換成替身）。
+fn claim_with(
+    name: &str,
+    targets: &[Target],
+    wait: bool,
+    new_window: bool,
+    spawn: &dyn Fn(&str) -> bool,
+) -> Claim {
     let sock = endpoint(name).0;
     if new_window {
         return become_primary(name).map_or(Claim::Standalone, Claim::Primary);
@@ -429,11 +443,16 @@ pub fn claim_at(name: &str, targets: &[Target], wait: bool, new_window: bool) ->
     // 同時啟動好幾個（在檔案總管選了很多個檔案）時，第一個搶到鎖的是主角，其餘的稍等它開始接收再轉交
     for attempt in 0..10 {
         match become_primary(name) {
+            Some(primary) if wait && !targets.is_empty() => {
+                // 要等檔案關閉的行程不能同時是視窗：放掉主角身分（鎖與 socket），另外開一個 FEditor 當視窗
+                drop(primary);
+                return host_then_wait(&sock, targets, name, spawn);
+            }
             Some(primary) => return Claim::Primary(primary),
             None if targets.is_empty() => return Claim::Standalone,
             None => {
-                if forward(&sock, targets, wait) {
-                    return Claim::Forwarded;
+                if let Some(code) = forward(&sock, targets, wait) {
+                    return Claim::Forwarded(code);
                 }
                 if attempt < 9 {
                     std::thread::sleep(Duration::from_millis(100));
@@ -444,10 +463,72 @@ pub fn claim_at(name: &str, targets: &[Target], wait: bool, new_window: bool) ->
     Claim::Standalone
 }
 
-/// 把檔案交給 `sock` 那個 socket 上的 FEditor。對方確認收到才回傳 `true`；`wait` 時還會等到對方說那些檔案關閉了。
-fn forward(sock: &Path, targets: &[Target], wait: bool) -> bool {
-    let Ok(mut stream) = Stream::connect(sock) else {
+/// 啟動一個當視窗用的 FEditor，等它開始接收之後把檔案轉交過去並等到關閉。視窗要等一陣子才會開好，所以重試比較久。
+/// 啟動不了或一直連不上就 `Standalone`：這個行程自己當視窗（等不到檔案關閉，但至少能編輯）。
+fn host_then_wait(sock: &Path, targets: &[Target], name: &str, spawn: &dyn Fn(&str) -> bool) -> Claim {
+    if !spawn(name) {
+        return Claim::Standalone;
+    }
+    for _ in 0..HOST_START_TRIES {
+        if let Some(code) = forward(sock, targets, true) {
+            return Claim::Forwarded(code);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Claim::Standalone
+}
+
+/// 等視窗開始接收的最多次數（每次隔 100 毫秒）。
+const HOST_START_TRIES: usize = 150;
+
+/// 另外啟動一個 FEditor 當視窗（不帶檔案，之後由等待的行程轉交）。和呼叫端（例如 git）完全脫鉤：
+/// 不繼承標準輸出入，不然呼叫端在等管線關閉時會被視窗卡住。
+fn spawn_host(name: &str) -> bool {
+    use std::process::{Command, Stdio};
+    let Ok(exe) = std::env::current_exe() else {
         return false;
+    };
+    let mut cmd = Command::new(exe);
+    cmd.arg("--instance")
+        .arg(name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP：不跟著呼叫端的主控台與 Ctrl+C
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
+        // 上面的 Stdio::null 只換掉子行程自己的標準輸出入；呼叫端（git）交給這個行程的 handle（管線、重新導向的檔案）
+        // 仍是「可繼承」的，會被一起帶進視窗行程，呼叫端就等不到管線關閉（或檔案一直被鎖住）。
+        // 先把它們標成不可繼承（這個行程之後就會結束，不受影響）。
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+        use windows_sys::Win32::System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: GetStdHandle 沒有指標參數；SetHandleInformation 對無效的 handle 只是回傳失敗，不會出事
+            unsafe {
+                let handle = GetStdHandle(which);
+                if !handle.is_null() {
+                    SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd.spawn().is_ok()
+}
+
+/// 把檔案交給 `sock` 那個 socket 上的 FEditor。對方確認收到才回傳結束碼（沒有 `wait` 時是 0）；
+/// `wait` 時還會等到對方說那些檔案關閉了，並帶回它回報的結束碼。轉交不成功回傳 `None`。
+fn forward(sock: &Path, targets: &[Target], wait: bool) -> Option<i32> {
+    let Ok(mut stream) = Stream::connect(sock) else {
+        return None;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -469,20 +550,29 @@ fn forward(sock: &Path, targets: &[Target], wait: bool) -> bool {
     }
     message.push('\n');
     if stream.write_all(message.as_bytes()).is_err() {
-        return false;
+        return None;
     }
     let mut reader = BufReader::new(stream);
     let mut reply = String::new();
     if reader.read_line(&mut reply).is_err() || reply.trim() != "OK" {
-        return false;
+        return None;
     }
-    if wait {
-        // 檔案關閉要多久不一定：不設逾時。對方結束（連線斷了）也就不用等了
-        let _ = reader.get_ref().set_read_timeout(None);
-        let mut done = String::new();
-        let _ = reader.read_line(&mut done);
+    if !wait {
+        return Some(0);
     }
-    true
+    // 檔案關閉要多久不一定：不設逾時。對方結束（連線斷了）也就不用等了
+    let _ = reader.get_ref().set_read_timeout(None);
+    let mut done = String::new();
+    let _ = reader.read_line(&mut done);
+    Some(parse_done(&done))
+}
+
+/// `DONE`（舊版）或 `DONE<TAB>結束碼` → 結束碼；讀不到（連線斷了）或看不懂就是 0。
+fn parse_done(line: &str) -> i32 {
+    line.trim()
+        .strip_prefix("DONE\t")
+        .and_then(|code| code.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 /// Windows 不讓背景行程把視窗拉到最前面；剛被使用者操作（右鍵選單）啟動的這個行程可以授權對方。
@@ -580,8 +670,8 @@ pub fn serve(
                 }
                 notify();
                 // 等的話就停在這裡，直到畫面那邊說檔案都關了（recv 失敗是畫面結束了，不用再等）
-                if wait && done_rx.recv().is_ok() {
-                    let _ = stream.write_all(b"DONE\n");
+                if wait && let Ok(code) = done_rx.recv() {
+                    let _ = stream.write_all(format!("DONE\t{code}\n").as_bytes());
                 }
             });
         }
@@ -922,7 +1012,7 @@ mod tests {
         ];
         assert!(matches!(
             claim_at(name, &targets, false, false),
-            Claim::Forwarded
+            Claim::Forwarded(0)
         ));
         let got = rx.recv_timeout(Duration::from_secs(3)).unwrap();
         assert_eq!(
@@ -952,11 +1042,7 @@ mod tests {
             panic!()
         };
         let rx = serve(listener, || {});
-        assert!(forward(
-            &sock(name),
-            &[Target::plain("relative.txt")],
-            false
-        ));
+        assert!(forward(&sock(name), &[Target::plain("relative.txt")], false).is_some());
         let got = rx.recv_timeout(Duration::from_secs(3)).unwrap().targets;
         assert!(
             got[0].path.is_absolute() && got[0].path.ends_with("relative.txt"),
@@ -1002,11 +1088,7 @@ mod tests {
             "不該收到任何路徑"
         );
         // 之後正常的請求還是收得到
-        assert!(forward(
-            &sock(name),
-            &[Target::plain("/tmp/ok.txt")],
-            false
-        ));
+        assert!(forward(&sock(name), &[Target::plain("/tmp/ok.txt")], false).is_some());
         assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok());
     }
 
@@ -1041,7 +1123,7 @@ mod tests {
             panic!("沒有人握鎖，應該能接手")
         };
         let rx = serve(primary, || {});
-        assert!(forward(&sock_path, &[Target::plain("/tmp/s.txt")], false));
+        assert!(forward(&sock_path, &[Target::plain("/tmp/s.txt")], false).is_some());
         assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok());
     }
 
@@ -1055,7 +1137,7 @@ mod tests {
             panic!("另一個名稱不受影響，也該是主角")
         };
         let (rx_a, rx_b) = (serve(pa, || {}), serve(pb, || {}));
-        assert!(forward(&sock(b), &[Target::plain("/tmp/b.txt")], false));
+        assert!(forward(&sock(b), &[Target::plain("/tmp/b.txt")], false).is_some());
         assert!(rx_b.recv_timeout(Duration::from_secs(3)).is_ok());
         assert!(rx_a.recv_timeout(Duration::from_millis(200)).is_err());
     }
@@ -1072,8 +1154,52 @@ mod tests {
         let req = rx.recv_timeout(Duration::from_secs(3)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(!client.is_finished(), "檔案還沒關，不該回來");
-        req.done.unwrap().send(()).unwrap();
-        assert!(client.join().unwrap());
+        req.done.unwrap().send(7).unwrap();
+        assert_eq!(client.join().unwrap(), Some(7), "對方回報的結束碼原樣帶回來");
+    }
+
+    #[test]
+    fn done_lines_from_new_and_old_servers_both_parse() {
+        assert_eq!(parse_done("DONE\t1\n"), 1);
+        assert_eq!(parse_done("DONE\t0\n"), 0);
+        assert_eq!(parse_done("DONE\n"), 0, "舊版只回 DONE");
+        assert_eq!(parse_done(""), 0, "連線斷了");
+        assert_eq!(parse_done("DONE\tabc\n"), 0);
+    }
+
+    /// 沒有 FEditor 在執行又要等：放掉主角身分、啟動視窗、轉交過去，結束碼從視窗那邊帶回來。
+    #[test]
+    fn waiting_without_a_running_editor_starts_a_host_and_forwards_to_it() {
+        let name = free_name();
+        let (rx_tx, rx_rx) = mpsc::channel();
+        let spawn = move |n: &str| {
+            // 扮演新開的視窗：不帶檔案啟動就成為主角，開始接收
+            let Claim::Primary(primary) = claim_at(n, &[], false, false) else {
+                return false;
+            };
+            rx_tx.send(serve(primary, || {})).is_ok()
+        };
+        let app = std::thread::spawn(move || {
+            let rx: mpsc::Receiver<Request> = rx_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(req.targets.len(), 1);
+            req.done.expect("對方在等").send(1).unwrap();
+        });
+        let claim = claim_with(name, &[Target::plain("/tmp/COMMIT_EDITMSG")], true, false, &spawn);
+        assert!(matches!(claim, Claim::Forwarded(1)));
+        app.join().unwrap();
+    }
+
+    #[test]
+    fn waiting_gives_up_and_runs_standalone_when_no_host_can_be_started() {
+        let name = free_name();
+        let claim = claim_with(name, &[Target::plain("x.txt")], true, false, &|_| false);
+        assert!(matches!(claim, Claim::Standalone));
+        // 放掉的主角身分已經還回去：之後的啟動還是能成為主角
+        assert!(matches!(
+            claim_at(name, &[], false, false),
+            Claim::Primary(_)
+        ));
     }
 
     #[test]
@@ -1087,7 +1213,7 @@ mod tests {
             forward(&sock(name), &[Target::plain("/tmp/w.txt")], true)
         });
         drop(rx.recv_timeout(Duration::from_secs(3)).unwrap()); // 丟掉 done：不用等了
-        assert!(client.join().unwrap());
+        assert_eq!(client.join().unwrap(), Some(0));
     }
 
     #[test]

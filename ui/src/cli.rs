@@ -238,7 +238,8 @@ pub const USAGE: &str = "\
 
 選項：
   -n, --new-window   開新視窗，不交給已經開著的視窗
-  -w, --wait         等檔案都關閉了才結束（例如 GIT_EDITOR=\"feditor --wait\"）
+  -w, --wait         等檔案都關閉了才結束（例如 GIT_EDITOR=\"feditor --wait\"）；
+                     帶著沒存的修改關掉檔案（選了「不儲存」）時結束碼是 1，否則是 0
   --instance 名稱    執行個體名稱（英數、-、_），預設 default；要同時開兩個互不干擾的 FEditor
                      （例如測試版和正式版）時各用一個名稱，也可以用環境變數 FEDITOR_INSTANCE。
                      所有模式都適用，建議放在最前面

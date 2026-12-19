@@ -98,6 +98,7 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 | `feditor terminal name 編號` | 用編號反查終端機**現在的名稱**（改過名也是最新的），例如想知道 `#3` 是誰。查自己：`feditor terminal name $FEDITOR_TERMINAL`（PowerShell 是 `$env:FEDITOR_TERMINAL`）。找不到那個編號會失敗 |
 | `feditor terminal list` | 列出所有終端機，每行一個：`#編號`、名稱、目前資料夾（用 Tab 分隔） |
 | `feditor --instance 名稱` | 執行個體名稱（英數、`-`、`_`，預設 `default`）。要同時開兩個互不干擾的 FEditor（例如測試版和正式版）時各用一個名稱；所有模式都適用，放在最前面。也可以用環境變數 `FEDITOR_INSTANCE`。FEditor 開的終端機會帶著它，所以在裡面下的 `feditor` 指令會自動找到同一個 FEditor。舊的 `--port 埠` 仍可用，等於 `--instance port-埠` |
+| `feditor --wait 檔案` | 等檔案的分頁都關閉才結束，給 `git commit` 這類會呼叫編輯器的程式用：`git config --global core.editor "feditor --wait"`。沒有 FEditor 在執行時會自己另外開一個視窗，關掉那個檔案的分頁就結束，視窗留著。**結束碼**：帶著沒存的修改關掉（選了「不儲存」）是 `1`，git 會因此中止這次 commit；其他情況是 `0`（有改而且存了也是 `0`） |
 | `feditor skill list` | 列出這個版本內建的 skill（名稱與一句話說明）。`feditor skill show` 不給名稱時等於它 |
 | `feditor skill show 名稱 [檔案]` | 印出那個 skill 的 `SKILL.md`，或它附的檔案（例如 `feditor skill show feditor-extend references/macros.md`）；名稱可以省略 `feditor-`（`terminal`、`extend`）。助理發現已安裝的 skill 比 `feditor --version` 舊、或根本沒裝時，執行它就能讀到和這個版本相符的內容 |
 | `feditor uninstall 種類 名稱` | 移除裝進設定資料夾的巨集、預覽外掛、語法檔或配色檔（要在視窗裡確認；見下面「安裝巨集、外掛、語法檔、配色檔」） |

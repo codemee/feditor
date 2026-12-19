@@ -63,6 +63,7 @@ mod shell_integration;
 mod system_theme;
 mod shortcuts;
 mod single_instance;
+mod wait_files;
 mod syntax;
 mod tabs;
 mod terminal;
@@ -1423,9 +1424,9 @@ struct App {
     /// 各類已安裝的檔案（主檔名），依 [`ext_install::Kind::index`]；設定面板打開時、安裝或移除之後重新列出。
     installed_ext: [Vec<String>; 4],
     /// 轉交來的、要等檔案關閉才回覆的請求（還沒開檔的）。
-    pending_waits: Vec<(Vec<PathBuf>, std::sync::mpsc::Sender<()>)>,
-    /// 開好了、在等檔案都關閉的請求：全部關了就回覆對方（`feditor --wait`）。
-    waiters: Vec<(Vec<PathBuf>, std::sync::mpsc::Sender<()>)>,
+    pending_waits: Vec<wait_files::Waiter>,
+    /// 開好了、在等檔案都關閉的請求：全部關了就回覆對方（`feditor --wait`），回覆裡帶結束碼（見 `wait_files`）。
+    waiters: Vec<wait_files::Waiter>,
     /// 加入／移除右鍵選單（測試時換成不碰系統的替身）。
     shell_menu_backend: fn(bool, &shell_integration::Labels) -> Result<(), String>,
     /// 在 `~/.local/bin` 加入／移除 `feditor` 指令（測試時換成不碰系統的替身）。
@@ -8334,7 +8335,8 @@ impl eframe::App for App {
                 self.startup_goto
                     .extend(req.targets.into_iter().filter(|t| t.line.is_some()));
                 if let Some(done) = req.done {
-                    self.pending_waits.push((paths.clone(), done));
+                    self.pending_waits
+                        .push(wait_files::Waiter::new(paths.clone(), done));
                 }
                 self.startup_paths.extend(paths);
                 any = true;
@@ -8414,14 +8416,16 @@ impl eframe::App for App {
         }
         // 在等檔案關閉的 `feditor --wait`：那些檔案都不在分頁裡了（關掉、或根本沒開成）就回覆對方
         if !self.waiters.is_empty() {
-            let waiters = std::mem::take(&mut self.waiters);
-            for (paths, done) in waiters {
-                if paths.iter().any(|p| self.find_open_path(p).is_some()) {
-                    self.waiters.push((paths, done));
-                } else {
-                    let _ = done.send(());
-                }
-            }
+            let dirty = self.dirty_paths();
+            let mut waiters = std::mem::take(&mut self.waiters);
+            waiters.retain_mut(|w| {
+                !w.poll(
+                    |p| self.find_open_path(p).is_some(),
+                    |p| dirty.iter().any(|d| d == p),
+                    wait_files::disk_stamp,
+                )
+            });
+            self.waiters = waiters;
             if !self.waiters.is_empty() {
                 ctx.request_repaint_after(Duration::from_millis(300));
             }
@@ -13842,7 +13846,13 @@ fn main() -> eframe::Result {
         .cloned()
         .collect();
     let listener = match single_instance::claim(&args.targets, args.wait, args.new_window) {
-        single_instance::Claim::Forwarded => return Ok(()),
+        single_instance::Claim::Forwarded(code) => {
+            // `--wait` 時結束碼要傳給呼叫的程式（例如 git）：0 是成功，非 0 是帶著沒存的修改關掉了
+            if code != 0 {
+                std::process::exit(code);
+            }
+            return Ok(());
+        }
         single_instance::Claim::Primary(listener) => Some(listener),
         single_instance::Claim::Standalone => None,
     };

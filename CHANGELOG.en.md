@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-20
+
+### Added
+- **`feditor --wait` reports an exit code**: `1` when a file is closed with unsaved changes (you chose "Don't save"), `0` otherwise. As the editor for `git commit`, abandoning the edit now aborts the commit. It is detected correctly whether you close the tab, the pane or the window, or press "Save" in the close dialog.
+
+### Fixed
+- **`feditor --wait` hung until the whole window was closed when no FEditor was running**: the process used to be the window itself, so closing the file's tab did not end it and `git commit` waited until you closed all of FEditor. It now starts a separate FEditor as the window and ends when that file's tab is closed, leaving the window open. The separately started window does not inherit git's standard handles, so `git commit | …` or running it inside an IDE is no longer held up by the window.
+- See [Command line and single-instance communication](docs/cli-ipc.en.md#--wait-and-the-exit-code).
+
 ## [0.28.0] - 2026-12-19
 
 ### Added

@@ -90,9 +90,34 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 | `OK` | Success |
 | `OK⇥info` | Success with extra information: the name, when a terminal was opened or for `lookup`; for `list`, the list (one `#id⇥name⇥folder` per line) |
 | `ERR⇥reason` | Failure; the reason is shown to the user as is |
-| `DONE` | `wait` only: the files are closed |
+| `DONE⇥exit code` | `wait` only: the files are closed, with the exit code (see "`--wait` and the exit code" below). Old versions reply a bare `DONE`, which the client reads as 0 |
 
 **Compatibility**: the `send` family starts with `FEDITOR3`, so an old version that does not know it drops the request as stray data and the client knows the other side is too old. The newer lines (`to`, `from`, `new`, `lookup`) are ignored by old versions, but an old version **still sends the content as usual**, so the receiver must be a new version when you rely on the new features.
+
+### `--wait` and the exit code
+
+For programs that start an editor, wait for it to end and look at the exit code, such as `git commit`: `git config --global core.editor "feditor --wait"`.
+
+```text
+No FEditor running:
+  feditor --wait FILE                        the FEditor started separately (the window)
+  ├─ wins the lock file → lets it go (is not the window)
+  ├─ starts feditor --instance NAME ───────▶ takes the lock, starts listening
+  └─ retries the hand-over (every 100 ms, up to 15 s) ─▶ open + wait
+                                              │ all tabs of the files closed
+  exits (exit code) ◀──────── DONE⇥code ──────┘
+```
+
+- **Why not be the window itself**: this process has to exit when the file is closed, while the window must stay (other tabs are open); one process cannot do both. When a FEditor is already running, only the second half of the picture applies and nothing is started.
+- **Detaching**: the separately started window does not inherit the standard handles, and on Windows this process first marks its own standard handles as non-inheritable. Otherwise git's pipe (or a redirected file) would be held open by the window, and the caller would never see the pipe close.
+- **Start-up fails or it never connects**: this process becomes the window itself (it cannot wait for the file to close, but you can at least edit).
+
+| Exit code | When |
+|---|---|
+| `0` | The files are closed: unchanged, or changed and saved (including "Save" in the close dialog) |
+| `1` | Closed with unsaved changes (you chose "Don't save"); the caller (git) aborts because of it |
+
+**How it is decided** (`ui/src/wait_files.rs`): it does not intercept every way of closing a tab (close tab, close pane, close window, the various dialogs). Each time it sees a file with unsaved changes it notes the file's state on disk (modification time and size); when the tab disappears, the same state means the changes were thrown away, and a different one means the file was saved before closing. So "Save" in the dialog (save and close in the same frame) is not mistaken for a discard.
 
 ### LAN connections (`FEDITOR4`, `PAIR`, experimental)
 
@@ -289,6 +314,7 @@ Both use a lock file and clear the old socket only after taking the lock. repdf 
 | ssh and WSL may not carry the variable | Depends on how the remote side accepts environment variables | `export` it by hand on the remote side, or use `-t NAME` |
 | With several FEditor windows (`-n`) only one receives commands | Only the one holding the lock file listens | Separate them with `--instance NAME` |
 | The `--from` terminal is in another FEditor window | A uid is unique only inside its own process | Reported as "sender not found"; nothing is sent |
+| `--wait` has no effect together with `-n` | The window opened by `-n` is this very process; no other process can end by itself when the file closes | Leave `-n` out when you want to wait for the file to close |
 | The `terminal` subcommands wait for the reply for at most 8 seconds | The UI thread does not handle requests while FEditor shows a dialog | Close the dialog and retry |
 
 ---
