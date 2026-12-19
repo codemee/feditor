@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`feditor --wait` reported exit code 0 when the whole window was closed with "Don't save"**: no exit code was sent when the window went away, so the caller (for example `git commit`) read the dropped connection as 0 and committed anyway. The window now reports from its last known state on the way out, so the exit code is 1 and `git commit` aborts.
+
 ## [0.29.0] - 2026-12-20
 
 ### Added
