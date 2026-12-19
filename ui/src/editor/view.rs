@@ -537,7 +537,7 @@ impl EditorView<'_> {
                     },
                 );
             });
-            touched = process_events(ui, buffer, state);
+            touched = process_events(ui, id, buffer, state);
         }
 
         // 列與行的對應表（文字在上面可能被改了，所以放在處理完事件之後）
@@ -662,6 +662,13 @@ impl EditorView<'_> {
                 let response = ui
                     .interact(visible, id, Sense::click_and_drag())
                     .on_hover_cursor(CursorIcon::Text);
+                // 向輔助功能（UI Automation）回報「這是多行文字輸入框，可以在游標處插入文字」，
+                // 語音輸入等外部工具才認得出這裡能輸入。不回報整份文字，免得大檔案每一幀都複製一份。
+                response.widget_info(|| egui::WidgetInfo::text_edit(true, "", "", ""));
+                ui.ctx().accesskit_node_builder(id, |builder| {
+                    builder.set_role(egui::accesskit::Role::MultilineTextInput);
+                    builder.add_action(egui::accesskit::Action::ReplaceSelectedText);
+                });
                 // 螢幕位置 → （整份文字的字元位置, 是不是停在換行處的列尾）
                 let char_at = |layouts: &mut Vec<LineLayout>,
                                ui: &Ui,
@@ -1269,7 +1276,7 @@ fn ime_log(event: &Event, buffer: &Buffer, state: &EditorState) {
 }
 
 /// 處理這一幀的鍵盤與輸入法事件，回傳是否有任何操作。
-fn process_events(ui: &Ui, buffer: &mut Buffer, state: &mut EditorState) -> bool {
+fn process_events(ui: &Ui, id: Id, buffer: &mut Buffer, state: &mut EditorState) -> bool {
     let filter = EventFilter {
         tab: true,
         horizontal_arrows: true,
@@ -1283,6 +1290,19 @@ fn process_events(ui: &Ui, buffer: &mut Buffer, state: &mut EditorState) -> bool
         touched |= match event {
             Event::Text(text) => {
                 let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                if !text.is_empty() {
+                    state.record_typed(&text);
+                }
+                state.insert_text(buffer, &text)
+            }
+            // 外部工具（輔助功能）要求在游標處插入文字，等同打字
+            Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::ReplaceSelectedText,
+                target_node,
+                data: Some(egui::accesskit::ActionData::Value(text)),
+                ..
+            }) if target_node == id.accesskit_id() => {
+                let text: String = text.chars().filter(|c| !c.is_control() || *c == '\n').collect();
                 if !text.is_empty() {
                     state.record_typed(&text);
                 }
@@ -1654,6 +1674,21 @@ mod tests {
         h.frame(vec![Event::Ime(ImeEvent::Commit("中".into()))]);
         assert_eq!(h.text(), "ab中");
         assert!(h.state.preedit.is_none());
+    }
+
+    #[test]
+    fn accessibility_insert_request_types_at_the_caret() {
+        // 語音輸入等外部工具透過輔助功能要求在游標處插入文字，等同打字
+        let mut h = Harness::new("ab");
+        h.key(Key::End, NONE);
+        let request = egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::ReplaceSelectedText,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: h.id.accesskit_id(),
+            data: Some(egui::accesskit::ActionData::Value("你好".into())),
+        };
+        h.frame(vec![Event::AccessKitActionRequest(request)]);
+        assert_eq!(h.text(), "ab你好");
     }
 
     #[test]

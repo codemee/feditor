@@ -1338,10 +1338,17 @@ impl App {
         let Some(term) = pane.term.as_ref() else {
             return;
         };
+        let accesskit_target = widget_id(pane.uid).accesskit_id();
         let mut taken: Vec<egui::Event> = Vec::new();
         ctx.input_mut(|i| {
             i.events.retain(|e| {
                 let mine = match e {
+                    // 外部工具（輔助功能，例如語音輸入）要求在游標處插入文字
+                    egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::ReplaceSelectedText,
+                        target_node,
+                        ..
+                    }) => *target_node == accesskit_target,
                     // 開關終端機的快捷鍵留給全域處理
                     egui::Event::Key { key, modifiers, .. }
                         if *key == TOGGLE_TERMINAL.logical_key && modifiers.command =>
@@ -1404,6 +1411,14 @@ impl App {
                             out.extend(text.as_bytes());
                         }
                     }
+                }
+                egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                    data: Some(egui::accesskit::ActionData::Value(text)),
+                    ..
+                }) => {
+                    // 當成打字：換行等控制字元不送，免得語音輸入的文字直接執行指令
+                    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                    out.extend(text.as_bytes());
                 }
                 egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
                     out.extend(text.as_bytes());
@@ -1695,6 +1710,12 @@ pub(crate) fn draw_body(
     // 互動：點一下取得焦點、拖曳選取、滾輪捲動
     let wid = widget_id(pane.uid);
     let resp = ui.interact(content, wid, egui::Sense::click_and_drag());
+    // 向輔助功能回報「這是文字輸入框」，語音輸入等外部工具才認得出這裡能輸入
+    resp.widget_info(|| egui::WidgetInfo::text_edit(true, "", "", ""));
+    ctx.accesskit_node_builder(wid, |builder| {
+        builder.set_role(egui::accesskit::Role::MultilineTextInput);
+        builder.add_action(egui::accesskit::Action::ReplaceSelectedText);
+    });
     if resp.hovered() && ctx.input(|i| i.pointer.primary_pressed()) {
         pane.want_focus = true;
     }

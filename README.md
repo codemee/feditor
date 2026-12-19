@@ -369,6 +369,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - [macOS：工具列兼任標題列](docs/macos-titlebar.md)：透明標題列、紅黃綠按鈕對齊與全螢幕處理，可照著套用到其他 eframe 應用程式。
 - [自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)：標題列併進工具列、視窗邊緣縮放，以及讓貼齊版面選單出現的做法。
 - [排錯紀錄：拖曳視窗邊緣時畫面抖動](docs/troubleshooting-resize-jitter.md)：各後端的實驗結果，以及改用 DX12／DirectComposition、移除 OpenGL 與最大化 1 像素例外的驗證。
+- [語音輸入](docs/voice-input.md)：Quick Write 等語音輸入工具怎麼找到 FEditor 的輸入框、各處的做法與注意事項。
 - [排錯紀錄：數學公式出現隨機色塊](docs/troubleshooting-math-color-blocks.md)：顯示卡讀錯全透明貼圖區塊的診斷過程與繞法。
 - [右鍵功能表](docs/context-menus.md)：各處右鍵功能表的項目、終端機與預覽的特殊處理、自訂包覆項目的設定檔格式。
 - [開發指南](docs/development.md)：專案結構、設計決策、建置、測試、發佈。

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-19
+
+### Added
+- **Voice input now works directly in the editor and the terminal**: both now tell accessibility tools (UI Automation) that they are text inputs, so voice input tools such as Claude's Quick Write can type the recognized text at the caret, with no manual `Ctrl+V`. Text sent to the terminal has control characters such as newlines removed, so it never runs a command by itself.
+
 ## [0.27.1] - 2026-12-18
 
 ### Fixed
