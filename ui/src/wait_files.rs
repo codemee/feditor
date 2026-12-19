@@ -30,6 +30,8 @@ pub struct Waiter {
     done: Sender<i32>,
     /// 最近一次看到時有未儲存修改的檔案，以及當時磁碟上的狀態；後來看到沒有修改了（存了或還原了）就拿掉。
     unsaved: HashMap<PathBuf, Stamp>,
+    /// 已經回覆過了（`Drop` 就不用再補回覆）。
+    replied: bool,
 }
 
 impl Waiter {
@@ -38,7 +40,19 @@ impl Waiter {
             paths,
             done,
             unsaved: HashMap::new(),
+            replied: false,
         }
+    }
+
+    /// 依最近看到的狀況回覆：有沒存的修改、磁碟上的檔案還是當時的樣子，就是丟棄。
+    fn reply(&mut self, stamp: impl Fn(&Path) -> Stamp) {
+        let discarded = self
+            .unsaved
+            .iter()
+            .any(|(path, seen)| *seen == stamp(path));
+        // 對方不等了（丟掉接收端）也沒關係
+        let _ = self.done.send(if discarded { DISCARDED } else { 0 });
+        self.replied = true;
     }
 
     /// 看一次現在的狀況。`is_open` 問某個路徑還開在分頁裡嗎，`is_dirty` 問它有沒有未儲存的修改，`stamp` 讀磁碟上的狀態。
@@ -64,13 +78,21 @@ impl Waiter {
         if any_open {
             return false;
         }
-        let discarded = self
-            .unsaved
-            .iter()
-            .any(|(path, seen)| *seen == stamp(path));
-        // 對方不等了（丟掉接收端）也沒關係
-        let _ = self.done.send(if discarded { DISCARDED } else { 0 });
+        self.reply(stamp);
         true
+    }
+}
+
+/// 整個視窗關掉（或程式結束）時，還沒回覆的要求也要有結果：不然對方只讀到連線中斷，當成 0，
+/// 「關視窗並選不儲存」就會被誤判成沒事。
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        if self.replied {
+            return;
+        }
+        self.reply(disk_stamp);
+        // 行程馬上要結束了：給回覆的執行緒一點時間把結束碼寫給對方
+        std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
 
@@ -148,5 +170,33 @@ mod tests {
         drop(rx);
         let mut w = Waiter::new(vec![p("x")], tx);
         assert!(w.poll(|_| false, |_| false, |_| None));
+    }
+
+    #[test]
+    fn dropping_a_waiter_with_unsaved_changes_replies_discarded() {
+        let (tx, rx) = mpsc::channel();
+        let mut w = Waiter::new(vec![p("/nonexistent/msg")], tx);
+        // 關視窗：最後一次看到有修改，磁碟上的檔案不存在（和記下的一樣），然後整個 Waiter 被丟掉
+        assert!(!w.poll(|_| true, |_| true, |_| None));
+        drop(w);
+        assert_eq!(rx.try_recv(), Ok(DISCARDED));
+    }
+
+    #[test]
+    fn dropping_a_waiter_with_no_changes_replies_zero() {
+        let (tx, rx) = mpsc::channel();
+        let w = Waiter::new(vec![p("/nonexistent/msg")], tx);
+        drop(w);
+        assert_eq!(rx.try_recv(), Ok(0));
+    }
+
+    #[test]
+    fn a_waiter_that_already_replied_does_not_reply_again() {
+        let (tx, rx) = mpsc::channel();
+        let mut w = Waiter::new(vec![p("x")], tx);
+        assert!(w.poll(|_| false, |_| false, |_| None));
+        drop(w);
+        assert_eq!(rx.try_recv(), Ok(0));
+        assert!(rx.try_recv().is_err());
     }
 }
