@@ -673,6 +673,8 @@ pub fn serve(
                 if wait && let Ok(code) = done_rx.recv() {
                     let _ = stream.write_all(format!("DONE\t{code}\n").as_bytes());
                 }
+                // 明確關閉連線：Windows 上 try_clone 出來的複本若沒被放掉，單靠 drop 不保證對方讀到 EOF
+                let _ = stream.shutdown(std::net::Shutdown::Both);
             });
         }
     });
