@@ -1150,14 +1150,21 @@ mod tests {
             panic!()
         };
         let rx = serve(listener, || {});
-        let client = std::thread::spawn(move || {
-            forward(&sock(name), &[Target::plain("/tmp/w.txt")], true)
+        let (result_tx, result_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = result_tx.send(forward(&sock(name), &[Target::plain("/tmp/w.txt")], true));
         });
         let req = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!client.is_finished(), "檔案還沒關，不該回來");
+        assert!(
+            result_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "檔案還沒關，不該回來"
+        );
         req.done.unwrap().send(7).unwrap();
-        assert_eq!(client.join().unwrap(), Some(7), "對方回報的結束碼原樣帶回來");
+        // 有上限地等：卡住時 15 秒就失敗
+        let result = result_rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("客戶端 15 秒內沒有收到結束碼（伺服器送出 DONE 後對方仍被卡住）");
+        assert_eq!(result, Some(7), "對方回報的結束碼原樣帶回來");
     }
 
     #[test]
