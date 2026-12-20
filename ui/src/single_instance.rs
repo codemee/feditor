@@ -1211,11 +1211,16 @@ mod tests {
             panic!()
         };
         let rx = serve(listener, || {});
-        let client = std::thread::spawn(move || {
-            forward(&sock(name), &[Target::plain("/tmp/w.txt")], true)
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = result_tx.send(forward(&sock(name), &[Target::plain("/tmp/w.txt")], true));
         });
         drop(rx.recv_timeout(Duration::from_secs(3)).unwrap()); // 丟掉 done：不用等了
-        assert_eq!(client.join().unwrap(), Some(0));
+        // 有上限地等：卡住時 15 秒就失敗，不要拖到 CI 的總逾時
+        let result = result_rx.recv_timeout(Duration::from_secs(15)).expect(
+            "客戶端 15 秒內沒有讀到 EOF（--wait 伺服器關閉連線後對方仍被卡住）",
+        );
+        assert_eq!(result, Some(0));
     }
 
     #[test]
