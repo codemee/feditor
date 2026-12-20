@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-20
+
+### Added
+- **Update all skills at once**: the "Skill" page of the settings panel now has an "Update all" button at the top that updates every installed skill that is out of date, so you no longer press them one by one.
+- **Startup check for newer skills**: when an installed agent skill is older than the one bundled with this FEditor, a dialog at startup lists what is out of date and offers "Update all", "Open settings" (straight to the Skill page) or "Later". "Later" asks again on the next start. After updating, restart the agent (or start a new conversation) so it loads the new skill.
+
+### Improved
+- The single-instance `--wait` server now closes the connection explicitly before it ends, so the waiting command always sees it end; the related tests also have a time limit, so a hang fails within 15 seconds instead of running into the CI timeout.
+
 ## [0.29.1] - 2026-12-20
 
 ### Fixed

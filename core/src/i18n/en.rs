@@ -993,6 +993,22 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("選擇要移除 skill 的資料夾", "Choose the folder to remove the skill from"),
     ("已安裝 skill", "Skill installed"),
     ("已移除 skill", "Skill removed"),
+    ("已更新 skill", "Skills updated"),
+    ("Skill 有新版本", "New skill versions available"),
+    (
+        "已安裝的 Agent skill 比這一版 FEditor 附的舊：\n{}\n\n要現在更新嗎？",
+        "Installed agent skills are older than the ones bundled with this FEditor:\n{}\n\nUpdate them now?",
+    ),
+    ("全部更新(&U)", "&Update all"),
+    ("開啟設定(&S)", "Open &settings"),
+    ("稍後(&L)", "&Later"),
+    ("全部更新", "Update all"),
+    ("把 {} 個過期的 skill 一次更新", "Update {} outdated skill(s) at once"),
+    ("所有已安裝的 skill 都是最新的", "All installed skills are up to date"),
+    (
+        "已更新：\n{}\n\n各助理要重新啟動（或開新的對話）才會載入新的 skill。",
+        "Updated:\n{}\n\nRestart each assistant (or start a new conversation) so it loads the new skills.",
+    ),
     (
         "已把 {} skill 安裝到：\n{}\n\n{} 要重新啟動（或開新的對話）才會載入新的 skill。",
         "Installed the {} skill to:\n{}\n\nRestart {} (or start a new conversation) so it loads the new skill.",

@@ -125,6 +125,7 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 | Item | Description |
 |---|---|
 | Claude Code, Codex | One row each, showing a status such as "Installed", "Not installed" or "Not detected"; use "Install", "Update" and "Remove". The locations are `~/.claude/skills` and `~/.codex/skills` (the `CLAUDE_CONFIG_DIR` and `CODEX_HOME` environment variables are honoured) |
+| Update all | "Update all" at the top of the page updates every installed skill that is out of date at once. FEditor also checks at startup and, if any are out of date, shows a dialog with "Update all", "Open settings" and "Later" |
 | Custom folder | "Install to folder…" and "Remove from folder…": for example `.claude/skills` in a project; the skill goes into a folder named after it (`feditor-terminal`, `feditor-extend`) inside that folder |
 | Safety | Only the skill's own files are touched; a `SKILL.md` with the same name that is not FEditor's is neither overwritten nor deleted; removing deletes only the files FEditor wrote and keeps anything you added |
 

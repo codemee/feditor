@@ -255,6 +255,19 @@ pub fn state(skill: &Skill, skills_dir: &Path) -> State {
     if all_current { State::Current } else { State::Outdated }
 }
 
+/// 各個 AI 程式助理裡「已安裝但過期」的 skill：（`SKILLS` 的索引，`AGENTS` 的索引）。給「全部更新」用。
+pub fn outdated() -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    for (si, skill) in SKILLS.iter().enumerate() {
+        for (ai, agent) in AGENTS.iter().enumerate() {
+            if agent.skills_dir().is_some_and(|d| state(skill, &d) == State::Outdated) {
+                found.push((si, ai));
+            }
+        }
+    }
+    found
+}
+
 /// 安裝（或更新）到 `skills_dir`，回傳 `SKILL.md` 的位置。
 pub fn install(skill: &Skill, skills_dir: &Path) -> Result<PathBuf, String> {
     if state(skill, skills_dir) == State::Foreign {

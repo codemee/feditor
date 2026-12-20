@@ -114,6 +114,7 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
 | 項目 | 說明 |
 |---|---|
 | Claude Code、Codex | 各一列，顯示「已安裝」「尚未安裝」「沒有偵測到」等狀態；按「安裝」「更新」「移除」。位置分別是 `~/.claude/skills`、`~/.codex/skills`（也看環境變數 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`） |
+| 全部更新 | 頁面最上方的「全部更新」一次更新所有已安裝但過期的 skill。啟動時 FEditor 也會檢查，有過期的就跳出訊息窗，可以按「全部更新」、「開啟設定」或「稍後」 |
 | 指定資料夾 | 「安裝到資料夾…」「從資料夾移除…」：例如專案裡的 `.claude/skills`，skill 會放在那個資料夾底下以它的名稱命名的資料夾（`feditor-terminal`、`feditor-extend`） |
 | 安全 | 只會動 skill 自己的那幾個檔案；`SKILL.md` 同名但不是 FEditor 的不會覆蓋，也不會刪除；移除只刪 FEditor 寫的檔案，你自己加進去的留著 |
 

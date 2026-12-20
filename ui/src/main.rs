@@ -410,6 +410,8 @@ fn theme_label(choice: ThemeChoice) -> &'static str {
 enum Then {
     /// 只是告知：按了按鈕就關掉，沒有後續動作。
     Notice,
+    /// 啟動時發現 skill 有新版：是＝全部更新，否＝打開設定面板的 Skill 頁。
+    SkillUpdate,
     CloseTab,
     /// 終端機裡還有程式在跑，確認要不要連它一起關掉。
     CloseRunningTerminal,
@@ -1112,6 +1114,8 @@ enum Action {
     /// 安裝（`true`）或移除（`false`）Agent skill；`None` 是讓使用者挑資料夾。
     /// （skill 的索引，Agent 的索引或 `None`＝讓使用者挑資料夾，安裝或移除）。
     SkillInstall(usize, Option<usize>, bool),
+    /// 把所有「已安裝但過期」的 Agent skill 一次更新。
+    SkillUpdateAll,
     /// 移除一個裝進設定資料夾的檔案（種類，主檔名）：先跳確認對話框。
     RemoveExtension(ext_install::Kind, String),
     OpenSyntaxDir,
@@ -1612,6 +1616,34 @@ impl App {
             app.open_path(&path);
         }
         app
+    }
+
+    /// 啟動時檢查已安裝的 Agent skill 有沒有比這一版舊；有就跳出訊息窗，可以全部更新或打開設定面板。
+    fn check_outdated_skills(&mut self) {
+        if self.modal.is_some() {
+            return;
+        }
+        let outdated = agent_skill::outdated();
+        if outdated.is_empty() {
+            return;
+        }
+        let list: Vec<String> = outdated
+            .iter()
+            .map(|&(si, ai)| {
+                format!("{} → {}", agent_skill::SKILLS[si].name, agent_skill::AGENTS[ai].name)
+            })
+            .collect();
+        let spec = modal::Spec::new(
+            t("Skill 有新版本"),
+            tf!(
+                "已安裝的 Agent skill 比這一版 FEditor 附的舊：\n{}\n\n要現在更新嗎？",
+                list.join("\n")
+            ),
+        )
+        .button(t("全部更新(&U)"), modal::Answer::Yes)
+        .button(t("開啟設定(&S)"), modal::Answer::No)
+        .button(t("稍後(&L)"), modal::Answer::Cancel);
+        self.modal = Some(Pending::new(spec, Then::SkillUpdate));
     }
 
     fn push(&mut self, kind: LogKind, text: impl Into<String>) {
@@ -2441,6 +2473,14 @@ impl App {
         }
         match then {
             Then::Notice => {}
+            Then::SkillUpdate => match answer {
+                Yes => self.skill_update_all(),
+                No => {
+                    self.settings_open = true;
+                    self.settings_tab_request.set(Some(SKILL_TAB));
+                }
+                _ => {}
+            },
             Then::InstallExtension(job) => self.finish_install(*job, answer, ctx),
             Then::ReplaceInFolder => {
                 if answer == Yes {
@@ -4213,6 +4253,7 @@ impl App {
                 });
             }
             Action::SkillInstall(skill, agent, install) => self.skill_install(skill, agent, install),
+            Action::SkillUpdateAll => self.skill_update_all(),
             Action::SetShellMenu(on) => {
                 if on != self.settings.shell_menu {
                     match (self.shell_menu_backend)(on, &shell_menu_labels()) {
@@ -5851,10 +5892,47 @@ impl App {
         }
     }
 
+    /// 一次更新所有「已安裝但過期」的 skill，最後用一個通知列出結果。
+    fn skill_update_all(&mut self) {
+        let mut done = Vec::new();
+        for (si, ai) in agent_skill::outdated() {
+            let (skill, agent) = (&agent_skill::SKILLS[si], &agent_skill::AGENTS[ai]);
+            let Some(dir) = agent.skills_dir() else {
+                continue;
+            };
+            match agent_skill::install(skill, &dir) {
+                Ok(_) => done.push(format!("{} → {}", skill.name, agent.name)),
+                Err(e) => self.push(LogKind::Error, tf!("無法安裝 skill：{}", e)),
+            }
+        }
+        if !done.is_empty() {
+            self.show_notice(
+                t("已更新 skill"),
+                tf!(
+                    "已更新：\n{}\n\n各助理要重新啟動（或開新的對話）才會載入新的 skill。",
+                    done.join("\n")
+                ),
+            );
+        }
+    }
+
     /// 「Skill」頁：把隨 FEditor 發布的 Agent skill 裝到各個 AI 程式助理，或指定的資料夾；每個 skill 一組。
     fn skill_page(&self, ui: &mut egui::Ui) -> Option<Action> {
         use agent_skill::State;
         let mut action = None;
+        let outdated = agent_skill::outdated().len();
+        if ui
+            .add_enabled(outdated > 0, egui::Button::new(t("全部更新")))
+            .on_hover_text(if outdated > 0 {
+                tf!("把 {} 個過期的 skill 一次更新", outdated)
+            } else {
+                t("所有已安裝的 skill 都是最新的").to_owned()
+            })
+            .clicked()
+        {
+            action = Some(Action::SkillUpdateAll);
+        }
+        ui.add_space(8.0);
         for (si, skill) in agent_skill::SKILLS.iter().enumerate() {
             if si > 0 {
                 ui.add_space(8.0);
@@ -13911,6 +13989,8 @@ fn main() -> eframe::Result {
             let mut app = App::new(initial, settings);
             app.startup_paths = paths;
             app.startup_goto = goto;
+            // 只在真正啟動時檢查（測試也會建立 App，不能受這台機器上 skill 的狀態影響）
+            app.check_outdated_skills();
             if let Some(listener) = listener {
                 let ctx = cc.egui_ctx.clone();
                 app.incoming = Some(single_instance::serve(listener, move || {
