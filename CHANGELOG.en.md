@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-20
+
+### Fixed
+- **macOS: Chinese typed in the terminal showed as garbage**: when FEditor is launched from Finder / the Dock there is no `LANG`, so zsh in the built-in terminal fell back to the C locale and showed Chinese as `<0080><0099>`. When the effective locale is not UTF-8, the shell is now started with a UTF-8 one (`en_US.UTF-8` on macOS, `C.UTF-8` on Linux); a locale that is already UTF-8 is left alone.
+
 ## [0.30.0] - 2026-12-20
 
 ### Added

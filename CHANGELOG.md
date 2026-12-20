@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-20
+
+### 修正
+- **macOS：終端機輸入中文變亂碼**：從 Finder / Dock 開啟 FEditor 時沒有 `LANG`，內建終端機的 zsh 落到 C locale，中文被顯示成 `<0080><0099>`。現在開 shell 時若有效的 locale 不是 UTF-8，會自動補上 UTF-8（macOS 用 `en_US.UTF-8`，Linux 用 `C.UTF-8`）；已經是 UTF-8 的不動。
+
 ## [0.30.0] - 2026-12-20
 
 ### 新增

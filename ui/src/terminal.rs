@@ -857,6 +857,9 @@ pub fn prepare_shell(
         ("TERM".to_owned(), "xterm-256color".to_owned()),
         ("COLORTERM".to_owned(), "truecolor".to_owned()),
     ]);
+    if let Some((k, v)) = utf8_locale_fix(&|k| std::env::var(k).ok()) {
+        env.insert(k.to_owned(), v.to_owned());
+    }
     env.extend(extra_env);
     if cfg!(windows) && ShellKind::of(&shell.program) == ShellKind::Cmd {
         env.insert(
@@ -865,6 +868,26 @@ pub fn prepare_shell(
         );
     }
     (shell, env)
+}
+
+/// 從 Finder / Dock 啟動的 macOS app 沒有 `LANG`，shell 會落到 C locale，zsh 的行編輯器就把中文
+/// 顯示成 `<0080>` 之類的亂碼。有效的 locale（`LC_ALL` > `LC_CTYPE` > `LANG`）不是 UTF-8 時，
+/// 回傳要補上的環境變數。只處理 macOS 與 Linux；Windows 不需要。
+pub(crate) fn utf8_locale_fix(get: &dyn Fn(&str) -> Option<String>) -> Option<(&'static str, &'static str)> {
+    if cfg!(windows) {
+        return None;
+    }
+    let utf8 = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
+    for k in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if let Some(v) = get(k).filter(|v| !v.is_empty()) {
+            let l = v.to_ascii_lowercase();
+            if l.contains("utf-8") || l.contains("utf8") {
+                return None;
+            }
+            return Some((if k == "LC_ALL" { "LC_ALL" } else { "LC_CTYPE" }, utf8));
+        }
+    }
+    Some(("LANG", utf8))
 }
 
 pub(crate) fn exists_in_path(exe: &str) -> bool {
@@ -2790,5 +2813,30 @@ mod elevated_terminal_tests {
         .expect("開不了 shell 應該回錯誤");
         assert!(!err.to_string().is_empty());
         let _ = host.join();
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod utf8_locale_tests {
+    use super::utf8_locale_fix;
+
+    fn fix(pairs: &[(&str, &str)]) -> Option<(&'static str, &'static str)> {
+        let m: std::collections::HashMap<_, _> = pairs.iter().copied().collect();
+        utf8_locale_fix(&|k| m.get(k).map(|v| v.to_string()))
+    }
+
+    #[test]
+    fn unset_gets_lang() {
+        assert_eq!(fix(&[]).map(|x| x.0), Some("LANG"));
+    }
+    #[test]
+    fn utf8_left_alone() {
+        assert_eq!(fix(&[("LANG", "zh_TW.UTF-8")]), None);
+        assert_eq!(fix(&[("LC_ALL", "C.utf8")]), None);
+    }
+    #[test]
+    fn non_utf8_overridden() {
+        assert_eq!(fix(&[("LANG", "C")]).map(|x| x.0), Some("LC_CTYPE"));
+        assert_eq!(fix(&[("LC_ALL", "C")]).map(|x| x.0), Some("LC_ALL"));
     }
 }
