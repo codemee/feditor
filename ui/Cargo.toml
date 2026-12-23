@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+egui-kit-scheme = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.1.0" }
+egui-kit-syntax = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.1.0" }
+egui-kit-tr = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.1.0" }
 alacritty_terminal = "0.26.0"
 polling = "3"
 csv = "1.4.0"

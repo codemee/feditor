@@ -1095,6 +1095,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui-kit-scheme"
+version = "0.1.0"
+source = "git+https://github.com/codemee/egui-kit.git?tag=v0.1.0#3a36815c167ada618de83a239e66336dac78be7c"
+dependencies = [
+ "egui",
+ "egui-kit-tr",
+]
+
+[[package]]
+name = "egui-kit-syntax"
+version = "0.1.0"
+source = "git+https://github.com/codemee/egui-kit.git?tag=v0.1.0#3a36815c167ada618de83a239e66336dac78be7c"
+dependencies = [
+ "egui-kit-tr",
+]
+
+[[package]]
+name = "egui-kit-tr"
+version = "0.1.0"
+source = "git+https://github.com/codemee/egui-kit.git?tag=v0.1.0#3a36815c167ada618de83a239e66336dac78be7c"
+
+[[package]]
 name = "egui-wgpu"
 version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1400,6 +1422,9 @@ dependencies = [
  "alacritty_terminal",
  "csv",
  "eframe",
+ "egui-kit-scheme",
+ "egui-kit-syntax",
+ "egui-kit-tr",
  "egui_extras",
  "encoding_rs",
  "feditor-core",
@@ -1444,6 +1469,8 @@ name = "feditor-core"
 version = "0.30.1"
 dependencies = [
  "chardetng",
+ "egui-kit-scheme",
+ "egui-kit-syntax",
  "encoding_rs",
  "regex",
  "ropey",

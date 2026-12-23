@@ -13712,6 +13712,8 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
 }
 
 fn main() -> eframe::Result {
+    // 共用模組的介面字串也走 FEditor 的翻譯表
+    egui_kit_tr::set_translator(feditor_core::i18n::t);
     // 管理員終端機的 helper：由 FEditor 用 UAC 啟動，不開視窗，也不走一般的命令列解析
     #[cfg(windows)]
     if std::env::args_os()
