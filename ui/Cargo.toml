@@ -7,9 +7,9 @@ edition.workspace = true
 alacritty_terminal = "0.26.0"
 polling = "3"
 csv = "1.4.0"
-eframe = "0.37.0"
+eframe = "0.38"
 raw-window-handle = "0.6"
-egui_extras = { version = "0.37", features = ["svg", "image"] }
+egui_extras = { version = "0.38", features = ["svg", "image"] }
 encoding_rs = "0.8.44"
 feditor-core = { version = "0.30.1", path = "../core" }
 feditor-script = { version = "0.30.1", path = "../script" }
