@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Improved
+- Added a license: GPL-3.0-or-later.
+
 ## [0.31.0] - 2026-12-23
 
 ### Improved

@@ -388,3 +388,7 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [Development guide](docs/development.en.md): project layout, design decisions, building, testing, releasing.
 - [Changelog](CHANGELOG.en.md).
 - [Third-party notices](THIRD-PARTY-NOTICES.md).
+
+## License
+
+[GPL-3.0-or-later](LICENSE), Copyright (C) codemee. Bundled third-party components keep their own licenses; see [Third-party notices](THIRD-PARTY-NOTICES.md).

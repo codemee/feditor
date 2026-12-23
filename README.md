@@ -377,3 +377,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - [開發指南](docs/development.md)：專案結構、設計決策、建置、測試、發佈。
 - [更新紀錄](CHANGELOG.md)。
 - [第三方元件授權](THIRD-PARTY-NOTICES.md)。
+
+## 授權
+
+[GPL-3.0-or-later](LICENSE)，Copyright (C) codemee。隨附的第三方元件依各自的授權，見[第三方元件授權](THIRD-PARTY-NOTICES.md)。

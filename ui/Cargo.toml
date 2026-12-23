@@ -2,6 +2,7 @@
 name = "feditor"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 egui-kit-scheme = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.1.0" }
