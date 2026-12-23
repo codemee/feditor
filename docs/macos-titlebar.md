@@ -23,7 +23,7 @@ macOS 版讓**主工具列和系統標題列合而為一**，風格和 VSCode �
 
 ## 步驟一：視窗選項
 
-eframe 0.37（winit 0.30）的 `ViewportBuilder` 已經有這些選項，不需要自己呼叫 AppKit：
+eframe 0.38（winit 0.30）的 `ViewportBuilder` 已經有這些選項，不需要自己呼叫 AppKit：
 
 ```rust
 egui::ViewportBuilder::default()

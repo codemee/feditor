@@ -2,6 +2,8 @@
 
 # 排錯紀錄：拖曳視窗邊緣時畫面抖動
 
+> 以下分析是在 eframe／egui 0.37 上做的。0.31.0 起改用 0.38，這些結論尚未在新版重新驗證。
+
 > `experiment/dx12-resize` 已完成兩輪使用者對照：移除回移套件、改回官方 wgpu-hal 30.0.1 後，仍是 **DX12／Visual 不抖、DX12／Hwnd 會抖**。分支採用 DirectComposition，無須 OpenGL 或 RESTART 回移修正；見 [DX12 縮放實驗](dx12-resize-experiment.md)。下方 OpenGL 流程記錄原本的 workaround。
 
 > 這是一份技術紀錄，給之後遇到類似問題的人看：怎麼發現、怎麼縮小範圍、怎麼解決。使用說明見 [README](../README.md)。

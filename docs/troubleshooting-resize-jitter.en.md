@@ -2,6 +2,8 @@
 
 # Troubleshooting log: the window shakes while dragging its edge
 
+> This analysis was done with eframe/egui 0.37. 0.31.0 moved to 0.38, and these findings have not been re-checked on it.
+
 > Two rounds of user comparisons on `experiment/dx12-resize` confirm that **DX12/Visual stays stable while DX12/Hwnd jitters**, including after restoring stock wgpu-hal 30.0.1. The branch uses DirectComposition without OpenGL or a RESTART backport. See the [experiment record](dx12-resize-experiment.md) (Chinese). The OpenGL flow below records the original workaround.
 
 > A technical write-up for whoever hits something similar: how it was found, how the search was narrowed, how it was fixed. For usage, see the [README](../README.en.md).

@@ -23,7 +23,7 @@ The difference from the [Windows version](windows-titlebar.en.md): on macOS the 
 
 ## Step 1: window options
 
-`ViewportBuilder` in eframe 0.37 (winit 0.30) already has these; no AppKit calls are needed:
+`ViewportBuilder` in eframe 0.38 (winit 0.30) already has these; no AppKit calls are needed:
 
 ```rust
 egui::ViewportBuilder::default()

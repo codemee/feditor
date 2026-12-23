@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-23
+
 ### Improved
 - Upgraded to egui 0.38. egui now aligns Latin and Chinese baselines itself, so FEditor's own compensation was removed.
 - The syntax highlighting and color scheme code moved to [egui-kit](https://github.com/codemee/egui-kit), shared with other tools; file formats and behavior are unchanged.
