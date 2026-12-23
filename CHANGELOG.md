@@ -6,6 +6,7 @@
 
 ### 改進
 - 加上授權條款：GPL-3.0-or-later。
+- Markdown 預覽的引言與表格改為撐滿窗格寬度；圖表在最頂端時，複製與另存按鈕不再被裁掉。
 - Markdown、數學式與圖表預覽的程式碼移到共用的 [egui-kit](https://github.com/codemee/egui-kit)，操作與外觀不變。
 
 ## [0.31.0] - 2026-12-23

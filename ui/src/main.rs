@@ -13725,6 +13725,7 @@ fn main() -> eframe::Result {
         default_font_name: fonts::default_monospace_name,
         cjk_font: fonts::cjk_font_bytes,
         can_read: |_| true,
+        open_url: |ctx, url| ctx.open_url(egui::OpenUrl::new_tab(url)),
     });
     // 管理員終端機的 helper：由 FEditor 用 UAC 啟動，不開視窗，也不走一般的命令列解析
     #[cfg(windows)]
