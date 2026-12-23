@@ -204,7 +204,7 @@ The **eye** button on the toolbar opens a preview pane to the right of the curre
 
 | File | What the preview looks like |
 |---|---|
-| Markdown (`.md`) | Headings, bold / italic, links, lists, quotes, code blocks, tables, local images; of the HTML only `<kbd>`, `<picture>` / `<img>` (picking the image for the light or dark theme) and `<br>` are understood |
+| Markdown (`.md`) | Headings, bold / italic, links, lists, quotes, code blocks, tables (with column alignment), local images; of the HTML only `<kbd>`, `<picture>` / `<img>` (picking the image for the light or dark theme) and `<br>` are understood |
 | CSV, TSV | A table with draggable column widths |
 | JSON, TOML, YAML | A collapsible tree; on a syntax error, the line and column of the error |
 | SVG | The drawing itself, updated as you edit; scales with the preview font size (Ctrl +/−, Ctrl+wheel), scroll when zoomed in |
