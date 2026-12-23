@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Improved
+- Upgraded to egui 0.38. egui now aligns Latin and Chinese baselines itself, so FEditor's own compensation was removed.
+- The syntax highlighting and color scheme code moved to [egui-kit](https://github.com/codemee/egui-kit), shared with other tools; file formats and behavior are unchanged.
+
+### Fixed
+- Fonts with embedded monochrome bitmaps, such as MingLiU and MS Gothic, can now be chosen from the font list.
+
 ## [0.30.1] - 2026-12-20
 
 ### Fixed
