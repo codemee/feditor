@@ -249,12 +249,11 @@ fn build_editor_fonts(family: Option<&str>) -> egui::FontDefinitions {
     // 這邊照做，不然 Claude Code 的「⏵⏵ auto mode」會變成兩個缺字方框。放在最後，只補缺的字。
     if let Some(bytes) = symbol_font_bytes() {
         let mut data = egui::FontData::from_static(bytes);
-        // macOS 的 Apple Symbols 畫出來的符號比旁邊的文字小、而且浮在基準線上方（◐ 底部高了約 0.15em）：
-        // 放大一點、往下補回來，才會和文字對齊。
+        // macOS 的 Apple Symbols 畫出來的符號比旁邊的文字小，放大一點。
+        // 不用再往下位移：egui 0.38 起後備字型會對齊主字型的基準線，舊版補的 y_offset_factor 0.15 反而讓符號偏下。
         #[cfg(target_os = "macos")]
         {
             data.tweak.scale = 1.1;
-            data.tweak.y_offset_factor = 0.15;
         }
         fonts.font_data.insert("symbols".into(), Arc::new(data));
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
@@ -263,6 +262,23 @@ fn build_editor_fonts(family: Option<&str>) -> egui::FontDefinitions {
                 .entry(family)
                 .or_default()
                 .push("symbols".into());
+        }
+    }
+
+    // macOS 再補 Menlo：Claude Code 轉圈動畫的 ✢ (U+2722)、✽ (U+273D)，使用者選的等寬字型、egui 內建字型
+    // 和 Apple Symbols 都沒有，會變成缺字方框。放在整條字型鏈的最後，只補前面都缺的字，
+    // 不會改變其他字元原本用的字型。
+    #[cfg(target_os = "macos")]
+    if let Some((bytes, index)) = menlo_font() {
+        let mut data = egui::FontData::from_static(bytes);
+        data.index = index;
+        fonts.font_data.insert("menlo".into(), Arc::new(data));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .push("menlo".into());
         }
     }
 
@@ -315,9 +331,49 @@ fn symbol_font_bytes() -> Option<&'static [u8]> {
     })
 }
 
+/// macOS 的 Menlo（檔案內容與 Menlo Regular 在 .ttc 裡的索引；只讀一次，沒有這個檔就不補）。
+#[cfg(target_os = "macos")]
+fn menlo_font() -> Option<(&'static [u8], u32)> {
+    static BYTES: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
+    // Menlo.ttc 的第 0 個是 Menlo Regular（1 是 Bold，2、3 是斜體）
+    const REGULAR: u32 = 0;
+    let bytes = (*BYTES.get_or_init(|| {
+        std::fs::read("/System/Library/Fonts/Menlo.ttc")
+            .ok()
+            .map(|bytes| &*Box::leak(bytes.into_boxed_slice()))
+    }))?;
+    Some((bytes, REGULAR))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Claude Code 轉圈動畫的 ✢ ✽ 在 macOS 要有字可畫：Menlo 接在介面與等寬字型鏈的最後面，
+    /// 而且載入的那一個字型（Menlo Regular）真的有這兩個字。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn menlo_fills_in_claude_spinner_glyphs_on_macos() {
+        use skrifa::{FontRef, MetadataProvider};
+        let (bytes, index) = menlo_font().expect("macOS 應該有 Menlo");
+        let font = FontRef::from_index(bytes, index).expect("Menlo 應該能解析");
+        let charmap = font.charmap();
+        for ch in ['✢', '✽'] {
+            assert!(charmap.map(ch).is_some(), "Menlo 缺 {ch}");
+        }
+        let fonts = build_fonts(None);
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            let chain = &fonts.families[&family];
+            assert_eq!(
+                chain.last().map(String::as_str),
+                Some("menlo"),
+                "{family:?} 的字型鏈最後應該是 Menlo：{chain:?}"
+            );
+        }
+        // 終端機的字型鏈是從等寬字型鏈複製的，也要有
+        let fonts = build_fonts_with(None, None);
+        assert!(fonts.families[&terminal_family()].contains(&"menlo".to_string()));
+    }
 
     /// 家族名稱是否在清單裡（不分大小寫）；只有 Windows 的測試用到。
     #[cfg(windows)]
