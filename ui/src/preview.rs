@@ -588,7 +588,7 @@ mod tests {
             panic!("{blocks:?}")
         };
         assert!(matches!(&inner[0], Block::Paragraph(s) if plain(s) == "引用 第二行"));
-        let Block::Table { header, rows } = &blocks[1] else {
+        let Block::Table { header, rows, .. } = &blocks[1] else {
             panic!("{blocks:?}")
         };
         assert_eq!(

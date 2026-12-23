@@ -6,6 +6,7 @@
 
 ### Improved
 - Added a license: GPL-3.0-or-later.
+- Tables in the Markdown preview honor column alignment (left, center, right).
 - Quotes and tables in the Markdown preview now span the pane width; copy and save buttons are no longer clipped on a diagram at the very top.
 - The Markdown, math and diagram preview code moved to the shared [egui-kit](https://github.com/codemee/egui-kit); behavior and looks are unchanged.
 
