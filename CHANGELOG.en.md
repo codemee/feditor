@@ -10,6 +10,8 @@
 
 ### Fixed
 - Fonts with embedded monochrome bitmaps, such as MingLiU and MS Gothic, can now be chosen from the font list.
+- macOS: symbols such as ⏵, ◐ and ◑ no longer sit lower than the surrounding text.
+- macOS: the ✢ and ✽ in Claude Code's spinner no longer show as missing-glyph boxes in the terminal (Menlo now fills them in).
 
 ## [0.30.1] - 2026-12-20
 
