@@ -278,9 +278,9 @@ mod tests {
         assert!(svg.contains("<svg"));
         let image = export_image(r"\frac{a}{b}", true).unwrap();
         // 四個角是白底，中間有黑色的墨水
-        assert_eq!(image.pixels[0], egui::Color32::WHITE);
-        assert!(image.pixels.iter().any(|p| p.r() < 64 && p.g() < 64 && p.b() < 64), "要有黑字");
-        assert!(image.size[0] > 40 && image.size[1] > 40);
+        assert_eq!(image.pixels()[0], egui::Color32::WHITE);
+        assert!(image.pixels().iter().any(|p| p.r() < 64 && p.g() < 64 && p.b() < 64), "要有黑字");
+        assert!(image.size()[0] > 40 && image.size()[1] > 40);
         assert!(export_image(r"\frac{a", false).is_err());
     }
 

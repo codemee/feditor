@@ -539,7 +539,7 @@ pub fn visuals_for(s: &Scheme) -> Visuals {
     v.window_stroke.color = s.get(Line);
     v.extreme_bg_color = s.get(EditorBg); // 文字框與捲動區的底色：編輯區
     v.faint_bg_color = s.get(FaintBg);
-    v.code_bg_color = s.get(CodeBg);
+    v.code.bg_color = s.get(CodeBg);
     v.hyperlink_color = s.get(Link);
     v.warn_fg_color = s.get(Warning);
     v.error_fg_color = s.get(Error);
@@ -695,7 +695,7 @@ fn default_light() -> Scheme {
         v.panel_fill,
         v.window_fill,
         flatten(v.faint_bg_color, v.panel_fill),
-        v.code_bg_color,
+        v.code.bg_color,
         w.noninteractive.fg_stroke.color,
         w.hovered.fg_stroke.color,
         flatten(v.weak_text_color(), v.panel_fill),

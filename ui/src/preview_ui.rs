@@ -41,7 +41,7 @@ struct HighlightQuery {
 }
 
 fn highlight_id() -> egui::Id {
-    egui::Id::new("preview_search_highlight")
+    egui::Id::unique("preview_search_highlight")
 }
 
 /// 每個畫面在畫預覽之前呼叫：`Some((搜尋字串, 選項))` 是搜尋面板開著，`target` 是目前這一筆（沒有就不標）。
@@ -438,7 +438,7 @@ pub fn show(
                 markdown(ui, blocks, base_dir, 0, Some((&mut tops, origin)));
                 tops.push(ui.cursor().top() - origin); // 最後一個：整份內容的高度
             });
-            sync.offset = out.state.offset().y;
+            sync.offset = out.state.clamped_offset().y;
             sync.viewport_h = out.inner_rect.height();
             sync.tops = tops;
             // 點了文件內的連結：找到對應的標題，下一幀捲過去
@@ -707,7 +707,7 @@ fn inline(
                 marker_lh = line_height + 0.5;
                 rich = rich.line_height(Some(marker_lh)).font(mono);
                 if s.link.is_some() {
-                    rich = rich.background_color(ui.visuals().code_bg_color);
+                    rich = rich.background_color(ui.visuals().code.bg_color);
                 }
             }
             if let Some(img) = &s.image {
@@ -730,7 +730,7 @@ fn inline(
                     handle_link(ui, link, url, base_dir);
                 }
                 None if s.code => {
-                    let fill = ui.visuals().code_bg_color;
+                    let fill = ui.visuals().code.bg_color;
                     let color = ui.visuals().text_color();
                     ui.add_space(CHIP_PAD_X);
                     let (pos, galley, response) = egui::Label::new(rich.color(color)).layout_in_ui(ui);
@@ -869,7 +869,7 @@ fn display_math(ui: &mut egui::Ui, tex: &str, index: usize) {
                 ui.vertical_centered(draw);
             } else {
                 egui::ScrollArea::horizontal()
-                    .id_salt(ui.id().with(("display_math", index)))
+                    .id_salt(ui.scope_id().with(("display_math", index)))
                     .auto_shrink([false, true])
                     .show(ui, draw);
             }
@@ -1055,8 +1055,8 @@ struct HoverButton<'a> {
 
 /// 把像素圖編成 PNG 檔的內容。
 fn png_bytes(image: &egui::ColorImage) -> Option<Vec<u8>> {
-    let [w, h] = image.size;
-    let raw: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+    let [w, h] = image.size();
+    let raw: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
     let buffer = image::RgbaImage::from_raw(w as u32, h as u32, raw)?;
     let mut out = Vec::new();
     buffer.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
@@ -1298,7 +1298,7 @@ fn key_cap(ui: &mut egui::Ui, text: &str) {
     let (fill, stroke) = {
         let v = ui.visuals();
         (
-            v.code_bg_color,
+            v.code.bg_color,
             egui::Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color),
         )
     };
@@ -1479,7 +1479,7 @@ fn md_table(
     let stripe = tint(ui.visuals().hyperlink_color, 22);
     // 表頭用明顯較深的底色，和下面的斑馬紋分得出來（斑馬紋從第二列開始，表頭下面的第一列不上色）
     let header_fill = tint(ui.visuals().hyperlink_color, 70);
-    let code_bg = ui.visuals().code_bg_color;
+    let code_bg = ui.visuals().code.bg_color;
     egui::ScrollArea::horizontal()
         .id_salt(ui.scope_id().with(("md_table_scroll", depth, index)))
         .auto_shrink([false, true])
@@ -1518,7 +1518,7 @@ fn md_table(
                         let runs = paint_link_underlines(ui.painter(), top_left, &galley, ui.visuals().hyperlink_color, cell);
                         for (k, (rect, span)) in runs.into_iter().enumerate() {
                             if let Some(url) = &cell[span].link {
-                                let id = ui.id().with(("md_cell_link", depth, index, row_id, c, k));
+                                let id = ui.scope_id().with(("md_cell_link", depth, index, row_id, c, k));
                                 let response = ui.interact(rect, id, egui::Sense::click());
                                 handle_link(ui, response, url, base_dir);
                             }
@@ -1571,7 +1571,7 @@ pub enum LinkTarget {
 }
 
 fn anchor_click_id() -> egui::Id {
-    egui::Id::new("preview_anchor_click")
+    egui::Id::unique("preview_anchor_click")
 }
 
 /// 標題的錨點名稱（比照 GitHub）：轉小寫，空白變成 -，只留文字、數字、-、_。
@@ -1591,11 +1591,11 @@ fn heading_slug(text: &str) -> String {
 }
 
 fn content_top_id() -> egui::Id {
-    egui::Id::new("preview_md_content_top")
+    egui::Id::unique("preview_md_content_top")
 }
 
 fn heading_anchors_id() -> egui::Id {
-    egui::Id::new("preview_heading_anchors")
+    egui::Id::unique("preview_heading_anchors")
 }
 
 /// 這一幀畫出來的標題：（錨點名稱, 位置）。位置是畫面座標的 y，`show` 再換成從內容頂端算起的距離。
@@ -2010,7 +2010,7 @@ fn clip(s: &str) -> String {
 /// 程式碼區塊：灰底、等寬字。
 /// `lang` 是圍欄後面標的語言（```rust）；認得的話依編輯區的配色上色。
 fn code_block(ui: &mut egui::Ui, lang: &str, text: &str) {
-    let fill = ui.visuals().code_bg_color;
+    let fill = ui.visuals().code.bg_color;
     let language = fence_language(lang);
     egui::Frame::new()
         .fill(fill)

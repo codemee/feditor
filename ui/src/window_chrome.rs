@@ -31,7 +31,7 @@ pub const MAC_LEFT_WIDTH: f32 = 78.0;
 
 /// 記下目前是否全螢幕（原生查到的，egui 的全螢幕旗標在 macOS 的原生全螢幕不會更新）。回傳是否有變。
 pub fn set_fullscreen(ctx: &egui::Context, fs: bool) -> bool {
-    let id = egui::Id::new("mac_fullscreen");
+    let id = egui::Id::unique("mac_fullscreen");
     let old = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     ctx.data_mut(|d| d.insert_temp(id, fs));
     old != fs
@@ -45,7 +45,7 @@ pub const MAC_TOP_PAD: i8 = 1;
 pub fn left_inset(ctx: &egui::Context) -> f32 {
     if MAC
         && !ctx.data(|d| {
-            d.get_temp::<bool>(egui::Id::new("mac_fullscreen"))
+            d.get_temp::<bool>(egui::Id::unique("mac_fullscreen"))
                 .unwrap_or(false)
         })
     {
@@ -61,7 +61,7 @@ pub const MAC_BOTTOM_CORNER_INSET: i8 = 6;
 /// 目前狀態列左右要額外內縮的寬度。
 pub fn bottom_corner_inset(ctx: &egui::Context) -> i8 {
     let fullscreen = ctx.data(|d| {
-        d.get_temp::<bool>(egui::Id::new("mac_fullscreen"))
+        d.get_temp::<bool>(egui::Id::unique("mac_fullscreen"))
             .unwrap_or(false)
     });
     if MAC && !fullscreen {

@@ -554,7 +554,7 @@ impl App {
         let Some(preview::Rendered::Markdown(_, lines)) = preview.rendered() else {
             return None;
         };
-        let menu_id = egui::Id::new(("preview_menu", id));
+        let menu_id = egui::Id::unique(("preview_menu", id));
         let target_id = menu_id.with("target");
         let total_lines = self.doc.buffer.line_count();
         // 這一幀已經有別的選單開了（例如圖表、公式自己的右鍵功能表）就不要再開

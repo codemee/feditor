@@ -96,14 +96,14 @@ fn custom_submenu(ui: &mut egui::Ui, label: &str, enabled: bool, content: impl F
 /// 功能表裡的一個單行輸入欄。
 /// 「前面」輸入欄的 id：在同一個子選單裡，修改項目的 ✎ 要靠它把游標直接放進去。
 fn prefix_field_id(ui: &egui::Ui) -> egui::Id {
-    ui.id().with("custom_prefix_field")
+    ui.scope_id().with("custom_prefix_field")
 }
 
 fn field(text: &mut String, background: egui::Color32) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text)
         .desired_width(70.0)
         .background_color(background)
-        .vertical_align(egui::Align::Center)
+        .align(egui::Align2::LEFT_CENTER)
 }
 
 /// 前後文字輸入欄上按的按鈕（`\n`、`\t` 已換成真的字元）。

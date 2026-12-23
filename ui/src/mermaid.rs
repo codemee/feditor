@@ -823,7 +823,7 @@ mod tests {
         });
         assert!(svg_text(FLOW).unwrap().contains("<svg"));
         let image = clipboard_image(FLOW).unwrap();
-        assert!(image.size[0] > 1 && image.size[1] > 1);
+        assert!(image.size()[0] > 1 && image.size()[1] > 1);
         assert!(clipboard_image("沒轉過的圖").is_none());
         let plain = plain_text(FLOW).unwrap();
         for label in ["開始", "傳送", "結束"] {

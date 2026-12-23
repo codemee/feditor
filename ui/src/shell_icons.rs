@@ -310,19 +310,19 @@ mod tests {
         let cmd = system.join("System32").join("cmd.exe");
         let image = super::exe_icon(&cmd).expect("cmd.exe 有圖示");
         assert!(
-            image.size[0] >= 8 && image.size[1] >= 8 && image.size[0] <= 64,
+            image.size()[0] >= 8 && image.size()[1] >= 8 && image.size()[0] <= 64,
             "{:?}",
-            image.size
+            image.size()
         );
-        let visible = image.pixels.iter().filter(|p| p.a() > 0).count();
+        let visible = image.pixels().iter().filter(|p| p.a() > 0).count();
         assert!(
-            visible > image.pixels.len() / 10,
+            visible > image.pixels().len() / 10,
             "圖示不該是全透明的：{visible}/{}",
-            image.pixels.len()
+            image.pixels().len()
         );
         assert!(
             image
-                .pixels
+                .pixels()
                 .iter()
                 .any(|p| p.a() > 0 && (p.r() != p.g() || p.g() != p.b() || p.r() > 0)),
             "要有看得見的顏色"

@@ -9490,7 +9490,7 @@ mod tests {
                         .into_iter()
                         .enumerate()
                     {
-                        egui::Area::new(egui::Id::new(("floating_test", i)))
+                        egui::Area::new(egui::Id::unique(("floating_test", i)))
                             .order(order)
                             .fixed_pos(at + egui::vec2(i as f32 * 300.0, 0.0))
                             .show(ui.ctx(), |ui| {
