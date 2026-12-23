@@ -6,6 +6,7 @@
 
 ### Improved
 - Added a license: GPL-3.0-or-later.
+- The Markdown, math and diagram preview code moved to the shared [egui-kit](https://github.com/codemee/egui-kit); behavior and looks are unchanged.
 
 ## [0.31.0] - 2026-12-23
 

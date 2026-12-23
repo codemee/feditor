@@ -36,7 +36,7 @@ Checked right before the pixels go to the GPU: every pixel was correct (zero bad
 
 ## Fix
 
-`upload` in `ui/src/math.rs`:
+`upload` in `crates/markdown/src/math.rs` in `egui-kit`:
 
 ```mermaid
 flowchart TD

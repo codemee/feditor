@@ -6,6 +6,7 @@
 
 ### 改進
 - 加上授權條款：GPL-3.0-or-later。
+- Markdown、數學式與圖表預覽的程式碼移到共用的 [egui-kit](https://github.com/codemee/egui-kit)，操作與外觀不變。
 
 ## [0.31.0] - 2026-12-23
 

@@ -41,7 +41,7 @@ flowchart TD
 - `data-look="neo"` is removed from the SVG: the new Mermaid look draws gradient borders that vanish on the right in dark mode; without it the plain solid borders are used.
 - Work goes to one background thread (`mermaid`) that converts, parses and samples; the UI only collects results and builds textures. While resizing, only the newest size of a diagram is drawn.
 - Changing the editor font re-converts the diagrams.
-- Code is in `ui/src/mermaid.rs`; the merman and resvg dependencies make the binary bigger and the build slower.
+- Code is in `crates/markdown/src/mermaid.rs` in `egui-kit`; the merman and resvg dependencies make the binary bigger and the build slower.
 
 ## DOT (Graphviz) graphs
 
@@ -64,4 +64,4 @@ What it looks like (GitHub does not draw DOT and shows only the source above, so
 - Layout is done by the pure-Rust [layout-rs](https://github.com/nadavrot/layout), so **less syntax is supported than in Graphviz**: nodes, edges, `rankdir`, `shape`, `style`, `label` and colors work; advanced features such as `subgraph cluster` (group boxes) are not drawn. A syntax error shows the source and the reason.
 - The graph size **follows the preview font size** (original size at 14; it scales with Ctrl +/−; the range is about 0.57–3.4×); it shrinks if it does not fit the preview pane. Mermaid diagrams do the same, and likewise never grow wider than the pane.
 - Dark theme: lines and text become light; fill colors you set yourself (such as `lightblue`) are mixed half and half with the background so light text stays readable.
-- Code is in `ui/src/mermaid.rs` (`dot_to_svg`): DOT becomes SVG and then follows the same path as Mermaid (background thread, resvg, texture); the source text carries a marker (`DOT_PREFIX`) to tell the two kinds apart.
+- Code is in `crates/markdown/src/mermaid.rs` in `egui-kit` (`dot_to_svg`): DOT becomes SVG and then follows the same path as Mermaid (background thread, resvg, texture); the source text carries a marker (`DOT_PREFIX`) to tell the two kinds apart.

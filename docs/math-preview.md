@@ -84,5 +84,5 @@ LaTeX
 - 行內公式要和旁邊的字接成一行，所以除了圖還要知道**基線**在圖的哪裡；一整段文字的每個項目都用同一個行高，公式比一行高時整段的行高一起加高，字才不會錯開。
 - RaTeX 把 SVG 的寬高寫成 `pt`，resvg 讀進來會變成 4/3 倍，所以排版時先乘 0.75，畫出來才剛好是預覽字級。
 - 小公式排進一張共用的大貼圖（局部更新），四周留 1 像素透明邊。
-- **顯示卡的問題**：貼圖裡「整塊全透明」的小區塊，在部分顯示卡上會被讀成亂色，公式上就出現一塊一塊的色塊（縮放後才出現、位置每次不同）。完整的診斷過程見 [排錯紀錄：數學公式出現隨機色塊](troubleshooting-math-color-blocks.md)。繞法是把全透明的像素隔一格放 1/255 的不透明度，讓每個小區塊的內容不完全一樣，肉眼看不出來。程式在 `ui/src/math.rs` 的 `upload`。
-- 程式在 `ui/src/math.rs`；繪製在 `ui/src/preview_ui.rs`（`inline_math`、`display_math`）。相依套件 `ratex-*` 內嵌 KaTeX 字型，授權見 [第三方元件授權](../THIRD-PARTY-NOTICES.md)。
+- **顯示卡的問題**：貼圖裡「整塊全透明」的小區塊，在部分顯示卡上會被讀成亂色，公式上就出現一塊一塊的色塊（縮放後才出現、位置每次不同）。完整的診斷過程見 [排錯紀錄：數學公式出現隨機色塊](troubleshooting-math-color-blocks.md)。繞法是把全透明的像素隔一格放 1/255 的不透明度，讓每個小區塊的內容不完全一樣，肉眼看不出來。程式在 `egui-kit` 的 `crates/markdown/src/math.rs` 的 `upload`。
+- 程式在 `egui-kit` 的 `crates/markdown/src/math.rs`；繪製在同一個 crate 的 `render.rs`（`inline_math`、`display_math`）。相依套件 `ratex-*` 內嵌 KaTeX 字型，授權見 [第三方元件授權](../THIRD-PARTY-NOTICES.md)。

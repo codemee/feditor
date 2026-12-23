@@ -299,7 +299,7 @@ mod tests {
             }
         }
         // 共用模組（egui-kit）的介面字串，翻譯表放在這裡
-        for key in egui_kit_syntax::STRINGS.iter().chain(egui_kit_scheme::STRINGS) {
+        for key in egui_kit_syntax::STRINGS.iter().chain(egui_kit_scheme::STRINGS).chain(egui_kit_markdown::STRINGS) {
             found.entry((*key).to_owned()).or_insert_with(|| "egui-kit".to_owned());
         }
         found

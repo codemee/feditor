@@ -1385,6 +1385,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("DOT 圖畫不出來：{}", "Cannot draw this DOT graph: {}"),
     ("複製 Mermaid 原始碼", "Copy Mermaid source"),
     ("複製文字", "Copy text"),
+    ("複製這張圖（圖片、SVG）", "Copy this image (picture, SVG)"),
     ("正在繪圖…", "Drawing…"),
     ("數學式有誤：{}", "Cannot draw this formula: {}"),
     ("複製 LaTeX 原始碼", "Copy LaTeX source"),

@@ -41,7 +41,7 @@ flowchart TD
 - 拿掉 SVG 裡的 `data-look="neo"`：Mermaid 新外觀的框線是漸層，深色時右邊會消失；拿掉後用一般的實線框。
 - 工作交給一條背景執行緒（`mermaid`），轉 SVG、解析、取樣都在那裡；畫面只收結果、建貼圖。縮放時同一張圖只畫最新的大小。
 - 字型改變時（設定的編輯區字型）會重新轉換。
-- 程式在 `ui/src/mermaid.rs`；相依套件 merman、resvg 會讓執行檔變大、編譯變久。
+- 程式在 `egui-kit` 的 `crates/markdown/src/mermaid.rs`；相依套件 merman、resvg 會讓執行檔變大、編譯變久。
 
 ## DOT（Graphviz）圖
 
@@ -64,4 +64,4 @@ digraph G {
 - 用純 Rust 的 [layout-rs](https://github.com/nadavrot/layout) 排版，所以**支援的語法比 Graphviz 少**：常用的節點、邊、`rankdir`、`shape`、`style`、`label`、顏色都可以；`subgraph cluster`（群組框）等進階功能不會畫出來。語法錯誤時顯示原文與原因。
 - 圖的大小**跟著預覽字級**（字級 14 時是原始大小，Ctrl＋／－ 時圖一起縮放，範圍約 0.57～3.4 倍）；放不下預覽窗格時縮小。Mermaid 圖也一樣，且同樣不會放大到超過窗格寬度。
 - 深色主題：線與字改成淺色；你自己指定的淺色填色（例如 `lightblue`）會和背景色各取一半混合變暗，淺色字才看得清楚。
-- 程式在 `ui/src/mermaid.rs`（`dot_to_svg`）：DOT 轉成 SVG 之後，走和 Mermaid 同一條路（背景執行緒、resvg、貼圖）；圖的來源文字前面帶一個記號（`DOT_PREFIX`）來區分兩種圖。
+- 程式在 `egui-kit` 的 `crates/markdown/src/mermaid.rs`（`dot_to_svg`）：DOT 轉成 SVG 之後，走和 Mermaid 同一條路（背景執行緒、resvg、貼圖）；圖的來源文字前面帶一個記號（`DOT_PREFIX`）來區分兩種圖。

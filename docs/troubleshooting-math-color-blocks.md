@@ -36,7 +36,7 @@
 
 ## 解法
 
-在 `ui/src/math.rs` 的 `upload`：
+在 `egui-kit` 的 `crates/markdown/src/math.rs` 的 `upload`：
 
 ```mermaid
 flowchart TD

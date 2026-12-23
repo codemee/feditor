@@ -1095,9 +1095,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui-kit-markdown"
+version = "0.2.0"
+source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.0#6e61a2de1615251b18dd69f229eeafd346a67fcf"
+dependencies = [
+ "egui",
+ "egui-kit-scheme",
+ "egui-kit-syntax",
+ "egui-kit-tr",
+ "image",
+ "layout-rs",
+ "merman",
+ "merman-export",
+ "pulldown-cmark",
+ "ratex-layout",
+ "ratex-parser",
+ "ratex-svg",
+ "ratex-types",
+ "resvg 0.45.1",
+ "rfd",
+ "serde_json",
+]
+
+[[package]]
 name = "egui-kit-scheme"
-version = "0.1.0"
-source = "git+https://github.com/codemee/egui-kit.git?tag=v0.1.0#3a36815c167ada618de83a239e66336dac78be7c"
+version = "0.2.0"
+source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.0#6e61a2de1615251b18dd69f229eeafd346a67fcf"
 dependencies = [
  "egui",
  "egui-kit-tr",
@@ -1105,16 +1128,16 @@ dependencies = [
 
 [[package]]
 name = "egui-kit-syntax"
-version = "0.1.0"
-source = "git+https://github.com/codemee/egui-kit.git?tag=v0.1.0#3a36815c167ada618de83a239e66336dac78be7c"
+version = "0.2.0"
+source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.0#6e61a2de1615251b18dd69f229eeafd346a67fcf"
 dependencies = [
  "egui-kit-tr",
 ]
 
 [[package]]
 name = "egui-kit-tr"
-version = "0.1.0"
-source = "git+https://github.com/codemee/egui-kit.git?tag=v0.1.0#3a36815c167ada618de83a239e66336dac78be7c"
+version = "0.2.0"
+source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.0#6e61a2de1615251b18dd69f229eeafd346a67fcf"
 
 [[package]]
 name = "egui-wgpu"
@@ -1422,6 +1445,7 @@ dependencies = [
  "alacritty_terminal",
  "csv",
  "eframe",
+ "egui-kit-markdown",
  "egui-kit-scheme",
  "egui-kit-syntax",
  "egui-kit-tr",
@@ -1434,22 +1458,13 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac",
  "image",
- "layout-rs",
  "libc",
- "merman",
- "merman-export",
  "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "polling",
- "pulldown-cmark",
- "ratex-layout",
- "ratex-parser",
- "ratex-svg",
- "ratex-types",
  "raw-window-handle",
- "resvg 0.45.1",
  "rfd",
  "serde_json",
  "serde_yaml",
@@ -1469,6 +1484,7 @@ name = "feditor-core"
 version = "0.31.0"
 dependencies = [
  "chardetng",
+ "egui-kit-markdown",
  "egui-kit-scheme",
  "egui-kit-syntax",
  "encoding_rs",

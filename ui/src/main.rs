@@ -41,8 +41,6 @@ mod mac_titlebar;
 mod macos_open;
 mod macro_lib;
 mod macros;
-mod math;
-mod mermaid;
 mod modal;
 mod pane_ops;
 mod panes;
@@ -1001,7 +999,7 @@ fn option_toggle(ui: &mut egui::Ui, icon: Icon, tip: &str, value: &mut bool) -> 
 /// 套用字型設定：編輯區用指定的等寬字型（`None` 表示系統預設）。
 fn install_fonts(ctx: &egui::Context, settings: &settings::Settings) {
     // 預覽裡的 Mermaid 圖也用同一個字型（量文字寬度和畫字都要一致）
-    mermaid::set_font_family(settings.font_family.as_deref());
+    egui_kit_markdown::set_font_family(settings.font_family.as_deref());
     ctx.set_fonts(fonts::build_fonts_with(
         settings.font_family.as_deref(),
         settings.terminal_font_family.as_deref(),
@@ -13714,6 +13712,20 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
 fn main() -> eframe::Result {
     // 共用模組的介面字串也走 FEditor 的翻譯表
     egui_kit_tr::set_translator(feditor_core::i18n::t);
+    egui_kit_markdown::set_host(egui_kit_markdown::Host {
+        syntax_colors: theme::syntax_colors,
+        button: |ui, button, tip| {
+            let icon = match button {
+                egui_kit_markdown::Button::Copy => icons::Icon::Copy,
+                egui_kit_markdown::Button::Save => icons::Icon::Download,
+            };
+            icons::small_button(ui, icon, tip, true)
+        },
+        load_font: |name| fonts::load_family(name).map(|font| font.bytes),
+        default_font_name: fonts::default_monospace_name,
+        cjk_font: fonts::cjk_font_bytes,
+        can_read: |_| true,
+    });
     // 管理員終端機的 helper：由 FEditor 用 UAC 啟動，不開視窗，也不走一般的命令列解析
     #[cfg(windows)]
     if std::env::args_os()
