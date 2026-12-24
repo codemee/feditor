@@ -9,6 +9,7 @@
 
 ### Fixed
 - Windows: opening the LAN messaging settings no longer flashes a console window while running `tailscale`.
+- Windows: closing an administrator terminal while it is printing a lot of output no longer leaves a stuck background thread behind.
 
 ## [0.32.0] - 2026-12-23
 

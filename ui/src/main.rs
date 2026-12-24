@@ -1464,6 +1464,8 @@ struct App {
     default_terminal: bool,
     /// 設成或取消系統的預設終端機（測試時換成不碰系統的替身）。
     default_terminal_backend: fn(bool) -> Result<(), String>,
+    /// 開始或停止等系統交程式過來（測試時換成不碰系統的替身）。
+    handoff_backend: fn(&mut Self, &egui::Context) -> Result<(), String>,
     /// 等系統把主控台程式交過來（是預設終端機時才有）。
     #[cfg(windows)]
     handoffs: Option<handoff::Listening>,
@@ -1592,6 +1594,7 @@ impl App {
             lan_pair_rx: pair_channel.1,
             default_terminal: false,
             default_terminal_backend: default_terminal::apply,
+            handoff_backend: Self::sync_handoffs_with_system,
             #[cfg(windows)]
             handoffs: None,
             #[cfg(target_os = "macos")]
@@ -2842,18 +2845,48 @@ impl App {
     }
 
     /// 是系統的預設終端機時開始等系統交程式過來，不是就停掉（只有 Windows 需要）。
-    #[cfg_attr(not(windows), allow(unused_variables))]
-    fn sync_handoffs(&mut self, ctx: &egui::Context) {
-        #[cfg(windows)]
+    fn sync_handoffs(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        (self.handoff_backend)(self, ctx)
+    }
+
+    #[cfg(windows)]
+    fn sync_handoffs_with_system(&mut self, ctx: &egui::Context) -> Result<(), String> {
         if !self.default_terminal {
+            self.adopt_waiting_programs(ctx); // 已經收下的不能丟掉，不然那個程式會被關掉
             self.handoffs = None;
         } else if self.handoffs.is_none() {
             let ctx = ctx.clone();
-            match handoff::Listening::start(move || ctx.request_repaint()) {
-                Ok(listening) => self.handoffs = Some(listening),
-                Err(e) => self.push(LogKind::Warn, e),
-            }
+            self.handoffs = Some(handoff::Listening::start(move || ctx.request_repaint())?);
         }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn sync_handoffs_with_system(&mut self, _: &egui::Context) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 把系統交過來、還沒處理的程式各開一個分頁；有沒有收到。
+    #[cfg(windows)]
+    fn adopt_waiting_programs(&mut self, ctx: &egui::Context) -> bool {
+        let mut any = false;
+        while let Some(handoff) = self.handoffs.as_ref().and_then(handoff::Listening::take) {
+            self.adopt_program(ctx, handoff);
+            any = true;
+        }
+        any
+    }
+
+    /// 設成系統的預設終端機，或還原。登記成功但沒辦法接收程式時要取消登記，
+    /// 不然之後每個主控台程式都得等 FEditor 接手失敗，才退回系統自己的視窗。
+    fn set_default_terminal(&mut self, on: bool, ctx: &egui::Context) -> Result<(), String> {
+        (self.default_terminal_backend)(on)?;
+        self.default_terminal = on;
+        self.sync_handoffs(ctx).inspect_err(|_| {
+            if on && (self.default_terminal_backend)(false).is_ok() {
+                self.default_terminal = false;
+            }
+        })
     }
 
     /// 在 Finder 雙按了可以執行的檔案（FEditor 是預設終端機時）：問要執行還是編輯，一次問一個。
@@ -4144,14 +4177,10 @@ impl App {
                 }
             }
             Action::SetDefaultTerminal(on) => {
-                if on != self.default_terminal {
-                    match (self.default_terminal_backend)(on) {
-                        Ok(()) => {
-                            self.default_terminal = on;
-                            self.sync_handoffs(ctx);
-                        }
-                        Err(e) => self.show_notice(t("沒有設定成功"), e),
-                    }
+                if on != self.default_terminal
+                    && let Err(e) = self.set_default_terminal(on, ctx)
+                {
+                    self.show_notice(t("沒有設定成功"), e);
                 }
             }
             Action::SetFileAssoc(on) => {
@@ -8476,20 +8505,11 @@ impl eframe::App for App {
         {
             let mut paths = macos_open::take();
             if !paths.is_empty() {
-                if self.default_terminal {
-                    paths.retain(|path| {
-                        let real = |p: &std::path::Path| p.canonicalize().ok();
-                        if let Some(i) = self.cli_paths.iter().position(|c| real(c) == real(path)) {
-                            self.cli_paths.remove(i);
-                            return true;
-                        }
-                        let run = default_terminal::runs_in_terminal(path);
-                        if run {
-                            self.pending_runs.push_back(path.clone());
-                        }
-                        !run
-                    });
-                }
+                self.pending_runs.extend(default_terminal::take_runnable(
+                    &mut paths,
+                    &mut self.cli_paths,
+                    self.default_terminal,
+                ));
                 // 命令列的 `檔案:行:欄` 也會被 macOS 當成「要開啟的檔案」再送一次：一樣拆開
                 for t in paths.iter().map(|p| cli::parse_target(p)) {
                     self.startup_paths.push(t.path.clone());
@@ -8505,16 +8525,9 @@ impl eframe::App for App {
         self.ask_next_run();
         // Windows：系統交給預設終端機的主控台程式，各開一個分頁，並把視窗叫到前面（使用者剛啟動了它）
         #[cfg(windows)]
-        {
-            let mut any = false;
-            while let Some(handoff) = self.handoffs.as_ref().and_then(handoff::Listening::take) {
-                self.adopt_program(&ctx, handoff);
-                any = true;
-            }
-            if any {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            }
+        if self.adopt_waiting_programs(&ctx) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         // 別的 FEditor 轉交來的路徑：加進待開清單，並把視窗叫到前面
         let mut sends = Vec::new();
@@ -10958,14 +10971,32 @@ mod tests {
         let message = &app.modal.as_ref().expect("要說明原因").spec.message;
         assert!(message.contains("系統說不行"), "{message}");
         app.modal = None;
-        #[cfg(not(windows))] // Windows 上成功會真的向系統登記 COM 類別
-        {
-            app.default_terminal_backend = |_| Ok(());
-            app.handle(Action::SetDefaultTerminal(true), &ctx);
-            assert!(app.default_terminal && app.modal.is_none());
-            app.handle(Action::SetDefaultTerminal(false), &ctx);
-            assert!(!app.default_terminal);
-        }
+        app.default_terminal_backend = |_| Ok(());
+        app.handoff_backend = |_, _| Ok(());
+        app.handle(Action::SetDefaultTerminal(true), &ctx);
+        assert!(app.default_terminal && app.modal.is_none());
+        app.handle(Action::SetDefaultTerminal(false), &ctx);
+        assert!(!app.default_terminal);
+    }
+
+    #[test]
+    fn the_default_terminal_is_undone_when_programs_cannot_be_received() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        static REGISTERED: AtomicBool = AtomicBool::new(false);
+        let mut app = App::new(None, Settings::default());
+        app.default_terminal_backend = |on| {
+            REGISTERED.store(on, SeqCst);
+            Ok(())
+        };
+        app.handoff_backend = |app, _| {
+            assert!(REGISTERED.load(SeqCst) && app.default_terminal);
+            Err("接不了".to_owned())
+        };
+        app.handle(Action::SetDefaultTerminal(true), &egui::Context::default());
+        assert!(!REGISTERED.load(SeqCst), "登記要取消");
+        assert!(!app.default_terminal);
+        let message = &app.modal.as_ref().expect("要說明原因").spec.message;
+        assert!(message.contains("接不了"), "{message}");
     }
 
     #[test]
@@ -14222,7 +14253,9 @@ fn main() -> eframe::Result {
             if let Err(e) = default_terminal::refresh() {
                 app.push(LogKind::Warn, e);
             }
-            app.sync_handoffs(&cc.egui_ctx);
+            if let Err(e) = app.sync_handoffs(&cc.egui_ctx) {
+                app.push(LogKind::Warn, e);
+            }
             app.os_recent_enabled = true;
             app.sync_recent_os();
             for m in syntax_msgs {

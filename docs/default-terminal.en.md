@@ -33,7 +33,9 @@ sequenceDiagram
 
 The program is already running at that point; FEditor only takes over its screen. Closing the tab closes the `signal` pipe, and OpenConsole ends the program just as if its console window had been closed.
 
-If any step fails (FEditor was deleted, Windows Terminal was removed, the versions do not match), `conhost.exe` falls back to its own classic console window, so programs still start.
+If any step fails (FEditor was deleted, Windows Terminal was removed, the versions do not match), `conhost.exe` falls back to its own classic console window, so programs still start. Once FEditor has accepted a program there is no falling back: closing the tab or FEditor ends the program too.
+
+If writing the registry fails partway when you turn the switch on, or it succeeds but FEditor cannot start receiving programs, the previous setting is put back and the reason is shown.
 
 ### 1.2 Registry values written (all for the current user)
 
@@ -70,7 +72,7 @@ macOS has no "default terminal" setting. What can be set is which app is respons
 | `com.apple.terminal.shell-script` | `.command`, `.tool` |
 | `public.unix-executable` | Files with no extension and execute permission |
 
-The previous handlers are kept in `default-terminal-backup.txt` in the settings folder and restored when you turn it off.
+The previous handlers are kept in `default-terminal-backup.txt` in the settings folder and restored when you turn it off (without a record, the system's Terminal is used). If setting one of the two types fails, the other is put back as well.
 
 **Why it asks before running**: a double-click and "Open With → FEditor" in Finder send exactly the same event, and FEditor is an editor first; someone who wants to read a file must not end up running it. `feditor file` on the command line always means edit.
 
