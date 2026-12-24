@@ -1,0 +1,77 @@
+# 系統的預設終端機：設計與實作
+
+[English](default-terminal.en.md)
+
+設定面板「介面」的「系統終端機 → 設為系統的預設終端機」讓從 FEditor 以外啟動的終端機程式在 FEditor 的分頁裡執行。怎麼用見 [README](../README.md)，這裡說明做法與限制。支援 Windows（x64）與 macOS。
+
+| 檔案 | 內容 |
+|---|---|
+| `ui/src/default_terminal.rs` | 向系統登記、還原、查詢（Windows 的登錄檔、macOS 的 Launch Services） |
+| `ui/src/handoff.rs` | Windows：接收系統交過來的程式（COM 伺服器） |
+| `ui/src/remote_pty.rs` 的 `RemotePty::from_handoff` | Windows：把收到的管道包成終端機用的偽終端機 |
+| `ui/src/terminal_pane.rs` 的 `adopt_program`、`run_file_in_terminal` | 開成分頁 |
+
+**有沒有開著以系統的登記為準**，不記在 `settings.conf`：使用者之後在系統設定改用別的終端機，FEditor 下次啟動不會搶回來。
+
+## 1. Windows
+
+### 1.1 流程
+
+程式需要主控台時，系統的 `conhost.exe` 先查 `HKCU\Console\%%Startup`，再一路把工作交出去：
+
+```mermaid
+sequenceDiagram
+    participant C as conhost.exe（系統）
+    participant O as OpenConsole.exe（Windows Terminal 附的）
+    participant F as FEditor
+    C->>O: IConsoleHandoff（DelegationConsole 登記的類別）
+    O->>F: ITerminalHandoff3（DelegationTerminal 登記的類別）
+    F-->>O: 兩條管道的另一頭（輸入、輸出）
+    F->>O: signal 管道：看得見、視窗大小
+    O->>F: 程式的輸出（VT 序列）
+```
+
+程式這時已經在執行，FEditor 只是把畫面接過來。關掉分頁時 `signal` 管道跟著關閉，OpenConsole 就會像關掉主控台視窗那樣結束裡面的程式。
+
+任何一步失敗（FEditor 被刪了、Windows Terminal 移除了、版本不合），`conhost.exe` 都會退回自己開傳統的主控台視窗，不會讓程式打不開。
+
+### 1.2 寫了哪些登錄值（都在目前使用者底下）
+
+| 位置（`HKCU`） | 內容 |
+|---|---|
+| `Software\Classes\CLSID\{D1935937-…}\LocalServer32` | FEditor 沒在執行時，COM 用這一行啟動它（`--default-terminal-host`）。每次啟動更新成目前的位置 |
+| `Console\%%Startup` 的 `DelegationTerminal` | FEditor 的類別 |
+| `Console\%%Startup` 的 `DelegationConsole` | Windows Terminal 的 OpenConsole 類別 |
+| `Software\FEditorDefaultTerminal` | 原本的兩個值，取消時還原後刪掉 |
+
+### 1.3 為什麼需要 Windows Terminal
+
+- FEditor 已經內嵌 `OpenConsole.exe`（見[實作細節](internals.md)的「隨附 ConPTY」），但它登記用的類別編號和 Windows Terminal 正式版相同，自己再登記一次會和使用者的 Windows Terminal 互相干擾。
+- 跨程序傳遞控制代碼還需要介面轉接元件 `OpenConsoleProxy.dll`，NuGet 的 ConPTY 套件沒有附。
+
+這兩樣 Windows Terminal 都會登記，Windows 11 又內建它，所以直接沿用。設定時會檢查有沒有，以及是不是支援 `ITerminalHandoff3` 的版本。
+
+### 1.4 限制
+
+| 限制 | 原因 |
+|---|---|
+| 以系統管理員身分執行的程式仍用原本的主控台視窗 | 提升權限的程序不採用使用者自己登記的 COM 類別 |
+| Windows「設定」的預設終端機清單不列出 FEditor | 那份清單只收套件（MSIX）格式的程式 |
+| 沒有 `FEDITOR_TERMINAL` 等環境變數、不知道目前資料夾 | 程式不是 FEditor 啟動的。shell 自己回報資料夾時仍然會顯示 |
+| 不記進工作階段 | 重開 FEditor 時不該自己把那個程式再執行一次 |
+| 不是 shell 的程式（例如 `python.exe`），關分頁會先確認 | 程式本身就是「正在執行的程式」 |
+
+## 2. macOS
+
+macOS 沒有「預設終端機」這個設定。能設定的是「執行這個檔案」由哪個 App 負責：用 Launch Services 把下面兩種類型的 **Shell 角色**設成 FEditor，和「編輯」的角色分開，所以不影響其他檔案。
+
+| 類型 | 檔案 |
+|---|---|
+| `com.apple.terminal.shell-script` | `.command`、`.tool` |
+| `public.unix-executable` | 沒有副檔名、有執行權限的檔案 |
+
+原本的處理程式記在設定資料夾的 `default-terminal-backup.txt`，取消時還原。
+
+**為什麼執行前要問**：Finder 的「雙按」和「打開方式 → FEditor」送來的事件完全一樣，而 FEditor 本來是編輯器，想看內容的人不該因此把程式跑起來。命令列的 `feditor 檔案` 一律是編輯。
+
+指名要開「終端機」App 的程式（`open -a Terminal`）不受影響；`ssh://` 網址目前也不接手。

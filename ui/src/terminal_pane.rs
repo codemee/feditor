@@ -110,6 +110,9 @@ pub struct TerminalPane {
     /// 正在向使用者要系統管理員權限（UAC）、等 helper 連上；有結果（成功或失敗）之後就是 `None`。
     /// 一併記下送出要求時的大小：helper 是照這個大小開的，所以終端機也要先用它，之後的調整照常傳過去。
     elevation: Option<(crate::elevate::Request, GridSize, (u16, u16))>,
+    /// 系統交過來的程式（FEditor 是預設終端機時）：不是我們開的，所以不記進工作階段，免得下次啟動又執行一次。
+    /// 內容是程式的名稱（`python`），程式沒有設標題時顯示在分頁上。
+    adopted: Option<String>,
 }
 
 /// 管理員終端機的強調色（分頁、框線）：要醒目到不可能沒注意到，所以用橘紅，和一般的選取色分開。
@@ -387,7 +390,30 @@ impl TerminalPane {
             resumed_agent: None,
             elevated: false,
             elevation: None,
+            adopted: None,
         }
+    }
+
+    /// 接手一個已經在執行的程式 `program`（見 [`Terminal::adopt`]）。
+    #[cfg(windows)]
+    fn adopt(number: usize, term: Terminal, program: Option<std::path::PathBuf>) -> Self {
+        let shell = program
+            .as_ref()
+            .map(|p| format!("\"{}\"", p.display()))
+            .unwrap_or_default();
+        let mut pane = Self::new(None, number, shell);
+        pane.term = Some(term);
+        pane.adopted = Some(
+            program
+                .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                .unwrap_or_default(),
+        );
+        pane
+    }
+
+    /// 重開 FEditor 時不該把它開回來：管理員終端機，以及系統交過來的程式。
+    pub fn skip_session(&self) -> bool {
+        self.elevated || self.adopted.is_some()
     }
 
     /// 這個終端機要以系統管理員身分執行 shell（第一次畫面開 shell 的時候會彈出 UAC）。
@@ -476,7 +502,8 @@ impl TerminalPane {
             .term
             .as_ref()
             .and_then(Terminal::program_title)
-            .or_else(|| self.cwd().map(|dir| folder_label(&dir)));
+            .or_else(|| self.cwd().map(|dir| folder_label(&dir)))
+            .or_else(|| self.adopted.clone().filter(|name| !name.is_empty()));
         match detail {
             Some(detail) => format!("{name} · {detail}"),
             None => name,
@@ -531,10 +558,16 @@ impl TerminalPane {
     }
 
     /// shell 底下有沒有正在執行的程式（shell 本身不算）。
+    /// 系統交過來的如果不是 shell（例如雙按 `python.exe`），程式本身就是「正在執行的程式」。
     pub fn has_running_program(&self) -> bool {
-        self.term
-            .as_ref()
-            .is_some_and(Terminal::has_running_program)
+        self.term.as_ref().is_some_and(|term| {
+            let itself = !term.exited()
+                && self
+                    .adopted
+                    .as_ref()
+                    .is_some_and(|name| !terminal::is_shell(name));
+            itself || term.has_running_program()
+        })
     }
 
     /// 下一個畫面把鍵盤焦點給這個終端機。
@@ -947,14 +980,8 @@ impl App {
         let _ = self.open_terminal_as(shell, None, None, cfg!(windows));
     }
 
-    /// [`App::open_terminal`]，另外指定 shell 要不要以系統管理員身分執行（第一次畫面開 shell 時才彈出 UAC）。
-    fn open_terminal_as(
-        &mut self,
-        shell: Option<String>,
-        dir_override: Option<std::path::PathBuf>,
-        name: Option<&str>,
-        elevated: bool,
-    ) -> Result<u64, String> {
+    /// 新終端機要從哪個窗格往下分割：優先目前的窗格，太小就挑其他最大的；都放不下是 `None`。
+    fn terminal_split_target(&self) -> Option<PaneId> {
         let rect_of = |app: &App, id: PaneId| {
             app.pane_rects
                 .iter()
@@ -976,13 +1003,13 @@ impl App {
         let mut candidates = vec![focus];
         candidates.extend(others);
         // 還沒畫過（沒有範圍資料）時照樣允許，之後畫面會依最小窗格大小調整
-        let target = candidates.into_iter().find(|id| {
+        candidates.into_iter().find(|id| {
             rect_of(self, *id).is_none_or(|r| crate::panes::can_split(r, PaneSide::Bottom))
-        });
-        let Some(target) = target else {
-            self.push(LogKind::Warn, t("窗格太小，放不下終端機"));
-            return Err(t("窗格太小，放不下終端機").to_owned());
-        };
+        })
+    }
+
+    /// 新終端機的編號：目前沒人用的最小正整數。
+    fn free_terminal_number(&self) -> usize {
         let mut numbers = Vec::new();
         for id in self.layout.root.leaves() {
             let live = (id == self.layout.focus).then_some(&self.doc);
@@ -990,6 +1017,94 @@ impl App {
                 numbers.extend(set.terminal_numbers(live));
             }
         }
+        lowest_free_number(numbers)
+    }
+
+    /// 系統把一個主控台程式交給預設終端機：開成終端機分頁。已經有終端機的窗格就加在那裡，
+    /// 不像「新增終端機」每次都分割，因為一次可能來好幾個；窗格放不下時加在目前的窗格，不能把程式丟掉。
+    #[cfg(windows)]
+    pub(crate) fn adopt_program(&mut self, ctx: &egui::Context, handoff: crate::handoff::Handoff) {
+        let program = handoff.program();
+        // 還不知道窗格多大：先用一般主控台的大小，第一次畫的時候就會調整
+        let size = GridSize {
+            cols: 120,
+            lines: 30,
+        };
+        let number = self.free_terminal_number();
+        match Terminal::adopt(ctx, size, (8, 16), handoff) {
+            Ok(term) => self.add_terminal_tab(TerminalPane::adopt(number, term, program)),
+            Err(e) => self.push(LogKind::Error, tf!("無法開啟 shell：{e}", e = e)),
+        }
+    }
+
+    /// 顯示一個已經開好的終端機並把焦點給它（放在哪裡見 [`App::adopt_program`]）。
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    fn add_terminal_tab(&mut self, pane: TerminalPane) {
+        let doc = Document::from_terminal(pane);
+        let has_terminal = |id: &PaneId| {
+            let live = (*id == self.layout.focus).then_some(&self.doc);
+            self.set_ref(*id)
+                .is_some_and(|set| !set.terminal_tabs(live).is_empty())
+        };
+        let mut panes = vec![self.layout.focus];
+        panes.extend(self.layout.root.leaves());
+        panes.retain(|id| !self.is_preview(*id));
+        let existing = panes.iter().copied().find(has_terminal);
+        let split = existing.is_none().then(|| self.terminal_split_target()).flatten();
+        if let Some(target) = split {
+            self.open_tab_in_new_pane(
+                target,
+                PaneSide::Bottom,
+                Tab {
+                    doc,
+                    editor: EditorState::default(),
+                },
+            );
+            return;
+        }
+        if let Some(id) = existing.or(panes.first().copied()) {
+            self.focus_pane(id);
+        }
+        self.tabs.push(&mut self.doc, &mut self.editor, doc);
+        self.tab_changed();
+    }
+
+    /// 執行一個檔案（macOS：FEditor 是預設終端機時，在 Finder 雙按 `.command` 或執行檔）：開新終端機，
+    /// 從家目錄執行它，和系統的終端機一樣。
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    pub(crate) fn run_file_in_terminal(&mut self, path: &std::path::Path) {
+        let shell = self.settings.terminal_shell.clone();
+        let line = terminal::shell_kind(&shell).command_line(
+            &path.to_string_lossy(),
+            &[],
+            None,
+            false,
+            "",
+        );
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        if let Ok(uid) = self.open_terminal(Some(shell), home, None)
+            && let Some(terminal) = self
+                .all_terminals_mut()
+                .into_iter()
+                .find(|t| t.uid() == uid)
+        {
+            terminal.queue_input(&format!("{line}\r"));
+        }
+    }
+
+    /// [`App::open_terminal`]，另外指定 shell 要不要以系統管理員身分執行（第一次畫面開 shell 時才彈出 UAC）。
+    fn open_terminal_as(
+        &mut self,
+        shell: Option<String>,
+        dir_override: Option<std::path::PathBuf>,
+        name: Option<&str>,
+        elevated: bool,
+    ) -> Result<u64, String> {
+        let Some(target) = self.terminal_split_target() else {
+            self.push(LogKind::Warn, t("窗格太小，放不下終端機"));
+            return Err(t("窗格太小，放不下終端機").to_owned());
+        };
+        let number = self.free_terminal_number();
         // 輸入焦點在終端機（有焦點的窗格正顯示終端機）時，新的終端機沿用它目前的資料夾；否則用目前檔案所在的資料夾
         let dir = self
             .doc
@@ -1007,7 +1122,7 @@ impl App {
         let dir = dir_override
             .or(dir)
             .or_else(|| std::env::current_dir().ok());
-        let mut doc = Document::new_terminal(lowest_free_number(numbers), dir, shell);
+        let mut doc = Document::new_terminal(number, dir, shell);
         let uid = doc.terminal.as_deref_mut().map_or(0, |t| {
             if let Some(name) = name {
                 t.set_custom_name(name);
@@ -3859,6 +3974,22 @@ mod tests {
         ]);
         assert_eq!(list, "#3\t終端機 2\t\n#9\t伺服器\t/a/b");
         assert_eq!(format_terminal_list(Vec::new()), "", "沒有終端機：空的");
+    }
+
+    #[test]
+    fn programs_handed_over_by_the_system_share_one_pane_and_are_not_reopened_next_time() {
+        let mut app = App::new(None, crate::settings::Settings::default());
+        for name in ["python", "cmd"] {
+            let mut pane = TerminalPane::new(None, app.free_terminal_number(), String::new());
+            pane.adopted = Some(name.to_owned());
+            app.add_terminal_tab(pane);
+        }
+        assert_eq!(app.layout.root.leaves().len(), 2, "只分割一次，第二個加在同一個窗格");
+        assert_eq!(app.pane_tab_count(app.layout.focus), 2);
+        let active = app.doc.terminal.as_ref().unwrap();
+        assert!(active.title().ends_with("2 · cmd"), "{}", active.title());
+        let live = Some((&app.doc, &app.editor));
+        assert!(app.tabs.session_records(live).is_empty(), "重開時不能再執行一次");
     }
 
     #[test]

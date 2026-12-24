@@ -1,4 +1,5 @@
 //! 管理員終端機的畫面端（Windows 專用）：讓 `alacritty_terminal` 的事件迴圈把 helper 當成一個偽終端機來用。
+//! 系統交給預設終端機的主控台程式（見 `handoff.rs`）也用同一套，只是另一頭是管道而不是 socket。
 //!
 //! 事件迴圈只認 [`EventedPty`]。系統內建的實作（開 ConPTY、讀寫匿名管道）把「在另一條執行緒上讀寫，
 //! 有資料時通知事件迴圈」的部分藏在私有模組裡，沒辦法借來接別的資料來源，所以這裡照同樣的做法自己做一份：
@@ -12,6 +13,7 @@
 //! 讀取端「現在沒有資料」要回傳 0 個位元組（不是錯誤），有新資料時再通知一次。
 
 use crate::elevated_proto::{self as proto, Message, Size, Spawn};
+use crate::handoff::Handoff;
 use feditor_core::i18n::t;
 use alacritty_terminal::event::{OnResize, WindowSize};
 use alacritty_terminal::tty::{
@@ -21,6 +23,7 @@ use polling::os::iocp::{CompletionPacket, PollerIocpExt};
 use polling::{Event, PollMode, Poller};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,9 +51,32 @@ struct Shared {
     interest: Mutex<Option<Interest>>,
     /// shell 已經結束（登記得比結束晚時，要補發通知）。
     exited: AtomicBool,
+    /// 終端機已經關掉、不會再有人讀佇列：讀取執行緒不要再等，之後的輸出直接丟掉。
+    closed: AtomicBool,
 }
 
 impl Shared {
+    /// 把讀到的輸出放進佇列並叫醒事件迴圈；佇列太滿就等事件迴圈讀走一些（這段時間不再收，另一頭的寫入就會自然變慢）。
+    fn push_output(&self, bytes: &[u8]) {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        while queue.len() >= MAX_QUEUED && !self.closed.load(Ordering::SeqCst) {
+            queue = self.drained.wait(queue).unwrap_or_else(|e| e.into_inner());
+        }
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        queue.extend(bytes);
+        drop(queue);
+        self.wake(PTY_READ_WRITE_TOKEN);
+    }
+
+    /// shell 結束了：記下來並通知事件迴圈（它收到之後會再把剩下的輸出讀完）。
+    fn finish(&self, tx: &mpsc::Sender<ChildEvent>, status: Option<ExitStatus>) {
+        tx.send(ChildEvent::Exited(status)).ok();
+        self.exited.store(true, Ordering::SeqCst);
+        self.wake(PTY_CHILD_EVENT_TOKEN);
+    }
+
     /// 叫醒事件迴圈：用登記時給的事件，但把代號換成 `key`。
     fn wake(&self, key: usize) {
         let guard = self.interest.lock().unwrap_or_else(|e| e.into_inner());
@@ -165,29 +191,13 @@ impl RemotePty {
             std::thread::spawn(move || {
                 let exit = loop {
                     match proto::read_message(&mut stream) {
-                        Ok(Some(Message::Output(bytes))) => {
-                            let mut queue = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-                            // 佇列太滿就等事件迴圈讀走一些（不從 socket 收，helper 那邊的寫入就會自然變慢）
-                            while queue.len() >= MAX_QUEUED {
-                                queue = shared
-                                    .drained
-                                    .wait(queue)
-                                    .unwrap_or_else(|e| e.into_inner());
-                            }
-                            queue.extend(bytes);
-                            drop(queue);
-                            shared.wake(PTY_READ_WRITE_TOKEN);
-                        }
+                        Ok(Some(Message::Output(bytes))) => shared.push_output(&bytes),
                         Ok(Some(Message::Exited(code))) => break code,
                         Ok(Some(_)) => {} // 這時候不該收到的類型：忽略
                         Ok(None) | Err(_) => break None, // 連線斷了：helper 已經不在，當成 shell 結束
                     }
                 };
-                // 先把剩下的輸出讀完（事件迴圈收到「結束」之後會再讀一次），再通知結束
-                let status = exit.map(ExitStatus::from_raw);
-                child_tx.send(ChildEvent::Exited(status)).ok();
-                shared.exited.store(true, Ordering::SeqCst);
-                shared.wake(PTY_CHILD_EVENT_TOKEN);
+                shared.finish(&child_tx, exit.map(ExitStatus::from_raw));
             });
         }
 
@@ -215,6 +225,97 @@ impl RemotePty {
             },
             pid,
         ))
+    }
+
+    /// 接上系統交過來的主控台程式（見 [`crate::handoff`]），畫面大小先設成 `size`。
+    pub fn from_handoff(handoff: Handoff, size: Size) -> Self {
+        let Handoff {
+            mut input,
+            mut output,
+            signal,
+            reference,
+            client,
+        } = handoff;
+        let shared = Arc::new(Shared::default());
+        let (child_tx, child_events) = mpsc::channel();
+        let (out_tx, out_rx) = mpsc::channel::<Outgoing>();
+        // OpenConsole 一開始以為視窗是隱藏的；先告訴它看得見和大小。之後就不用再替它保留主控台了
+        let mut signal = std::fs::File::from(signal);
+        let _ = signal.write_all(&signal_packet(&[SIGNAL_SHOW_WINDOW, 1]));
+        let _ = signal.write_all(&resize_packet(size));
+        drop(reference);
+
+        // 讀取執行緒：管道 → 佇列。所有程式都結束後 OpenConsole 會關掉管道
+        {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    match output.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => shared.push_output(&buf[..n]),
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+                shared.finish(&child_tx, exit_status(&client));
+            });
+        }
+
+        // 寫入執行緒：使用者的輸入 → 管道、調整大小 → signal。終端機關掉時通道關閉，這裡結束並關掉 signal，
+        // OpenConsole 就會像關掉主控台視窗那樣結束裡面的程式
+        std::thread::spawn(move || {
+            while let Ok(item) = out_rx.recv() {
+                let sent = match item {
+                    Outgoing::Input(bytes) => input.write_all(&bytes),
+                    Outgoing::Resize(size) => signal.write_all(&resize_packet(size)),
+                };
+                if sent.is_err() {
+                    break;
+                }
+            }
+        });
+
+        Self {
+            shared: shared.clone(),
+            reader: RemoteReader { shared },
+            writer: RemoteWriter { tx: out_tx },
+            child_events,
+        }
+    }
+}
+
+/// ConPTY 的 signal 管道認得的訊息（微軟 `winconpty.h` 的 `PTY_SIGNAL_*`）：一串 16 位元整數，第一個是種類。
+const SIGNAL_SHOW_WINDOW: u16 = 1;
+const SIGNAL_RESIZE: u16 = 8;
+
+fn signal_packet(words: &[u16]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+fn resize_packet(size: Size) -> Vec<u8> {
+    signal_packet(&[SIGNAL_RESIZE, size.cols, size.lines])
+}
+
+/// 程式的結束碼。輸出管道斷掉時它通常剛結束，所以稍等一下；還在執行（例如它自己脫離了主控台）就是 `None`。
+fn exit_status(client: &OwnedHandle) -> Option<ExitStatus> {
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    let mut code = 0;
+    // SAFETY: `client` 是有效的程序控制代碼，`code` 是有效的輸出指標
+    let ok = unsafe {
+        WaitForSingleObject(client.as_raw_handle(), 500) == WAIT_OBJECT_0
+            && GetExitCodeProcess(client.as_raw_handle(), &mut code) != 0
+    };
+    ok.then(|| ExitStatus::from_raw(code))
+}
+
+impl Drop for RemotePty {
+    fn drop(&mut self) {
+        // 拿著佇列的鎖設定，讀取執行緒才不會剛好在「檢查」和「開始等」之間錯過
+        let _queue = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        self.shared.closed.store(true, Ordering::SeqCst);
+        self.shared.drained.notify_all();
     }
 }
 

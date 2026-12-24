@@ -703,6 +703,17 @@ pub enum ShellKind {
     Cmd,
 }
 
+/// 這個程式是不是（給人打指令的）shell。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn is_shell(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    matches!(
+        name,
+        "cmd" | "powershell" | "pwsh" | "bash" | "sh" | "zsh" | "fish" | "nu" | "wsl"
+    )
+}
+
 impl ShellKind {
     /// 由 shell 的程式名稱（可以帶路徑與 `.exe`）判斷。
     pub fn of(program: &str) -> Self {
@@ -949,7 +960,29 @@ impl Terminal {
         Self::start(ctx, size, window_size(size, cell), remote, pid)
     }
 
-    /// `spawn_with_env` 與 `spawn_elevated` 共用的後半段：把偽終端機接上畫面格子與事件迴圈。
+    /// 接手系統交給預設終端機的主控台程式（見 [`crate::handoff`]）：程式已經在執行，只是把畫面接過來。
+    #[cfg(windows)]
+    pub fn adopt(
+        ctx: &egui::Context,
+        size: GridSize,
+        cell: (u16, u16),
+        handoff: crate::handoff::Handoff,
+    ) -> std::io::Result<Self> {
+        let pid = handoff.pid();
+        let window = window_size(size, cell);
+        let pty = crate::remote_pty::RemotePty::from_handoff(
+            handoff,
+            crate::elevated_proto::Size {
+                cols: window.num_cols,
+                lines: window.num_lines,
+                cell_width: window.cell_width,
+                cell_height: window.cell_height,
+            },
+        );
+        Self::start(ctx, size, window, pty, pid)
+    }
+
+    /// `spawn_with_env`、`spawn_elevated` 與 `adopt` 共用的後半段：把偽終端機接上畫面格子與事件迴圈。
     fn start<P>(
         ctx: &egui::Context,
         size: GridSize,
@@ -1601,6 +1634,16 @@ mod tests {
         );
         assert_eq!(ShellKind::of("/bin/zsh"), ShellKind::Posix);
         assert_eq!(ShellKind::of("nu"), ShellKind::Posix);
+    }
+
+    #[test]
+    fn shells_are_told_apart_from_ordinary_programs() {
+        for shell in [r"C:\Windows\System32\cmd.exe", "PowerShell.EXE", "/bin/zsh", "wsl"] {
+            assert!(is_shell(shell), "{shell}");
+        }
+        for program in [r"C:\Python\python.exe", "cmdkey.exe", "/usr/bin/top", ""] {
+            assert!(!is_shell(program), "{program}");
+        }
     }
 
     #[test]

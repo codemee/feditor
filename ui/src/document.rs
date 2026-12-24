@@ -270,10 +270,13 @@ impl Document {
 
     /// 終端機分頁：`number` 是標題上的編號，`dir` 是 shell 的起始資料夾，`shell` 是要執行的程式與參數（空字串是系統預設）。
     pub fn new_terminal(number: usize, dir: Option<PathBuf>, shell: String) -> Self {
+        Self::from_terminal(crate::terminal_pane::TerminalPane::new(dir, number, shell))
+    }
+
+    /// 內容是一個現成的終端機的分頁。
+    pub fn from_terminal(pane: crate::terminal_pane::TerminalPane) -> Self {
         Self {
-            terminal: Some(Box::new(crate::terminal_pane::TerminalPane::new(
-                dir, number, shell,
-            ))),
+            terminal: Some(Box::new(pane)),
             ..Default::default()
         }
     }

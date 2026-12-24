@@ -324,7 +324,7 @@ fn edit_default_apps(
 // ───────── 各平台的實作 ─────────
 
 #[cfg(windows)]
-mod imp {
+pub(crate) mod imp {
     use super::*;
     use feditor_core::tf;
     use std::ptr::{null, null_mut};
@@ -384,7 +384,7 @@ mod imp {
     }
 
     /// 寫字串值到 `HKCU\<base>\<key>`（`name` 空字串是預設值）。
-    fn set(base: &str, key: &str, name: &str, data: &str) -> Result<(), String> {
+    pub(crate) fn set(base: &str, key: &str, name: &str, data: &str) -> Result<(), String> {
         let path = full(base, key);
         let mut hkey: HKEY = null_mut();
         // SAFETY: 參數都是以 0 結尾的 UTF-16 字串或有效的輸出指標
@@ -421,7 +421,7 @@ mod imp {
     }
 
     /// 讀 `HKCU\<base>\<key>` 的字串值；沒有就 `None`。
-    fn get(base: &str, key: &str, name: &str) -> Option<String> {
+    pub(crate) fn get(base: &str, key: &str, name: &str) -> Option<String> {
         let path = full(base, key);
         let name = wide(name);
         let mut buf = vec![0u16; 2048];
@@ -446,7 +446,7 @@ mod imp {
     }
 
     /// 刪掉一個值（`name` 空字串是預設值）；本來就沒有算成功。
-    fn delete_value(base: &str, key: &str, name: &str) -> Result<(), String> {
+    pub(crate) fn delete_value(base: &str, key: &str, name: &str) -> Result<(), String> {
         let path = full(base, key);
         let name_w = wide(name);
         let name_ptr = if name.is_empty() {
@@ -463,7 +463,7 @@ mod imp {
     }
 
     /// 刪掉整個機碼；本來就沒有算成功。
-    fn delete_tree(base: &str, key: &str) -> Result<(), String> {
+    pub(crate) fn delete_tree(base: &str, key: &str) -> Result<(), String> {
         let path = full(base, key);
         // SAFETY: 以 0 結尾的 UTF-16 字串
         let code = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, path.as_ptr()) };
@@ -746,7 +746,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-mod imp {
+pub(crate) mod imp {
     use super::*;
     use std::collections::BTreeMap;
     use std::ffi::{CStr, CString, c_char, c_void};
@@ -755,7 +755,7 @@ mod imp {
     const UTF8: u32 = 0x0800_0100;
     const ROLES_ALL: u32 = 0xFFFF_FFFF;
     /// `Info.plist` 的 `CFBundleIdentifier`。
-    const BUNDLE_ID: &str = "io.github.codemee.feditor";
+    pub(crate) const BUNDLE_ID: &str = "io.github.codemee.feditor";
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -839,23 +839,32 @@ mod imp {
     }
 
     fn current_handler(uti: &str) -> Option<String> {
+        handler_for(uti, ROLES_ALL)
+    }
+
+    /// 某個角色（編輯、執行…）目前的處理程式。
+    pub(crate) fn handler_for(uti: &str, roles: u32) -> Option<String> {
         let uti = Cf::new(uti)?;
         // SAFETY: uti 是有效的 CFString；回傳的處理程式識別碼由我們擁有
-        let handler = unsafe { LSCopyDefaultRoleHandlerForContentType(uti.0, ROLES_ALL) };
+        let handler = unsafe { LSCopyDefaultRoleHandlerForContentType(uti.0, roles) };
         Cf::owned(handler)?.to_text()
     }
 
     fn set_handler(uti: &str, bundle: &str) -> Result<(), i32> {
+        set_handler_for(uti, ROLES_ALL, bundle)
+    }
+
+    pub(crate) fn set_handler_for(uti: &str, roles: u32, bundle: &str) -> Result<(), i32> {
         let (Some(uti), Some(bundle)) = (Cf::new(uti), Cf::new(bundle)) else {
             return Err(-1);
         };
         // SAFETY: 兩個參數都是有效的 CFString
-        let status = unsafe { LSSetDefaultRoleHandlerForContentType(uti.0, ROLES_ALL, bundle.0) };
+        let status = unsafe { LSSetDefaultRoleHandlerForContentType(uti.0, roles, bundle.0) };
         if status == 0 { Ok(()) } else { Err(status) }
     }
 
     /// 備份檔：每行「UTI<Tab>原本的處理程式」（原本沒有就空白）。
-    fn read_backup(path: &Path) -> BTreeMap<String, String> {
+    pub(crate) fn read_backup(path: &Path) -> BTreeMap<String, String> {
         std::fs::read_to_string(path)
             .unwrap_or_default()
             .lines()
@@ -864,7 +873,7 @@ mod imp {
             .collect()
     }
 
-    fn write_backup(path: &Path, map: &BTreeMap<String, String>) -> Result<(), String> {
+    pub(crate) fn write_backup(path: &Path, map: &BTreeMap<String, String>) -> Result<(), String> {
         if map.is_empty() {
             let _ = std::fs::remove_file(path);
             return Ok(());

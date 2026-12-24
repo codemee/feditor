@@ -23,6 +23,9 @@ mod elevate;
 mod remote_pty;
 mod ext_install;
 mod file_assoc;
+mod default_terminal;
+#[cfg(windows)]
+mod handoff;
 mod open_url;
 mod find;
 mod folder_search;
@@ -433,6 +436,8 @@ enum Then {
     ReplaceInFolder,
     /// `feditor install` 要求安裝一個檔案：使用者按了「安裝」才寫入，結果回覆給等著的指令。
     InstallExtension(Box<InstallJob>),
+    /// 在 Finder 雙按的檔案：是＝在終端機執行，否＝開來編輯。
+    RunFile(PathBuf),
 }
 
 /// 等使用者確認的一次安裝或移除。
@@ -1121,6 +1126,8 @@ enum Action {
     SetAgentResume(bool),
     /// 開啟 AI Agent 對應表（`agents.conf`）；還沒有這個檔就先用內建內容建立。
     OpenAgentTable,
+    /// 讓 FEditor 當系統的預設終端機，或還原。
+    SetDefaultTerminal(bool),
     /// 雙按檔案時，讓選到的類別預設用 FEditor 開啟（總開關）。
     SetFileAssoc(bool),
     /// 勾選或取消某一類檔案（`file_assoc::GROUPS` 的名稱）。
@@ -1453,6 +1460,18 @@ struct App {
     /// 背景配對的結果。
     lan_pair_tx: std::sync::mpsc::Sender<Result<lan_machines::Machine, String>>,
     lan_pair_rx: std::sync::mpsc::Receiver<Result<lan_machines::Machine, String>>,
+    /// FEditor 是不是系統的預設終端機（啟動時問系統，之後由設定面板的開關更新；不記在設定檔，見 `default_terminal`）。
+    default_terminal: bool,
+    /// 設成或取消系統的預設終端機（測試時換成不碰系統的替身）。
+    default_terminal_backend: fn(bool) -> Result<(), String>,
+    /// 等系統把主控台程式交過來（是預設終端機時才有）。
+    #[cfg(windows)]
+    handoffs: Option<handoff::Listening>,
+    /// macOS 會把命令列參數再當成「要開啟的檔案」送一次：這些是要編輯的，不能當成 Finder 雙按而執行。
+    #[cfg(target_os = "macos")]
+    cli_paths: Vec<PathBuf>,
+    /// 在 Finder 雙按、等著問使用者要不要執行的檔案。
+    pending_runs: std::collections::VecDeque<PathBuf>,
     /// 讓選到的檔案類別預設用 FEditor 開啟（測試時換成不碰系統的替身）。
     assoc_backend:
         fn(&std::collections::BTreeSet<String>, bool) -> Result<file_assoc::Outcome, String>,
@@ -1571,6 +1590,13 @@ impl App {
             lan_rename: Default::default(),
             lan_pair_tx: pair_channel.0,
             lan_pair_rx: pair_channel.1,
+            default_terminal: false,
+            default_terminal_backend: default_terminal::apply,
+            #[cfg(windows)]
+            handoffs: None,
+            #[cfg(target_os = "macos")]
+            cli_paths: Vec::new(),
+            pending_runs: Default::default(),
             assoc_backend: file_assoc::apply,
             open_default_apps: file_assoc::open_default_apps_page,
             runtime: runtime_env::Resolver::default(),
@@ -2480,6 +2506,11 @@ impl App {
                 _ => {}
             },
             Then::InstallExtension(job) => self.finish_install(*job, answer, ctx),
+            Then::RunFile(path) => match answer {
+                Yes => self.run_file_in_terminal(&path),
+                No => self.open_path(&path),
+                _ => {}
+            },
             Then::ReplaceInFolder => {
                 if answer == Yes {
                     self.replace_in_folder();
@@ -2808,6 +2839,39 @@ impl App {
             }
             Err(e) => self.push(LogKind::Error, tf!("無法更新檔案關聯：{}", e)),
         }
+    }
+
+    /// 是系統的預設終端機時開始等系統交程式過來，不是就停掉（只有 Windows 需要）。
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    fn sync_handoffs(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if !self.default_terminal {
+            self.handoffs = None;
+        } else if self.handoffs.is_none() {
+            let ctx = ctx.clone();
+            match handoff::Listening::start(move || ctx.request_repaint()) {
+                Ok(listening) => self.handoffs = Some(listening),
+                Err(e) => self.push(LogKind::Warn, e),
+            }
+        }
+    }
+
+    /// 在 Finder 雙按了可以執行的檔案（FEditor 是預設終端機時）：問要執行還是編輯，一次問一個。
+    /// 一定要問：Finder 的「打開方式 → FEditor」送來的事件和雙按完全一樣，而 FEditor 本來是編輯器，
+    /// 想看內容的人不該因此把程式跑起來。
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    fn ask_next_run(&mut self) {
+        if self.modal.is_some() {
+            return;
+        }
+        let Some(path) = self.pending_runs.pop_front() else {
+            return;
+        };
+        let spec = modal::Spec::new(t("要在終端機執行這個檔案嗎？"), path.display().to_string())
+            .button(t("執行(&R)"), modal::Answer::Yes)
+            .button(t("編輯(&E)"), modal::Answer::No)
+            .button(t("取消(&C)"), modal::Answer::Cancel);
+        self.modal = Some(Pending::new(spec, Then::RunFile(path)));
     }
 
     /// 設定裡有開「預設開啟」時，啟動時再套用一次（程式搬了位置也會跟上）。
@@ -4077,6 +4141,17 @@ impl App {
                 if width != self.settings.tab_width {
                     self.settings.tab_width = width;
                     self.mark_settings_dirty();
+                }
+            }
+            Action::SetDefaultTerminal(on) => {
+                if on != self.default_terminal {
+                    match (self.default_terminal_backend)(on) {
+                        Ok(()) => {
+                            self.default_terminal = on;
+                            self.sync_handoffs(ctx);
+                        }
+                        Err(e) => self.show_notice(t("沒有設定成功"), e),
+                    }
                 }
             }
             Action::SetFileAssoc(on) => {
@@ -6239,6 +6314,27 @@ impl App {
                         }
                     });
                 }
+                // 系統的預設終端機
+                if default_terminal::supported() {
+                    form_row(ui, t("系統終端機"), |ui| {
+                        let mut on = self.default_terminal;
+                        let tip = if cfg!(windows) {
+                            t(
+                                "從檔案總管、「執行」等地方啟動的主控台程式（.bat、cmd、python…）改在 FEditor 的終端機分頁裡執行，不再開黑色視窗。需要裝著 Windows Terminal；以系統管理員身分執行的程式仍用原本的視窗。取消勾選就還原",
+                            )
+                        } else {
+                            t(
+                                "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）。需要用打包好的 FEditor.app。取消勾選就還原",
+                            )
+                        };
+                        let response = ui
+                            .checkbox(&mut on, t("設為系統的預設終端機"))
+                            .on_hover_text(tip);
+                        if response.changed() {
+                            action = Some(Action::SetDefaultTerminal(on));
+                        }
+                    });
+                }
                 // 桌面整合（Linux）：應用程式選單的項目與圖示，位置跟著執行檔
                 if desktop_entry::supported() {
                     form_row(ui, t("桌面整合"), |ui| {
@@ -8378,8 +8474,22 @@ impl eframe::App for App {
         // macOS：Finder 的「打開方式」送來的路徑
         #[cfg(target_os = "macos")]
         {
-            let paths = macos_open::take();
+            let mut paths = macos_open::take();
             if !paths.is_empty() {
+                if self.default_terminal {
+                    paths.retain(|path| {
+                        let real = |p: &std::path::Path| p.canonicalize().ok();
+                        if let Some(i) = self.cli_paths.iter().position(|c| real(c) == real(path)) {
+                            self.cli_paths.remove(i);
+                            return true;
+                        }
+                        let run = default_terminal::runs_in_terminal(path);
+                        if run {
+                            self.pending_runs.push_back(path.clone());
+                        }
+                        !run
+                    });
+                }
                 // 命令列的 `檔案:行:欄` 也會被 macOS 當成「要開啟的檔案」再送一次：一樣拆開
                 for t in paths.iter().map(|p| cli::parse_target(p)) {
                     self.startup_paths.push(t.path.clone());
@@ -8387,6 +8497,21 @@ impl eframe::App for App {
                         self.startup_goto.push(t);
                     }
                 }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        self.ask_next_run();
+        // Windows：系統交給預設終端機的主控台程式，各開一個分頁，並把視窗叫到前面（使用者剛啟動了它）
+        #[cfg(windows)]
+        {
+            let mut any = false;
+            while let Some(handoff) = self.handoffs.as_ref().and_then(handoff::Listening::take) {
+                self.adopt_program(&ctx, handoff);
+                any = true;
+            }
+            if any {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
@@ -10821,6 +10946,49 @@ mod tests {
                 .iter()
                 .any(|(k, m)| *k == LogKind::Error && m.contains("寫不進去"))
         );
+    }
+
+    #[test]
+    fn the_default_terminal_switch_only_sticks_when_the_system_accepts_it() {
+        let mut app = App::new(None, Settings::default());
+        let ctx = egui::Context::default();
+        app.default_terminal_backend = |_| Err("系統說不行".to_owned());
+        app.handle(Action::SetDefaultTerminal(true), &ctx);
+        assert!(!app.default_terminal);
+        let message = &app.modal.as_ref().expect("要說明原因").spec.message;
+        assert!(message.contains("系統說不行"), "{message}");
+        app.modal = None;
+        #[cfg(not(windows))] // Windows 上成功會真的向系統登記 COM 類別
+        {
+            app.default_terminal_backend = |_| Ok(());
+            app.handle(Action::SetDefaultTerminal(true), &ctx);
+            assert!(app.default_terminal && app.modal.is_none());
+            app.handle(Action::SetDefaultTerminal(false), &ctx);
+            assert!(!app.default_terminal);
+        }
+    }
+
+    #[test]
+    fn a_double_clicked_program_is_run_only_after_asking_and_can_be_edited_instead() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("it's.command");
+        std::fs::write(&file, "echo hi\n").unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(None, Settings::default());
+        let answer = |app: &mut App, answer| {
+            app.pending_runs.push_back(file.clone());
+            app.ask_next_run();
+            let then = app.modal.take().expect("要先問").then;
+            assert!(app.all_terminals_mut().is_empty(), "回答之前不能執行");
+            app.resolve_modal(then, answer, None, &ctx);
+        };
+        answer(&mut app, modal::Answer::Cancel);
+        assert!(app.all_terminals_mut().is_empty() && app.doc.path.is_none());
+        answer(&mut app, modal::Answer::No);
+        assert_eq!(app.doc.path.as_deref(), Some(file.as_path()));
+        answer(&mut app, modal::Answer::Yes);
+        let typed = app.all_terminals_mut()[0].pending_text();
+        assert!(typed.contains(".command") && typed.ends_with('\r'), "{typed}");
     }
 
     #[test]
@@ -13735,7 +13903,19 @@ fn main() -> eframe::Result {
     {
         std::process::exit(elevated_host::run(std::env::args_os().skip(2)));
     }
-    let args = match cli::parse(std::env::args_os().skip(1)) {
+    // 系統要把主控台程式交給預設終端機、而 FEditor 沒在執行：COM 把我們開起來。照一般啟動開視窗，參數不是給我們的
+    #[cfg(windows)]
+    let for_handoff = std::env::args_os().nth(1).is_some_and(|a| a == handoff::FLAG);
+    #[cfg(not(windows))]
+    let for_handoff = false;
+    if for_handoff {
+        // COM 啟動的程式從 system32 開始；之後開的終端機不該跟著在那裡
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            let _ = std::env::set_current_dir(home);
+        }
+    }
+    let own_args = std::env::args_os().skip(if for_handoff { usize::MAX } else { 1 });
+    let args = match cli::parse(own_args) {
         Ok(a) => a,
         Err(e) => {
             // terminal 子命令的錯誤：不用把整份說明都印出來，指到 terminal 的說明就好
@@ -14002,6 +14182,10 @@ fn main() -> eframe::Result {
             // 先載入自訂語言，這樣還原的分頁一開始就有顏色
             let syntax_msgs = syntax::load_user_languages(syntax::syntax_dir().as_deref());
             let mut app = App::new(initial, settings);
+            #[cfg(target_os = "macos")]
+            {
+                app.cli_paths = paths.clone();
+            }
             app.startup_paths = paths;
             app.startup_goto = goto;
             // 只在真正啟動時檢查（測試也會建立 App，不能受這台機器上 skill 的狀態影響）
@@ -14034,6 +14218,11 @@ fn main() -> eframe::Result {
             app.sync_desktop_entry();
             app.sync_lan(&cc.egui_ctx);
             app.sync_file_assoc();
+            app.default_terminal = default_terminal::is_default();
+            if let Err(e) = default_terminal::refresh() {
+                app.push(LogKind::Warn, e);
+            }
+            app.sync_handoffs(&cc.egui_ctx);
             app.os_recent_enabled = true;
             app.sync_recent_os();
             for m in syntax_msgs {

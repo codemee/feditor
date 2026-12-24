@@ -740,10 +740,16 @@ fn primary_ip() -> Option<String> {
 fn tailscale_ip() -> Option<String> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let out = std::process::Command::new("tailscale")
-            .args(["ip", "-4"])
+        let mut cmd = std::process::Command::new("tailscale");
+        cmd.args(["ip", "-4"])
             .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW：不要閃出黑色視窗（或變成預設終端機的分頁）
+        }
+        let out = cmd
             .output()
             .ok()
             .filter(|o| o.status.success())
