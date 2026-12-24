@@ -6314,27 +6314,6 @@ impl App {
                         }
                     });
                 }
-                // 系統的預設終端機
-                if default_terminal::supported() {
-                    form_row(ui, t("系統終端機"), |ui| {
-                        let mut on = self.default_terminal;
-                        let tip = if cfg!(windows) {
-                            t(
-                                "從檔案總管、「執行」等地方啟動的主控台程式（.bat、cmd、python…）改在 FEditor 的終端機分頁裡執行，不再開黑色視窗。需要裝著 Windows Terminal；以系統管理員身分執行的程式仍用原本的視窗。取消勾選就還原",
-                            )
-                        } else {
-                            t(
-                                "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）。需要用打包好的 FEditor.app。取消勾選就還原",
-                            )
-                        };
-                        let response = ui
-                            .checkbox(&mut on, t("設為系統的預設終端機"))
-                            .on_hover_text(tip);
-                        if response.changed() {
-                            action = Some(Action::SetDefaultTerminal(on));
-                        }
-                    });
-                }
                 // 桌面整合（Linux）：應用程式選單的項目與圖示，位置跟著執行檔
                 if desktop_entry::supported() {
                     form_row(ui, t("桌面整合"), |ui| {
@@ -6969,6 +6948,27 @@ impl App {
                         action = Some(Action::SetTerminalCtrlW(on));
                     }
                 });
+                // 系統的預設終端機
+                if default_terminal::supported() {
+                    form_row(ui, t("系統終端機"), |ui| {
+                        let mut on = self.default_terminal;
+                        let tip = if cfg!(windows) {
+                            t(
+                                "從檔案總管、「執行」等地方啟動的主控台程式（.bat、cmd、python…）改在 FEditor 的終端機分頁裡執行，不再開黑色視窗。需要裝著 Windows Terminal；以系統管理員身分執行的程式仍用原本的視窗。取消勾選就還原",
+                            )
+                        } else {
+                            t(
+                                "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）。需要用打包好的 FEditor.app。取消勾選就還原",
+                            )
+                        };
+                        let response = ui
+                            .checkbox(&mut on, t("設為系統的預設終端機"))
+                            .on_hover_text(tip);
+                        if response.changed() {
+                            action = Some(Action::SetDefaultTerminal(on));
+                        }
+                    });
+                }
                 // 預設終端機：按工具列的終端機鈕時執行的 shell，從偵測到的清單選，也可以在下面自己寫指令
                 form_row(ui, t("預設終端機"), |ui| {
                     let configured = self.settings.terminal_shell.clone();

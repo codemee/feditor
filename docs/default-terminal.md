@@ -2,7 +2,7 @@
 
 [English](default-terminal.en.md)
 
-設定面板「介面」的「系統終端機 → 設為系統的預設終端機」讓從 FEditor 以外啟動的終端機程式在 FEditor 的分頁裡執行。怎麼用見 [README](../README.md)，這裡說明做法與限制。支援 Windows（x64）與 macOS。
+設定面板「終端機」的「系統終端機 → 設為系統的預設終端機」讓從 FEditor 以外啟動的終端機程式在 FEditor 的分頁裡執行。怎麼用見 [README](../README.md)，這裡說明做法與限制。支援 Windows（x64）與 macOS。
 
 | 檔案 | 內容 |
 |---|---|
