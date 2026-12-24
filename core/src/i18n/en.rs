@@ -745,6 +745,12 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ),
     ("要在終端機執行這個檔案嗎？", "Run this file in a terminal?"),
     ("執行(&R)", "&Run"),
+    ("一律執行，不再詢問(&A)", "&Always run, don't ask again"),
+    ("執行前先詢問", "Ask before running"),
+    (
+        "在 Finder 雙按時先問要執行還是編輯。取消勾選就直接執行；要編輯這類檔案請用「開啟檔案」或 feditor 指令",
+        "Ask whether to run or edit when a file is double-clicked in Finder. Unchecked, it runs right away; to edit such a file, use Open File or the feditor command",
+    ),
     ("編輯(&E)", "&Edit"),
     (
         "雙按檔案時用 FEditor 開啟",

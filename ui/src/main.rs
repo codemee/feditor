@@ -1162,6 +1162,7 @@ enum Action {
     SetTerminalTitleSpinner(bool),
     SetTerminalShell(String),
     SetTerminalCtrlW(bool),
+    SetDefaultTerminalAsk(bool),
     /// 設定編輯區的字型家族；`None` 表示作業系統預設的等寬字型。
     SetFontFamily(Option<String>),
     SetTerminalFontFamily(Option<String>),
@@ -2511,6 +2512,11 @@ impl App {
             Then::InstallExtension(job) => self.finish_install(*job, answer, ctx),
             Then::RunFile(path) => match answer {
                 Yes => self.run_file_in_terminal(&path),
+                modal::Answer::Always => {
+                    self.settings.default_terminal_ask = false;
+                    self.mark_settings_dirty();
+                    self.run_file_in_terminal(&path);
+                }
                 No => self.open_path(&path),
                 _ => {}
             },
@@ -2890,10 +2896,17 @@ impl App {
     }
 
     /// 在 Finder 雙按了可以執行的檔案（FEditor 是預設終端機時）：問要執行還是編輯，一次問一個。
-    /// 一定要問：Finder 的「打開方式 → FEditor」送來的事件和雙按完全一樣，而 FEditor 本來是編輯器，
-    /// 想看內容的人不該因此把程式跑起來。
+    /// 預設要問：Finder 的「打開方式 → FEditor」送來的事件和雙按完全一樣，而 FEditor 本來是編輯器，
+    /// 想看內容的人不該因此把程式跑起來。使用者選了「一律執行」（或在設定取消「執行前先詢問」）就直接執行，
+    /// 要編輯時改用「開啟檔案」或 `feditor 檔案`。
     #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     fn ask_next_run(&mut self) {
+        if !self.settings.default_terminal_ask {
+            while let Some(path) = self.pending_runs.pop_front() {
+                self.run_file_in_terminal(&path);
+            }
+            return;
+        }
         if self.modal.is_some() {
             return;
         }
@@ -2902,6 +2915,7 @@ impl App {
         };
         let spec = modal::Spec::new(t("要在終端機執行這個檔案嗎？"), path.display().to_string())
             .button(t("執行(&R)"), modal::Answer::Yes)
+            .button(t("一律執行，不再詢問(&A)"), modal::Answer::Always)
             .button(t("編輯(&E)"), modal::Answer::No)
             .button(t("取消(&C)"), modal::Answer::Cancel);
         self.modal = Some(Pending::new(spec, Then::RunFile(path)));
@@ -4444,6 +4458,12 @@ impl App {
                 Ok(path) => self.open_path(&path),
                 Err(e) => self.push(LogKind::Error, e),
             },
+            Action::SetDefaultTerminalAsk(on) => {
+                if self.settings.default_terminal_ask != on {
+                    self.settings.default_terminal_ask = on;
+                    self.mark_settings_dirty();
+                }
+            }
             Action::SetTerminalCtrlW(on) => {
                 if self.settings.terminal_ctrl_w_closes != on {
                     self.settings.terminal_ctrl_w_closes = on;
@@ -6995,6 +7015,18 @@ impl App {
                             .on_hover_text(tip);
                         if response.changed() {
                             action = Some(Action::SetDefaultTerminal(on));
+                        }
+                        // 只有 macOS 會先問（Windows 是系統把已經在跑的程式交過來，不經過 FEditor 決定）
+                        if cfg!(target_os = "macos") {
+                            let mut ask = self.settings.default_terminal_ask;
+                            let response = ui
+                                .add_enabled(on, egui::Checkbox::new(&mut ask, t("執行前先詢問")))
+                                .on_hover_text(t(
+                                    "在 Finder 雙按時先問要執行還是編輯。取消勾選就直接執行；要編輯這類檔案請用「開啟檔案」或 feditor 指令",
+                                ));
+                            if response.changed() {
+                                action = Some(Action::SetDefaultTerminalAsk(ask));
+                            }
                         }
                     });
                 }
