@@ -303,9 +303,10 @@ impl TabSet {
                     _ => (&self.slots[i].doc, &self.slots[i].editor),
                 };
                 let record = if let Some(t) = &d.terminal {
-                    // 管理員終端機完全不記：重開之後不會出現，也不會變成一般權限的終端機回來
+                    // 管理員終端機完全不記：重開之後不會出現，也不會變成一般權限的終端機回來；
+                    // 系統交過來的程式也不記：重開時不該自己再執行一次
                     // （沒有存檔的文字分頁也是這樣略過，後面分頁的位置照剩下的重新數）
-                    if t.is_elevated() {
+                    if t.skip_session() {
                         return None;
                     }
                     TabRecord::Terminal {

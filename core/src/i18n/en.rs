@@ -727,6 +727,25 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "The pane at the bottom that logs macro output and errors; when off, even the collapsed title bar is hidden, and output is still recorded",
     ),
     ("預設開啟", "Open by default"),
+    ("系統終端機", "System terminal"),
+    ("設為系統的預設終端機", "Make FEditor the system's default terminal"),
+    (
+        "從檔案總管、「執行」等地方啟動的主控台程式（.bat、cmd、python…）改在 FEditor 的終端機分頁裡執行，不再開黑色視窗。需要裝著 Windows Terminal；以系統管理員身分執行的程式仍用原本的視窗。取消勾選就還原",
+        "Console programs started from File Explorer, Run and so on (.bat, cmd, python…) run in an FEditor terminal tab instead of a separate console window. Requires Windows Terminal to be installed; programs run as administrator keep their own window. Uncheck to restore the previous setting",
+    ),
+    (
+        "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）。需要用打包好的 FEditor.app。取消勾選就還原",
+        "Double-clicking a .command, .tool or Unix executable in Finder runs it in an FEditor terminal (you are asked whether to run or edit it first). Requires the packaged FEditor.app. Uncheck to restore the previous setting",
+    ),
+    ("沒有設定成功", "Could not change the setting"),
+    ("無法設定預設終端機：{}", "Could not set the default terminal: {}"),
+    (
+        "需要先安裝新版的 Windows Terminal（系統用它附的元件把主控台程式交給 FEditor）。請從 Microsoft Store 安裝或更新，再試一次。",
+        "A recent Windows Terminal is required (Windows uses its components to hand console programs over to FEditor). Install or update it from the Microsoft Store, then try again.",
+    ),
+    ("要在終端機執行這個檔案嗎？", "Run this file in a terminal?"),
+    ("執行(&R)", "&Run"),
+    ("編輯(&E)", "&Edit"),
     (
         "雙按檔案時用 FEditor 開啟",
         "Open files in FEditor when double-clicked",

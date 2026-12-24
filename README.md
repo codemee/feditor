@@ -321,6 +321,11 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
   - **macOS**：用 Launch Services 把這些副檔名對應的內容類型的預設處理程式設成 FEditor，原本的記在設定資料夾的 `file-assoc-backup.txt`，取消時還原。要用打包好的 `FEditor.app`（放在「應用程式」資料夾）才設得到。
   - **Linux**：寫 `~/.local/share/applications/feditor.desktop`，並在 `~/.config/mimeapps.list` 把這些 MIME 類型的預設程式排成 FEditor 第一個（原本的留在後面，取消時拿掉就還原）。
   - 設定檔：`file_assoc = true|false`、`file_assoc_groups = code,config`（類別名稱：`code`、`config`、`markup`、`text`）。程式每次啟動、在開著的狀況下會再套用一次，所以程式搬了位置也會跟上。
+- **系統的預設終端機（Windows、macOS）**：設定面板「介面」的「系統終端機」勾選「設為系統的預設終端機」，從 FEditor 以外的地方啟動的終端機程式就在 FEditor 的分頁裡執行。取消勾選就還原成原本的。有沒有開著以系統的登記為準：之後在系統設定改用別的終端機，FEditor 不會搶回來。（和「預設終端機」不同，那是選 FEditor 裡新終端機要執行哪個 shell。）
+  - **Windows**：在檔案總管雙按 `.bat`、`.cmd`、`python.exe`，或從「執行」、開始功能表開 `cmd`、PowerShell 時，不再開黑色視窗，改在 FEditor 開一個終端機分頁（已經有終端機的窗格就加在那裡）；FEditor 沒開著會自動啟動。需要 Windows 11 或 Windows 10 22H2，並裝著新版的 [Windows Terminal](https://aka.ms/terminal)（借用它附的系統元件，不會開它的視窗）。
+  - **Windows 的限制**：以系統管理員身分執行的程式仍然用原本的主控台視窗；Windows「設定」的預設終端機清單不會列出 FEditor（那份清單只收商店格式的程式）；這種分頁不會記進工作階段，裡面也沒有 `FEDITOR_TERMINAL` 等環境變數。FEditor 被移走或刪除時，Windows 會自動退回傳統的主控台視窗。
+  - **macOS**：系統沒有全域的「預設終端機」，能設定的是在 Finder 雙按 `.command`、`.tool` 與沒有副檔名的 Unix 執行檔時由誰執行。雙按後 FEditor 會先問要「執行」還是「編輯」（按 Enter 就是執行），再開終端機分頁從家目錄執行。`.sh` 照舊是開來編輯。要用打包好的 `FEditor.app`（放在「應用程式」資料夾）。指名要開「終端機」App 的程式不受影響。
+  - 做法見[系統的預設終端機](docs/default-terminal.md)。
 - **終端機指令（Windows）**：設定面板「介面」的「終端機指令」勾選「加入 feditor 指令」，會把 FEditor 所在的資料夾加進**使用者**的 `PATH`（只動這一項；該資料夾已經在 `PATH` 裡就不重複加入）。已經開著的終端機要關掉重開。**FEditor 內建的終端機不必勾選**：開啟時會自動把 `feditor` 指令的資料夾放到該終端機 `PATH` 的最前面（`PATH` 裡已經有就把既有的移到最前面，不會重複，只影響該終端機）。之後在任何終端機輸入 `feditor 檔案` 就能開啟。取消勾選只會從使用者的 `PATH` 拿掉那個資料夾。程式搬了位置時，取消再勾選一次，`PATH` 才會指到新的資料夾。
 - **終端機指令（macOS、Linux）**：設定面板「介面」的「終端機指令」勾選「加入 feditor 指令」，會在 `~/.local/bin` 建立一個很短的 `feditor` 腳本（把程式放到背景啟動，終端機馬上回到提示字元），之後可以在終端機輸入 `feditor 檔案` 開啟；已經開著 FEditor 時，檔案會交給那個視窗。加入時會跳出提醒：`~/.local/bin` 要在 `PATH` 裡，沒有的話把 `export PATH="$HOME/.local/bin:$PATH"` 加到 `~/.zshrc`（bash 用 `~/.bashrc`）再重開終端機。取消勾選就移除；只會動 FEditor 自己建立的腳本，同名的別的檔案不會被覆蓋或刪除。程式搬了位置，下次啟動會自動更新腳本裡的路徑。
 
@@ -364,6 +369,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - [自訂與設定檔](docs/customization.md)：自訂配色、自訂語法、設定檔格式、字型細節。
 - [編輯器內部運作](docs/internals.md)：編輯區繪製、輸入法、檔案監看、工作階段、終端機等設計與實作細節。
 - [開發終端機需要知道的事](docs/terminal-guide.md)：PTY、跳脫序列、輸入輸出、輸入法與 Windows 的坑，附除錯方法。
+- [系統的預設終端機](docs/default-terminal.md)：Windows 把主控台程式交給 FEditor 的流程、為什麼需要 Windows Terminal、macOS 的做法與限制。
 - [管理員終端機](docs/elevated-terminal.md)：按住 Ctrl 點新增終端機開出以系統管理員身分執行的終端機：為什麼要另外啟動 helper、傳輸格式、安全上做了什麼與沒做什麼、限制。
 - [AI Agent 復原](docs/agent-resume.md)：重開時讓終端機裡的 Claude Code、Codex 接續對話：運作方式、`agents.conf` 對應表格式、比對規則與限制。
 - [命令列與單一執行個體的通訊](docs/cli-ipc.md)：`feditor terminal` 各子命令的協定、終端機編號，以及傳輸層的替代方案。

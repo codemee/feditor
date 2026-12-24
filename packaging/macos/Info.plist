@@ -24,6 +24,20 @@
     <string>public.app-category.developer-tools</string>
     <key>CFBundleDocumentTypes</key>
     <array>
+        <!-- 當「預設終端機」時執行的檔案（見 ui/src/default_terminal.rs）：角色是 Shell，不是編輯 -->
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Terminal script or executable</string>
+            <key>CFBundleTypeRole</key>
+            <string>Shell</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.apple.terminal.shell-script</string>
+                <string>public.unix-executable</string>
+            </array>
+        </dict>
         <!-- 系統有定義文件類型（UTI）的文字類檔案 -->
         <dict>
             <key>CFBundleTypeName</key>

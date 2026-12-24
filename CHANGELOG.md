@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 新增
+- **可以設為系統的預設終端機（Windows、macOS）**：設定面板「介面」的「系統終端機」。Windows 上從檔案總管、「執行」等地方啟動的主控台程式改在 FEditor 的分頁裡執行（需要裝著 Windows Terminal）；macOS 上在 Finder 雙按 `.command`、`.tool` 與 Unix 執行檔時用 FEditor 執行，執行前會先問。
+
+### 修正
+- Windows：開區網訊息的設定時，不再因為執行 `tailscale` 閃出黑色視窗。
+
 ## [0.32.0] - 2026-12-23
 
 ### 改進
