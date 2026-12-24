@@ -5,7 +5,7 @@
 ## [Unreleased]
 
 ### Added
-- **FEditor can be the system's default terminal (Windows, macOS)**: "System terminal" on the settings panel's Terminal page. On Windows, console programs started from File Explorer, Run and so on open in an FEditor tab (Windows Terminal must be installed); on macOS, double-clicking a `.command`, `.tool` or Unix executable in Finder runs it in FEditor, after asking.
+- **FEditor can be the system's default terminal (Windows, macOS)**: "System terminal" on the settings panel's Terminal page. On Windows, console programs started from File Explorer, Run and so on open in an FEditor tab (Windows Terminal must be installed); on macOS, double-clicking a `.command`, `.tool` or Unix executable in Finder runs it in FEditor, after asking (pick "Always run, don't ask again", or untick "Ask before running" in the settings, to skip the question).
 
 ### Fixed
 - Windows: opening the LAN messaging settings no longer flashes a console window while running `tailscale`.

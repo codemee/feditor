@@ -76,4 +76,6 @@ The previous handlers are kept in `default-terminal-backup.txt` in the settings 
 
 **Why it asks before running**: a double-click and "Open With → FEditor" in Finder send exactly the same event, and FEditor is an editor first; someone who wants to read a file must not end up running it. `feditor file` on the command line always means edit.
 
+"Always run, don't ask again" in that dialog, or unticking "Ask before running" in the settings panel (`default_terminal_ask = false` in `settings.conf`), makes it run right away; to edit such a file then, use Open File or `feditor file`.
+
 Programs that ask for the Terminal app by name (`open -a Terminal`) are not affected, and `ssh://` links are not handled for now.

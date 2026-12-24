@@ -14,6 +14,8 @@ pub enum Answer {
     No,
     /// 「全部都否」：關閉視窗時有好幾份未儲存的文件，一次都不儲存。
     NoToAll,
+    /// 「一律這樣做，不再詢問」。
+    Always,
     Cancel,
 }
 

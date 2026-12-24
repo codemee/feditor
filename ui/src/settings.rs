@@ -313,6 +313,8 @@ pub struct Settings {
     pub agent_resume: bool,
     /// 終端機有焦點時，Ctrl+W 關閉這個分頁（預設）；關掉的話 Ctrl+W 照舊送給 shell（刪除前一個字）。
     pub terminal_ctrl_w_closes: bool,
+    /// FEditor 是系統的預設終端機時（macOS），在 Finder 雙按可執行的檔案要不要先問「執行還是編輯」。
+    pub default_terminal_ask: bool,
     pub view: ViewOptions,
     /// 輸出面板展開（`true`）還是收合成一條（`false`，預設）。輸出主要是巨集與開發時看的。
     pub show_output: bool,
@@ -372,6 +374,7 @@ impl Default for Settings {
             terminal_title_spinner: true,
             agent_resume: true,
             terminal_ctrl_w_closes: true,
+            default_terminal_ask: true,
             view: ViewOptions::default(),
             show_output: false,
             output_pane: true,
@@ -639,6 +642,11 @@ impl Settings {
                 "terminal_shell" => {
                     settings.terminal_shell = value.trim_matches('"').trim().to_owned()
                 }
+                "default_terminal_ask" => {
+                    if let Some(on) = parse_bool(value) {
+                        settings.default_terminal_ask = on;
+                    }
+                }
                 "terminal_ctrl_w_closes" => {
                     if let Some(on) = parse_bool(value) {
                         settings.terminal_ctrl_w_closes = on;
@@ -819,6 +827,10 @@ impl Settings {
         text.push_str(&format!(
             "terminal_ctrl_w_closes = {}\n",
             self.terminal_ctrl_w_closes
+        ));
+        text.push_str(&format!(
+            "default_terminal_ask = {}\n",
+            self.default_terminal_ask
         ));
         let v = self.view;
         text.push_str(&format!(
@@ -1640,6 +1652,19 @@ mod tests {
             Settings::parse("terminal_font_family =  \n").terminal_font_family,
             None
         );
+    }
+
+    #[test]
+    fn asking_before_running_is_on_by_default_and_can_be_turned_off() {
+        assert!(Settings::default().default_terminal_ask);
+        assert!(
+            Settings::parse("").default_terminal_ask,
+            "舊的設定檔沒有這行"
+        );
+        let mut s = Settings::default();
+        s.default_terminal_ask = false;
+        assert!(!Settings::parse(&s.to_text()).default_terminal_ask);
+        assert!(Settings::parse("default_terminal_ask = maybe\n").default_terminal_ask);
     }
 
     #[test]
