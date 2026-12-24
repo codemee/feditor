@@ -33,7 +33,9 @@ sequenceDiagram
 
 程式這時已經在執行，FEditor 只是把畫面接過來。關掉分頁時 `signal` 管道跟著關閉，OpenConsole 就會像關掉主控台視窗那樣結束裡面的程式。
 
-任何一步失敗（FEditor 被刪了、Windows Terminal 移除了、版本不合），`conhost.exe` 都會退回自己開傳統的主控台視窗，不會讓程式打不開。
+任何一步失敗（FEditor 被刪了、Windows Terminal 移除了、版本不合），`conhost.exe` 都會退回自己開傳統的主控台視窗，不會讓程式打不開。FEditor 收下程式之後就不會再退回了：這時關掉分頁或 FEditor，程式也跟著結束。
+
+打開開關時，寫登錄檔的途中失敗，或寫好了但 FEditor 沒辦法開始接收，都會還原成原本的設定並說明原因。
 
 ### 1.2 寫了哪些登錄值（都在目前使用者底下）
 
@@ -70,7 +72,7 @@ macOS 沒有「預設終端機」這個設定。能設定的是「執行這個�
 | `com.apple.terminal.shell-script` | `.command`、`.tool` |
 | `public.unix-executable` | 沒有副檔名、有執行權限的檔案 |
 
-原本的處理程式記在設定資料夾的 `default-terminal-backup.txt`，取消時還原。
+原本的處理程式記在設定資料夾的 `default-terminal-backup.txt`，取消時還原（沒有記錄就還原成系統的「終端機」）。兩種類型有一種設定失敗時，另一種也會換回去。
 
 **為什麼執行前要問**：Finder 的「雙按」和「打開方式 → FEditor」送來的事件完全一樣，而 FEditor 本來是編輯器，想看內容的人不該因此把程式跑起來。命令列的 `feditor 檔案` 一律是編輯。
 

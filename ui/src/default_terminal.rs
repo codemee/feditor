@@ -13,7 +13,8 @@
 //! - **Linux** 還不支援：各桌面環境的設定不同（`xdg-terminal-exec` 的 `xdg-terminals.list`、KDE 的 `TerminalApplication`…），
 //!   而且要先有「開終端機執行指定的程式」的命令列用法。
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// 這個系統支不支援。
 pub fn supported() -> bool {
@@ -49,6 +50,81 @@ pub fn runs_in_terminal(path: &Path) -> bool {
         Some(ext) => ["command", "tool"].iter().any(|e| ext.eq_ignore_ascii_case(e)),
         None => is_executable(&meta),
     }
+}
+
+/// 從 macOS 送來「要開啟的檔案」裡挑出要在終端機執行的，其餘留在 `paths`。
+/// 命令列的參數 macOS 會再送一次，那些是要編輯的：比對 `cli_paths` 認出來，認過的就拿掉，
+/// 之後在 Finder 雙按同一個檔案才會照常處理。`enabled` 是 FEditor 是不是預設終端機；不是也要認命令列的參數。
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub fn take_runnable(
+    paths: &mut Vec<PathBuf>,
+    cli_paths: &mut Vec<PathBuf>,
+    enabled: bool,
+) -> Vec<PathBuf> {
+    let same = |a: &Path, b: &Path| {
+        a == b
+            || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    };
+    let mut runnable = Vec::new();
+    paths.retain(|path| {
+        // 命令列的 `檔案:行:欄` 在 `cli_paths` 裡已經拆開了
+        let file = crate::cli::parse_target(path).path;
+        if let Some(i) = cli_paths.iter().position(|c| same(c, &file)) {
+            cli_paths.remove(i);
+            return true;
+        }
+        let run = enabled && runs_in_terminal(path);
+        if run {
+            runnable.push(path.clone());
+        }
+        !run
+    });
+    runnable
+}
+
+/// 把每個類型的處理程式換成 `mine`（`on`），或換回 `backup` 記的（沒有記就用 `fallback`）。
+/// 中途失敗就把已經換掉的換回去，不留下「換了一半」的狀態；`backup` 只在全部成功時更新。
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn switch_handlers(
+    on: bool,
+    types: &[&str],
+    mine: &str,
+    fallback: &str,
+    backup: &mut BTreeMap<String, String>,
+    get: impl Fn(&str) -> Option<String>,
+    mut set: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut updated = backup.clone();
+    let mut changed: Vec<(&str, String)> = Vec::new();
+    for &uti in types {
+        let current = get(uti).filter(|h| !h.is_empty());
+        let is_mine = current
+            .as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case(mine));
+        // 取消時就算已經不是我們（使用者自己換掉了，不動它），備份也用不到了
+        let saved = if on { None } else { updated.remove(uti) };
+        if on == is_mine {
+            continue;
+        }
+        let previous = current.unwrap_or_else(|| fallback.to_owned());
+        let target = if on {
+            updated.insert(uti.to_owned(), previous.clone());
+            mine.to_owned()
+        } else {
+            saved
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| fallback.to_owned())
+        };
+        if let Err(e) = set(uti, &target) {
+            for (uti, previous) in changed {
+                let _ = set(uti, &previous);
+            }
+            return Err(e);
+        }
+        changed.push((uti, previous));
+    }
+    *backup = updated;
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -174,6 +250,14 @@ mod imp {
     }
 
     fn register(keys: &Keys, console: &str, exe: &str) -> Result<(), String> {
+        let result = write_registration(keys, console, exe);
+        if result.is_err() {
+            let _ = unregister(keys); // 不要留下寫了一半的登記
+        }
+        result
+    }
+
+    fn write_registration(keys: &Keys, console: &str, exe: &str) -> Result<(), String> {
         let fail = |e: String| tf!("無法設定預設終端機：{}", e);
         register_class(keys, exe)?;
         let old_terminal = get(keys.startup, "", TERMINAL);
@@ -183,8 +267,9 @@ mod imp {
             set(keys.backup, "", CONSOLE, &old_console).map_err(fail)?;
             set(keys.backup, "", TERMINAL, &old_terminal.unwrap_or_default()).map_err(fail)?;
         }
-        set(keys.startup, "", CONSOLE, console).map_err(fail)?;
-        set(keys.startup, "", TERMINAL, keys.clsid).map_err(fail)
+        // 先寫 `TERMINAL`：`unregister` 看它是不是我們的來決定要不要還原，後面失敗時才還原得了
+        set(keys.startup, "", TERMINAL, keys.clsid).map_err(fail)?;
+        set(keys.startup, "", CONSOLE, console).map_err(fail)
     }
 
     fn unregister(keys: &Keys) -> Result<(), String> {
@@ -260,6 +345,29 @@ mod imp {
 
             delete_tree(r"Software\FEditorDefaultTerminalTest", "").unwrap();
         }
+
+        /// 寫到最後一步才失敗：前面寫的都要還原，不能留下一個接不了手的預設終端機。
+        #[test]
+        fn a_registration_that_fails_halfway_leaves_nothing_behind() {
+            const HALF: Keys = Keys {
+                clsid: "{9B7C2F5E-1D0A-4C53-8E57-5D1E0F3A7C12}",
+                startup: r"Software\FEditorDefaultTerminalHalf\Startup",
+                backup: r"Software\FEditorDefaultTerminalHalf\Backup",
+            };
+            delete_tree(r"Software\FEditorDefaultTerminalHalf", "").unwrap();
+            set(HALF.startup, "", CONSOLE, "{A}").unwrap();
+            set(HALF.startup, "", TERMINAL, "{B}").unwrap();
+            // 登錄檔的值沒辦法只讓最後一個寫失敗，所以重現那個當下：`TERMINAL` 已經換成我們的，`CONSOLE` 還沒
+            register_class(&HALF, "feditor.exe").unwrap();
+            set(HALF.backup, "", CONSOLE, "{A}").unwrap();
+            set(HALF.backup, "", TERMINAL, "{B}").unwrap();
+            set(HALF.startup, "", TERMINAL, HALF.clsid).unwrap();
+            unregister(&HALF).unwrap();
+            assert_eq!(get(HALF.startup, "", CONSOLE).as_deref(), Some("{A}"));
+            assert_eq!(get(HALF.startup, "", TERMINAL).as_deref(), Some("{B}"));
+            assert_eq!(get(CLASSES, &format!(r"CLSID\{}", HALF.clsid), ""), None);
+            delete_tree(r"Software\FEditorDefaultTerminalHalf", "").unwrap();
+        }
     }
 }
 
@@ -292,26 +400,19 @@ mod imp {
             .and_then(|p| p.parent().map(|d| d.join("default-terminal-backup.txt")))
             .ok_or_else(|| tf!("無法設定預設終端機：{}", "HOME"))?;
         let mut backup = read_backup(&file);
-        for uti in TYPES {
-            if on == is_mine(uti) {
-                continue;
-            }
-            let target = if on {
-                backup.insert(
-                    uti.to_owned(),
-                    handler_for(uti, ROLE_SHELL).unwrap_or_default(),
-                );
-                BUNDLE_ID.to_owned()
-            } else {
-                backup
-                    .remove(uti)
-                    .filter(|h| !h.is_empty())
-                    .unwrap_or_else(|| TERMINAL_APP.to_owned())
-            };
-            set_handler_for(uti, ROLE_SHELL, &target).map_err(|code| {
-                tf!("無法設定預設終端機：{}", format!("{uti} (OSStatus {code})"))
-            })?;
-        }
+        super::switch_handlers(
+            on,
+            &TYPES,
+            BUNDLE_ID,
+            TERMINAL_APP,
+            &mut backup,
+            |uti| handler_for(uti, ROLE_SHELL),
+            |uti, target| {
+                set_handler_for(uti, ROLE_SHELL, target).map_err(|code| {
+                    tf!("無法設定預設終端機：{}", format!("{uti} (OSStatus {code})"))
+                })
+            },
+        )?;
         write_backup(&file, &backup)
     }
 }
@@ -358,5 +459,102 @@ mod tests {
         assert!(!runs_in_terminal(&file("a.txt", true)));
         assert!(!runs_in_terminal(dir.path()), "資料夾不能執行");
         assert!(!runs_in_terminal(&dir.path().join("missing.command")));
+    }
+
+    #[test]
+    fn files_named_on_the_command_line_are_edited_once_and_finder_ones_are_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "echo hi\n").unwrap();
+            path
+        };
+        let (a, b, text) = (file("a.command"), file("b.command"), file("n.txt"));
+        let missing = |name: &str| dir.path().join(name);
+
+        // 命令列的 `feditor a.command:3 新檔案` 會再送一次：都是編輯，只有 Finder 雙按的 b 要執行
+        let mut cli = vec![missing("new1"), a.clone()];
+        let with_line = PathBuf::from(format!("{}:3", a.display()));
+        let mut paths = vec![missing("new2"), with_line.clone(), b.clone(), text.clone()];
+        assert_eq!(take_runnable(&mut paths, &mut cli, true), [b.clone()]);
+        assert_eq!(paths, [missing("new2"), with_line, text]);
+        assert_eq!(cli, [missing("new1")], "兩個都不存在的檔案不能當成同一個");
+
+        // 命令列的只算一次：之後在 Finder 雙按同一個檔案就是執行
+        let mut paths = vec![a.clone()];
+        assert_eq!(take_runnable(&mut paths, &mut cli, true), [a.clone()]);
+        assert!(paths.is_empty());
+
+        // 不是預設終端機：全部是編輯，但命令列的照樣要認掉，免得之後開啟設定時弄錯
+        let mut cli = vec![a.clone()];
+        let mut paths = vec![a.clone(), b.clone()];
+        assert!(take_runnable(&mut paths, &mut cli, false).is_empty());
+        assert_eq!(paths, [a, b]);
+        assert!(cli.is_empty());
+    }
+
+    /// 假的 Launch Services：`refuse` 這個類型一律拒絕。
+    fn switch(
+        on: bool,
+        system: &std::cell::RefCell<BTreeMap<String, String>>,
+        backup: &mut BTreeMap<String, String>,
+        refuse: &str,
+    ) -> Result<(), String> {
+        switch_handlers(
+            on,
+            &["exe", "script"],
+            "me",
+            "terminal",
+            backup,
+            |uti| system.borrow().get(uti).cloned(),
+            |uti, target| {
+                if uti == refuse {
+                    return Err("refused".to_owned());
+                }
+                system.borrow_mut().insert(uti.to_owned(), target.to_owned());
+                Ok(())
+            },
+        )
+    }
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn handlers_are_switched_together_and_put_back_when_one_is_refused() {
+        let before = map(&[("exe", "iterm"), ("script", "other")]);
+        let system = std::cell::RefCell::new(before.clone());
+        let mut backup = BTreeMap::new();
+
+        // 第二個被拒絕：第一個要換回來，也不留備份
+        assert!(switch(true, &system, &mut backup, "script").is_err());
+        assert_eq!(*system.borrow(), before);
+        assert!(backup.is_empty());
+
+        switch(true, &system, &mut backup, "").unwrap();
+        assert_eq!(*system.borrow(), map(&[("exe", "me"), ("script", "me")]));
+        assert_eq!(backup, before);
+
+        // 取消到一半被拒絕：維持開著，備份還在，可以再試
+        assert!(switch(false, &system, &mut backup, "script").is_err());
+        assert_eq!(*system.borrow(), map(&[("exe", "me"), ("script", "me")]));
+        assert_eq!(backup, before);
+
+        switch(false, &system, &mut backup, "").unwrap();
+        assert_eq!(*system.borrow(), before);
+        assert!(backup.is_empty());
+    }
+
+    #[test]
+    fn a_handler_the_user_picked_later_is_kept_and_a_missing_backup_means_the_system_terminal() {
+        let system = std::cell::RefCell::new(map(&[("exe", "picked"), ("script", "ME")]));
+        let mut backup = map(&[("exe", "old")]);
+        switch(false, &system, &mut backup, "").unwrap();
+        assert_eq!(*system.borrow(), map(&[("exe", "picked"), ("script", "terminal")]));
+        assert!(backup.is_empty(), "用不到的備份不留著");
     }
 }
