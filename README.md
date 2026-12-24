@@ -321,7 +321,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
   - **macOS**：用 Launch Services 把這些副檔名對應的內容類型的預設處理程式設成 FEditor，原本的記在設定資料夾的 `file-assoc-backup.txt`，取消時還原。要用打包好的 `FEditor.app`（放在「應用程式」資料夾）才設得到。
   - **Linux**：寫 `~/.local/share/applications/feditor.desktop`，並在 `~/.config/mimeapps.list` 把這些 MIME 類型的預設程式排成 FEditor 第一個（原本的留在後面，取消時拿掉就還原）。
   - 設定檔：`file_assoc = true|false`、`file_assoc_groups = code,config`（類別名稱：`code`、`config`、`markup`、`text`）。程式每次啟動、在開著的狀況下會再套用一次，所以程式搬了位置也會跟上。
-- **系統的預設終端機（Windows、macOS）**：設定面板「介面」的「系統終端機」勾選「設為系統的預設終端機」，從 FEditor 以外的地方啟動的終端機程式就在 FEditor 的分頁裡執行。取消勾選就還原成原本的。有沒有開著以系統的登記為準：之後在系統設定改用別的終端機，FEditor 不會搶回來。（和「預設終端機」不同，那是選 FEditor 裡新終端機要執行哪個 shell。）
+- **系統的預設終端機（Windows、macOS）**：設定面板「終端機」的「系統終端機」勾選「設為系統的預設終端機」，從 FEditor 以外的地方啟動的終端機程式就在 FEditor 的分頁裡執行。取消勾選就還原成原本的。有沒有開著以系統的登記為準：之後在系統設定改用別的終端機，FEditor 不會搶回來。（和「預設終端機」不同，那是選 FEditor 裡新終端機要執行哪個 shell。）
   - **Windows**：在檔案總管雙按 `.bat`、`.cmd`、`python.exe`，或從「執行」、開始功能表開 `cmd`、PowerShell 時，不再開黑色視窗，改在 FEditor 開一個終端機分頁（已經有終端機的窗格就加在那裡）；FEditor 沒開著會自動啟動。需要 Windows 11 或 Windows 10 22H2，並裝著新版的 [Windows Terminal](https://aka.ms/terminal)（借用它附的系統元件，不會開它的視窗）。
   - **Windows 的限制**：以系統管理員身分執行的程式仍然用原本的主控台視窗；Windows「設定」的預設終端機清單不會列出 FEditor（那份清單只收商店格式的程式）；這種分頁不會記進工作階段，裡面也沒有 `FEDITOR_TERMINAL` 等環境變數。FEditor 被移走或刪除時，Windows 會自動退回傳統的主控台視窗。
   - **macOS**：系統沒有全域的「預設終端機」，能設定的是在 Finder 雙按 `.command`、`.tool` 與沒有副檔名的 Unix 執行檔時由誰執行。雙按後 FEditor 會先問要「執行」還是「編輯」（按 Enter 就是執行），再開終端機分頁從家目錄執行。`.sh` 照舊是開來編輯。要用打包好的 `FEditor.app`（放在「應用程式」資料夾）。指名要開「終端機」App 的程式不受影響。

@@ -2,7 +2,7 @@
 
 [繁體中文](default-terminal.md)
 
-"System terminal → Make FEditor the system's default terminal" on the settings panel's Interface page makes terminal programs that were started outside FEditor run in an FEditor tab. How to use it is in the [README](../README.en.md); this page covers how it works and its limits. Windows (x64) and macOS are supported.
+"System terminal → Make FEditor the system's default terminal" on the settings panel's Terminal page makes terminal programs that were started outside FEditor run in an FEditor tab. How to use it is in the [README](../README.en.md); this page covers how it works and its limits. Windows (x64) and macOS are supported.
 
 | File | Contents |
 |---|---|
