@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Improved
+- In HTML, SVG and Vue files, the contents of `<style>` and `<script>` are highlighted as CSS, JavaScript or JSON.
+- CSS highlighting now marks property names, selectors, at-rules and color codes.
+
 ## [0.33.0] - 2026-12-24
 
 ### Added
