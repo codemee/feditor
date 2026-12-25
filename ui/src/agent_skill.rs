@@ -329,8 +329,11 @@ mod tests {
             .expect("SKILL.md 檔頭要有 metadata.version")
     }
 
-    fn parts(v: &str) -> Vec<u32> {
-        v.split('.').map(|n| n.parse().unwrap()).collect()
+    /// 可以比較先後的版本：測試版（`0.34.0-beta.1`）排在同號的正式版之前。
+    fn parts(v: &str) -> (Vec<u32>, bool, String) {
+        let (numbers, pre) = v.split_once('-').unwrap_or((v, ""));
+        let numbers = numbers.split('.').map(|n| n.parse().unwrap()).collect();
+        (numbers, pre.is_empty(), pre.to_owned())
     }
 
     fn terminal() -> &'static Skill {

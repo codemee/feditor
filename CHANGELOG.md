@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-25
+
 ### 改進
 - HTML、SVG、Vue 檔案裡 `<style>` 與 `<script>` 的內容，依 CSS、JavaScript、JSON 上色。
 - CSS 的語法上色標出屬性名稱、選擇器、`@規則` 與色碼。
