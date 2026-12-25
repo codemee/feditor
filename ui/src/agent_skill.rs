@@ -30,7 +30,7 @@ impl Skill {
             "feditor-terminal" => t(
                 "用 feditor terminal 指令操作 FEditor 的終端機（開新終端機、送文字與按鍵、互相傳訊息）",
             ),
-            "feditor-extend" => t("客製 FEditor：寫巨集、預覽外掛、自訂語法與配色，並用 feditor install 安裝"),
+            "feditor-extend" => t("客製 FEditor：寫巨集、預覽外掛、自訂語法、配色與專案命令規則，並安裝到設定資料夾"),
             _ => "",
         }
     }
@@ -80,6 +80,10 @@ pub const SKILLS: &[Skill] = &[
                 include_str!("../../skills/feditor-extend/references/themes.md"),
             ),
             (
+                "references/project-commands.md",
+                include_str!("../../skills/feditor-extend/references/project-commands.md"),
+            ),
+            (
                 "examples/macros/uppercase.js",
                 include_str!("../../skills/feditor-extend/examples/macros/uppercase.js"),
             ),
@@ -106,6 +110,10 @@ pub const SKILLS: &[Skill] = &[
             (
                 "examples/themes/midnight.conf",
                 include_str!("../../skills/feditor-extend/examples/themes/midnight.conf"),
+            ),
+            (
+                "examples/project-commands/go.toml",
+                include_str!("../../skills/feditor-extend/examples/project-commands/go.toml"),
             ),
         ],
     },
@@ -460,7 +468,7 @@ mod tests {
                 "skills/feditor-extend/{rel} 和 examples/{name} 不一致，請重新複製"
             );
         }
-        assert_eq!(n, 7);
+        assert_eq!(n, 8);
     }
 
     /// 參考文件裡的語法檔範例要能被 FEditor 自己的解析器載入。
@@ -471,6 +479,20 @@ mod tests {
         let conf = after.split("```").nth(1).expect("Example 一節要有程式碼區塊");
         let (exts, _lang) = crate::syntax::parse_language(conf).expect("範例語法檔要能解析");
         assert_eq!(exts, ["lua"]);
+    }
+
+    /// 參考文件裡的專案命令規則範例要能被 FEditor 自己的解析器載入。
+    #[test]
+    fn the_project_command_example_in_the_extend_skill_loads() {
+        let md = extend().file("references/project-commands.md").unwrap().replace("\r\n", "\n");
+        let after = md.split("## Example").nth(1).expect("project-commands.md 要有 Example 一節");
+        let block = after.split("```").nth(1).expect("Example 一節要有程式碼區塊");
+        let toml = block.strip_prefix("toml\n").expect("範例要標成 toml");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("go.toml"), toml).unwrap();
+        let (rules, messages) = crate::project_rules::Rules::load(Some(dir.path()));
+        assert!(messages.is_empty(), "{messages:?}");
+        assert!(rules.supports("Go"));
     }
 
     #[test]

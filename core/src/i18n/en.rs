@@ -1065,8 +1065,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Drive FEditor's terminals with the feditor terminal command (open terminals, send text and keys, message each other)",
     ),
     (
-        "客製 FEditor：寫巨集、預覽外掛、自訂語法與配色，並用 feditor install 安裝",
-        "Customize FEditor: write macros, preview plugins, syntax files and color schemes, and install them with feditor install",
+        "客製 FEditor：寫巨集、預覽外掛、自訂語法、配色與專案命令規則，並安裝到設定資料夾",
+        "Customize FEditor: write macros, preview plugins, syntax files, color schemes and project command rules, and install them in the settings folder",
     ),
     ("已安裝", "Installed"),
     ("已安裝（內容不同，可以更新）", "Installed (different content, can be updated)"),

@@ -1,0 +1,35 @@
+# 專案命令規則的範例：Go 模組。
+# 放進設定資料夾下的 project-commands 資料夾，再按狀態列執行環境清單裡的「重新搜尋」。
+
+[tools.go]
+dirs = ["~/go/bin", "/usr/local/go/bin", "/opt/homebrew/bin"]
+hint_windows = "scoop install go"
+hint_unix = "brew install go, or see https://go.dev/dl"
+# go 沒有 --version，要用 go version
+version_args = ["version"]
+
+# 目前檔案所在的套件
+[[project]]
+languages = ["Go"]
+manifest = ["go.mod"]
+tool = "go"
+cwd = "file"
+
+[[project.command]]
+file = ["*_test.go"]
+args = ["test", "-v", "."]
+
+[[project.command]]
+args = ["run", "."]
+
+# 整個模組
+[[project]]
+languages = ["Go"]
+manifest = ["go.mod"]
+tool = "go"
+
+[[project.command]]
+args = ["test", "./..."]
+
+[[project.command]]
+args = ["build", "./..."]
