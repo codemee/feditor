@@ -1,0 +1,82 @@
+# Rust：Cargo 專案
+
+[tools.cargo]
+dirs = ["~/.cargo/bin"]
+hint_windows = "scoop install rustup"
+hint_unix = "brew install rustup, or see https://rustup.rs"
+
+[[project]]
+languages = ["Rust"]
+manifest = ["Cargo.toml"]
+tool = "cargo"
+
+# 主程式：src/main.rs 的執行檔名稱就是套件名稱
+[[project.lists.main]]
+values = "package.name"
+when = [{ exists = "src/main.rs" }]
+
+# 所有執行檔
+[[project.lists.bins]]
+values = "package.name"
+when = [{ exists = "src/main.rs" }]
+[[project.lists.bins]]
+files = ["src/bin/{name}.rs", "src/bin/{name}/main.rs"]
+when = [{ key = "package" }]
+[[project.lists.bins]]
+values = "bin.*.name"
+
+# 目前的檔案對應得到的命令排在最前面
+[[project.command]]
+id = "cargo:example:{name}"
+file = ["examples/{name}.rs", "examples/{name}/main.rs"]
+when = [{ key = "package" }]
+args = ["run", "--example", "{name}"]
+extra_sep = true
+
+[[project.command]]
+id = "cargo:test:{name}"
+file = ["tests/{name}.rs", "tests/{name}/main.rs"]
+when = [{ key = "package" }]
+args = ["test", "--test", "{name}"]
+extra_sep = true
+
+[[project.command]]
+id = "cargo:bin:{item}"
+file = ["src/main.rs"]
+each = "main"
+when = [{ list = "bins", min = 2 }]
+args = ["run", "--bin", "{item}"]
+extra_sep = true
+
+[[project.command]]
+id = "cargo:bin:{name}"
+file = ["src/bin/{name}.rs", "src/bin/{name}/main.rs"]
+when = [{ list = "bins", min = 2 }]
+args = ["run", "--bin", "{name}"]
+extra_sep = true
+
+# 只有一個執行檔，或指定了 default-run：cargo run 就夠；否則每個執行檔各一項
+[[project.command]]
+id = "cargo:run"
+when = [
+  { list = "bins", min = 1, max = 1 },
+  { list = "bins", min = 1, key = "package.default-run" },
+]
+args = ["run"]
+extra_sep = true
+
+[[project.command]]
+id = "cargo:bin:{item}"
+each = "bins"
+when = [{ list = "bins", min = 2, not = { key = "package.default-run" } }]
+args = ["run", "--bin", "{item}"]
+extra_sep = true
+
+[[project.command]]
+id = "cargo:test"
+args = ["test"]
+extra_sep = true
+
+[[project.command]]
+id = "cargo:build"
+args = ["build"]

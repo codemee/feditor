@@ -1,0 +1,22 @@
+# JavaScript／TypeScript：package.json 的 scripts
+
+[tools.npm]
+dirs = ["~/.volta/bin", "~/.asdf/shims", "/opt/homebrew/bin", "/usr/local/bin"]
+hint_windows = "scoop install nodejs-lts"
+hint_unix = "brew install node, or see https://nodejs.org"
+
+[[project]]
+languages = ["JavaScript/TypeScript"]
+manifest = ["package.json"]
+tool = "npm"
+# scripts 可以是任何東西（deploy、publish…），不自動挑第一個來執行，要使用者選過才行
+auto = false
+
+[[project.lists.scripts]]
+keys = "scripts"
+
+[[project.command]]
+id = "npm:script:{item}"
+each = "scripts"
+args = ["run", "{item}"]
+extra_sep = true

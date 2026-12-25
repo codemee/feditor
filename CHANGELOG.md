@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 新增
+- **專案命令可以自己擴充**：「在終端機執行」清單裡的專案命令改由 TOML 規則檔決定，把自己寫的規則放進設定資料夾的 `project-commands`，就能認得別種專案，也能取代或關掉內建的。格式見[專案命令的規則檔](docs/project-command-rules.md)，範例見 `examples/project-commands/go.toml`。
+- 專案命令多了三種：`package.json` 的 `scripts`（`npm run`，要先在清單選過才會執行）、PEP 723 單檔腳本（`uv run`）、`test_*.py` 與 `*_test.py` 的 pytest。
+
+### 改進
+- 專案命令超過 12 個時，其餘收進「更多…」，不再直接消失。
+
+### 修正
+- 用 `uv run` 執行時，額外參數前面不再多一個 `--`（uv 會把它原樣交給程式）。
+
 ## [0.34.0] - 2026-12-25
 
 ### 改進

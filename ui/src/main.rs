@@ -51,6 +51,7 @@ mod preview;
 mod preview_pane;
 mod preview_ui;
 mod project_cmd;
+mod project_rules;
 mod pty_tap;
 mod recent;
 mod recent_os;
@@ -1122,6 +1123,8 @@ enum Action {
     /// 移除一個裝進設定資料夾的檔案（種類，主檔名）：先跳確認對話框。
     RemoveExtension(ext_install::Kind, String),
     OpenSyntaxDir,
+    /// 開啟專案命令規則的資料夾。
+    OpenProjectRulesDir,
     /// 開關：重開時讓終端機裡原本在跑的 AI Agent 接續上次的對話。
     SetAgentResume(bool),
     /// 開啟 AI Agent 對應表（`agents.conf`）；還沒有這個檔就先用內建內容建立。
@@ -1484,6 +1487,8 @@ struct App {
     runtime: runtime_env::Resolver,
     /// 專案命令（`cargo run`、`uv run`…）的背景搜尋與快取，見 `project_cmd`。
     project_runtime: project_cmd::Resolver,
+    /// 使用者的專案命令規則放在哪裡；`None` 只用內建的（測試不能受這台機器上的檔案影響）。
+    project_rules_dir: Option<PathBuf>,
     /// 「執行目前檔案」上次用的終端機（識別編號）；還在就重複使用，不會每次都多開一個。
     run_terminal: Option<u64>,
     allow_close: bool,
@@ -1605,6 +1610,7 @@ impl App {
             open_default_apps: file_assoc::open_default_apps_page,
             runtime: runtime_env::Resolver::default(),
             project_runtime: project_cmd::Resolver::default(),
+            project_rules_dir: None,
             run_terminal: None,
             allow_close: false,
             modal: None,
@@ -2709,9 +2715,21 @@ impl App {
         &self,
         ctx: &egui::Context,
     ) -> Option<std::sync::Arc<project_cmd::ProjectResolved>> {
-        let lang = self.run_lang().filter(|l| project_cmd::supports(l))?;
+        let lang = self.run_lang().filter(|l| self.project_runtime.supports(l))?;
         self.project_runtime
             .get(ctx, lang, self.doc.path.as_deref()?)
+    }
+
+    /// 重讀使用者的專案命令規則（設定資料夾下的 `project-commands`）；內建的規則一直都在。壞掉的檔案略過並提示。
+    fn load_project_rules(&mut self) {
+        let Some(dir) = self.project_rules_dir.as_deref() else {
+            return;
+        };
+        let (rules, messages) = project_rules::Rules::load(Some(dir));
+        self.project_runtime.set_rules(rules);
+        for m in messages {
+            self.push(LogKind::Warn, m);
+        }
     }
 
     /// 能不能「在終端機執行」目前的檔案：有直譯器規則（Python、shell 腳本），或找到了能執行的專案命令（Rust 的 Cargo 專案…）。
@@ -2726,7 +2744,7 @@ impl App {
     /// 手動選的專案命令、狀態列上選定（或自動找到）的直譯器、最後才是第一個專案命令。
     fn run_current_file(&mut self, ctx: &egui::Context) {
         let rule = self.run_rule();
-        let lang = self.run_lang().filter(|l| project_cmd::supports(l));
+        let lang = self.run_lang().filter(|l| self.project_runtime.supports(l));
         let Some(path) = self
             .doc
             .path
@@ -2737,7 +2755,7 @@ impl App {
                 t("請先儲存檔案再執行")
             } else {
                 t(
-                    "這個檔案不能在終端機執行：支援 Python、有 shebang 或副檔名明確的 shell 腳本（.sh、.zsh、.ps1、.bat…），以及有專案設定檔的 Rust、Python 專案",
+                    "這個檔案不能在終端機執行：支援 Python、有 shebang 或副檔名明確的 shell 腳本（.sh、.zsh、.ps1、.bat…），以及有專案設定檔的專案（Rust、Python、JavaScript…）",
                 )
             };
             self.push(LogKind::Info, message.to_owned());
@@ -2802,6 +2820,14 @@ impl App {
                 );
             }
             project_cmd::Active::None => {
+                // 有命令但沒有一個可以自動用（npm 的腳本）：請使用者先選
+                if project.as_ref().is_some_and(|p| !p.commands.is_empty()) {
+                    self.push(
+                        LogKind::Info,
+                        t("請先在狀態列的執行環境清單選一個專案命令，再按執行").to_owned(),
+                    );
+                    return;
+                }
                 let notice = project.as_ref().and_then(|p| p.notices.first());
                 match (rule, notice) {
                     (_, Some(notice)) => self.push(LogKind::Warn, notice_text(notice)),
@@ -4129,6 +4155,7 @@ impl App {
             Action::ClosePreview(id) => self.close_preview(id),
             Action::OpenPreviewsDir => self.open_folder(preview::previews_dir()),
             Action::OpenSyntaxDir => self.open_folder(syntax::syntax_dir()),
+            Action::OpenProjectRulesDir => self.open_folder(project_rules::rules_dir()),
             Action::RemoveExtension(kind, name) => self.begin_remove(kind, &name, None, None),
             Action::OpenLocalFile(path) => {
                 if path.is_dir() {
@@ -4243,6 +4270,7 @@ impl App {
             }
             Action::RefreshRuntime(dir) => {
                 self.runtime.refresh(Some(&dir));
+                self.load_project_rules();
                 self.project_runtime.refresh();
             }
             Action::RunFile => self.run_current_file(ctx),
@@ -4879,7 +4907,7 @@ impl App {
                     t("在終端機執行目前的檔案（用狀態列上的執行環境；有未儲存的修改會先存檔）")
                 } else {
                     t(
-                        "在終端機執行目前的檔案（要先儲存成檔案，而且是 Python、有 shebang 或副檔名明確的 shell 腳本，或有專案設定檔的 Rust、Python 專案）",
+                        "在終端機執行目前的檔案（要先儲存成檔案，而且是 Python、有 shebang 或副檔名明確的 shell 腳本，或有專案設定檔的專案（Rust、Python、JavaScript…））",
                     )
                 };
                 ui.spacing_mut().item_spacing.x = 0.0; // 和下拉箭頭同一組：中間不留縫
@@ -6839,6 +6867,15 @@ impl App {
                         action = Some(Action::OpenSyntaxDir);
                     }
                 });
+                form_row(ui, t("專案命令"), |ui| {
+                    if ui
+                        .button(t("規則資料夾"))
+                        .on_hover_text(t("自訂的專案命令規則（*.toml）放在這裡：宣告哪種語言、找哪個專案設定檔、列出哪些命令。放好後在狀態列的執行環境清單按「重新搜尋」就會生效"))
+                        .clicked()
+                    {
+                        action = Some(Action::OpenProjectRulesDir);
+                    }
+                });
             });
         }
         if tab == 3 {
@@ -8345,9 +8382,9 @@ impl App {
 
                 // 執行環境（語言的左邊，前後各有分隔線自成一組）：Python、能判斷出直譯器的 shell 腳本才顯示。
                 // 做成和語言、編碼一樣的下拉清單，看得出來可以點；清單裡有所有候選、手動改選、重新搜尋
-                // Rust、Python 專案另外有專案命令（Cargo.toml、pyproject.toml 裡的命令），放在同一個清單的下一段
+                // 有專案設定檔的檔案另外有專案命令（Cargo.toml、package.json… 裡的命令），放在同一個清單的下一段
                 let rule = self.run_rule();
-                let lang = self.run_lang().filter(|l| project_cmd::supports(l));
+                let lang = self.run_lang().filter(|l| self.project_runtime.supports(l));
                 let project_found = self.project_commands(ui.ctx());
                 if (rule.is_some() || project_found.as_ref().is_some_and(|p| !p.is_empty()))
                     && let Some(file) = self.doc.path.as_deref()
@@ -8370,11 +8407,12 @@ impl App {
                             None => String::new(),
                         },
                         project_cmd::Active::None if pending => format!("{label}…"),
+                        project_cmd::Active::None if project_found.as_ref().is_some_and(|p| !p.commands.is_empty()) => t("選擇專案命令…").to_owned(),
                         project_cmd::Active::None => tf!("{}：找不到", label),
                     };
                     status_separator(ui);
                     // 找不到的時候，旁邊直接放一個重新搜尋鈕（剛建好環境、剛裝好工具不用先打開清單）
-                    let not_found = matches!(active, project_cmd::Active::None) && !pending;
+                    let not_found = matches!(active, project_cmd::Active::None) && !pending && project_found.as_ref().is_none_or(|p| p.commands.is_empty());
                     if not_found && icons::small_button(ui, Icon::Reload, t("重新搜尋執行環境"), true).clicked() {
                         action = Some(Action::RefreshRuntime(dir.to_path_buf()));
                     }
@@ -8382,6 +8420,7 @@ impl App {
                     egui::ComboBox::from_id_salt("runtime_env")
                         .icon(icons::combo_chevron)
                         .width(combo_width(ui, [text.as_str()]))
+                        .height(420.0) // 直接列出的專案命令（MAX_LISTED 個）不用捲動就看得完
                         .selected_text(text.as_str())
                         .show_ui(ui, |ui| {
                             flat_list(ui, |ui| {
@@ -8414,17 +8453,36 @@ impl App {
                                         tf!("專案命令（{}）", found_project.sources.join(", "))
                                     };
                                     ui.label(weak(ui, heading));
-                                    if rule.is_none() && !found_project.commands.is_empty() && ui.selectable_label(manual_command.is_none(), t("自動")).clicked() {
+                                    if rule.is_none() && found_project.commands.iter().any(|c| c.auto) && ui.selectable_label(manual_command.is_none(), t("自動")).clicked() {
                                         action = Some(Action::SetProjectCommand(command_key.clone(), None));
                                     }
-                                    for c in &found_project.commands {
+                                    let mut command_item = |ui: &mut egui::Ui, c: &project_cmd::ProjectCommand| {
                                         let selected = matches!(&active, project_cmd::Active::Command(a) if a.id == c.id);
                                         if ui.add(egui::Button::selectable(selected, c.label.as_str())).on_hover_text(c.tooltip()).clicked() {
                                             action = Some(Action::SetProjectCommand(command_key.clone(), Some(c.id.clone())));
                                         }
+                                    };
+                                    let (listed, more) = found_project.commands.split_at(found_project.commands.len().min(project_cmd::MAX_LISTED));
+                                    for c in listed {
+                                        command_item(ui, c);
+                                    }
+                                    // 命令太多（package.json 常有幾十個腳本）：其餘收進子選單，太長可以捲動
+                                    if !more.is_empty() {
+                                        ui.menu_button(tf!("更多…（{}）", more.len()), |ui| {
+                                            egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                                                flat_list(ui, |ui| {
+                                                    for c in more {
+                                                        command_item(ui, c);
+                                                    }
+                                                });
+                                            });
+                                        });
                                     }
                                     for notice in &found_project.notices {
-                                        ui.label(weak(ui, notice_text(notice))).on_hover_text(tf!("安裝提示：{}", notice.hint));
+                                        let line = ui.label(weak(ui, notice_text(notice)));
+                                        if !notice.hint.is_empty() {
+                                            line.on_hover_text(tf!("安裝提示：{}", notice.hint));
+                                        }
                                     }
                                 }
                                 ui.separator();
@@ -14251,6 +14309,8 @@ fn main() -> eframe::Result {
             }
             app.startup_paths = paths;
             app.startup_goto = goto;
+            app.project_rules_dir = project_rules::rules_dir();
+            app.load_project_rules();
             // 只在真正啟動時檢查（測試也會建立 App，不能受這台機器上 skill 的狀態影響）
             app.check_outdated_skills();
             if let Some(listener) = listener {

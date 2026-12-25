@@ -881,26 +881,22 @@ impl App {
         });
     }
 
-    /// 在終端機執行專案命令（`cargo run`、`uv run 檔案`…）：資料夾是命令自己的（設定檔所在的資料夾），
-    /// 和檔案所在的資料夾不同時先切過去；`takes_file` 的命令才在後面接目前的檔案。
+    /// 在終端機執行專案命令（`cargo run`、`uv run 檔案`…）：資料夾是命令自己的（通常是設定檔所在的資料夾），
+    /// 和檔案所在的資料夾不同時先切過去。
     pub(crate) fn run_project_command(
         &mut self,
         command: &crate::project_cmd::ProjectCommand,
         file: &std::path::Path,
         extra_args: &str,
     ) {
-        let (command, file_text, extra) = (
-            command.clone(),
-            file.to_string_lossy().into_owned(),
-            extra_args.to_owned(),
-        );
+        let (command, extra) = (command.clone(), extra_args.to_owned());
         let cwd = command.cwd.clone();
         let cd_always = file.parent() != Some(cwd.as_path());
         self.run_line_in_terminal(Some(&cwd), cd_always, move |kind| {
             kind.command_line(
                 &command.program.to_string_lossy(),
                 &command.args,
-                command.takes_file.then_some(file_text.as_str()),
+                None,
                 command.extra_sep,
                 &extra,
             )

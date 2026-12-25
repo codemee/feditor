@@ -1,0 +1,42 @@
+# Python：poetry 專案
+
+[tools.poetry]
+dirs = ["~/.local/bin"]
+hint_windows = "pipx install poetry"
+hint_unix = "pipx install poetry"
+
+[[project]]
+languages = ["Python"]
+manifest = ["pyproject.toml"]
+evidence = ["poetry.lock"]
+when = [{ exists = "poetry.lock" }, { key = "tool.poetry" }]
+tool = "poetry"
+
+[[project.lists.scripts]]
+keys = "project.scripts"
+[[project.lists.scripts]]
+keys = "tool.poetry.scripts"
+
+[[project.command]]
+id = "poetry:pytest"
+file = ["test_*.py", "*_test.py"]
+when = [{ name = "pytest", names_in = [
+  "project.dependencies",
+  "project.optional-dependencies.*",
+  "dependency-groups.*",
+  "tool.poetry.dependencies",
+  "tool.poetry.dev-dependencies",
+  "tool.poetry.group.*.dependencies",
+] }]
+args = ["run", "pytest", "{file}"]
+
+[[project.command]]
+id = "poetry:file"
+args = ["run", "python", "{file}"]
+extra_sep = true
+
+[[project.command]]
+id = "poetry:script:{item}"
+each = "scripts"
+args = ["run", "{item}"]
+extra_sep = true
