@@ -16,9 +16,9 @@ eframe = "0.38"
 raw-window-handle = "0.6"
 egui_extras = { version = "0.38", features = ["svg", "image"] }
 encoding_rs = "0.8.44"
-feditor-core = { version = "0.34.0", path = "../core" }
-feditor-script = { version = "0.34.0", path = "../script" }
-feditor-script-js = { version = "0.34.0", path = "../script-js" }
+feditor-core = { version = "0.35.0", path = "../core" }
+feditor-script = { version = "0.35.0", path = "../script" }
+feditor-script-js = { version = "0.35.0", path = "../script-js" }
 fontique = "0.13"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 notify = "8"
