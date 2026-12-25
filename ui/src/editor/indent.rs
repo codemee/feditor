@@ -6,7 +6,7 @@
 //! 縮排用的字元一律跟隨全域設定：「改用空白」時一層是 Tab 欄寬個空白，否則是一個 Tab。
 //! 括號只計「一般程式碼」的：字串與註解裡的 `{ ( [` 不算（用語法上色的分詞結果判斷）。
 
-use crate::syntax::{IndentStyle, Kind, Language, State, highlight_line};
+use crate::syntax::{Carry, IndentStyle, Kind, Language, State, highlight_line};
 use feditor_core::motion;
 
 /// 縮排一層的字串（依「改用空白」與 Tab 欄寬）。
@@ -155,6 +155,15 @@ pub enum LineIndent {
     Same,
 }
 
+/// 行首的空白是不是內容的一部分（區塊註解、多行字串）。HTML 內嵌的 CSS／JavaScript、
+/// 分行寫的 `<script …>` 標籤雖然也有跨行狀態，行首仍然只是縮排。
+fn in_multiline_text(state: State) -> bool {
+    !matches!(
+        state,
+        State::Normal | State::EmbedTag(_) | State::Embedded(_, Carry::Normal)
+    )
+}
+
 /// 逐行算出每一行該怎麼處理。`lines` 是整份文件（深度要從頭累計）。
 pub fn scan(lang: Option<&Language>, lines: &[String]) -> Vec<LineIndent> {
     let Some(lang) = lang else {
@@ -206,7 +215,7 @@ pub fn scan(lang: Option<&Language>, lines: &[String]) -> Vec<LineIndent> {
         if local > 0 && brace {
             frames.push(local);
         }
-        let item = if state != State::Normal {
+        let item = if in_multiline_text(state) {
             LineIndent::Keep
         } else if line.trim().is_empty() {
             LineIndent::Blank
@@ -449,6 +458,18 @@ mod tests {
         assert_eq!(
             reformat(python(), triple),
             "s = \"\"\"\n   keep  \n\"\"\"\nx = 1"
+        );
+    }
+
+    #[test]
+    fn reformat_treats_embedded_css_and_javascript_like_the_rest_of_the_html() {
+        let _t = Tabs::set(4, true);
+        let html = "<style>\n\ta { color: red; }  \n  \n\t/* x\n\tkeep  \n\t*/\n\t</style>  \n\
+                    <script\n\tdefer>\n\tf();  \n\tlet s = `a\n\tkeep  \n`;\n\t</script>  ";
+        assert_eq!(
+            reformat(language_for_name("x.html"), html),
+            "<style>\n    a { color: red; }\n\n    /* x\n\tkeep  \n\t*/\n    </style>\n\
+             <script\n    defer>\n    f();\n    let s = `a\n\tkeep  \n`;\n    </script>"
         );
     }
 
