@@ -1,0 +1,27 @@
+# Python：專案虛擬環境裡已經裝好的程式，直接執行，不需要 uv 或 poetry
+
+[[project]]
+languages = ["Python"]
+manifest = ["pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg", "setup.py", "requirements.txt"]
+program_dirs = [".venv/{bin}", "venv/{bin}", "env/{bin}"]
+
+[[project.command]]
+id = "venv:pytest"
+file = ["test_*.py", "*_test.py"]
+program = "pytest"
+args = ["{file}"]
+
+[[project]]
+languages = ["Python"]
+manifest = ["pyproject.toml"]
+program_dirs = [".venv/{bin}", "venv/{bin}", "env/{bin}"]
+
+[[project.lists.scripts]]
+keys = "project.scripts"
+[[project.lists.scripts]]
+keys = "tool.poetry.scripts"
+
+[[project.command]]
+id = "venv:script:{item}"
+each = "scripts"
+program = "{item}"

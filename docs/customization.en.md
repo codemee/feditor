@@ -4,6 +4,8 @@
 
 # Customization and settings file
 
+Rule files for project commands have their own page: [Project command rules](project-command-rules.en.md).
+
 ## Interface language
 
 The **interface language** is a three-state button in the settings panel: "Follow system" (globe), "中文" (Chinese, a "中" icon), or "English" (an "En" icon); each click cycles to the next one and takes effect immediately without a restart. "Follow system" decides by the operating system's language: Chinese on a Chinese system, English otherwise. It is stored as `language` (`system` / `zh` / `en`) in the settings file. What is translated is the interface text, tooltips, and messages; documents such as the README, and the comment inside recorded macro files, are not affected.

@@ -1,0 +1,50 @@
+# Python：uv 專案，以及 PEP 723 單檔腳本
+
+[tools.uv]
+dirs = ["~/.local/bin", "~/.cargo/bin"]
+hint_windows = "scoop install uv"
+hint_unix = "brew install uv"
+
+[[project]]
+languages = ["Python"]
+manifest = ["pyproject.toml"]
+evidence = ["uv.lock"]
+when = [{ exists = "uv.lock" }, { key = "tool.uv" }]
+tool = "uv"
+
+[[project.lists.scripts]]
+keys = "project.scripts"
+[[project.lists.scripts]]
+keys = "tool.poetry.scripts"
+
+# uv run 會把後面的參數原樣交給程式（連 -- 也會），所以不設 extra_sep
+[[project.command]]
+id = "uv:pytest"
+file = ["test_*.py", "*_test.py"]
+when = [{ name = "pytest", names_in = [
+  "project.dependencies",
+  "project.optional-dependencies.*",
+  "dependency-groups.*",
+  "tool.uv.dev-dependencies",
+] }]
+args = ["run", "pytest", "{file}"]
+
+[[project.command]]
+id = "uv:file"
+args = ["run", "{file}"]
+
+[[project.command]]
+id = "uv:script:{item}"
+each = "scripts"
+args = ["run", "{item}"]
+
+# PEP 723：檔案開頭用註解寫好相依套件的單檔腳本，不需要 pyproject.toml
+[[project]]
+languages = ["Python"]
+label = "PEP 723"
+when = [{ file_lines = ["# /// script", "# ///"] }]
+tool = "uv"
+
+[[project.command]]
+id = "uv:file"
+args = ["run", "{file}"]

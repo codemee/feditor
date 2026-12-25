@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Added
+- **Project commands can be extended**: the project commands in the "Run in terminal" list now come from TOML rule files. Put your own in the `project-commands` folder of the settings folder to support other kinds of projects, or to replace or turn off the built-in ones. See [Project command rules](docs/project-command-rules.en.md) and the example `examples/project-commands/go.toml`.
+- Three new kinds of project commands: the `scripts` in `package.json` (`npm run`; one has to be picked in the list before Run starts it), PEP 723 single-file scripts (`uv run`), and pytest for `test_*.py` and `*_test.py`.
+
+### Improved
+- When there are more than 12 project commands, the rest are under "More…" instead of disappearing.
+
+### Fixed
+- With `uv run`, the extra arguments no longer get an additional `--` in front (uv passes it on to the program).
+
 ## [0.34.0] - 2026-12-25
 
 ### Improved

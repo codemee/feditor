@@ -2,7 +2,7 @@
 
 # Project commands (design draft)
 
-> Status: stages 1 and 2 of section 10 are implemented (Cargo, uv, poetry, `.venv` scripts; the code is in `ui/src/project_cmd.rs`); stage 3 (PEP 723, pytest, npm, Makefile, `go`) is not done. Where the implementation differs from the draft is listed in "Implementation notes" at the end. The goal is to let "Run in terminal" offer, besides "which interpreter runs this file", the commands that a project's configuration file provides (`cargo run`, `uv run`, ...), and to offer something clickable only when the tool it needs is actually installed.
+> Status: stages 1 and 2 of section 10, and PEP 723, pytest, npm and the count limit from stage 3, are implemented. The built-in commands now come from declarative rule files, and users can add their own (see [Project command rules](project-command-rules.en.md); the code is in `ui/src/project_rules.rs` and `ui/src/project_cmd.rs`). Makefile and a built-in `go` are not done. Where the implementation differs from the draft is listed in "Implementation notes" at the end. The goal is to let "Run in terminal" offer, besides "which interpreter runs this file", the commands that a project's configuration file provides (`cargo run`, `uv run`, ...), and to offer something clickable only when the tool it needs is actually installed.
 
 ## 1. Goals and non-goals
 
@@ -183,6 +183,8 @@ Project commands (Cargo.toml)
 
 ## 8. Why built-in providers and not plugins
 
+> The approach taken later sits between the two: a provider is now a declarative rule file interpreted by one engine in the program, with the same format for the built-in ones and the user's own. A rule can only describe which project file to read and which commands to list, it cannot run code, so no new host API and no new security boundary were needed.
+
 - The existing plugins (macros, preview) run in a sandbox that cannot read files or reach the network. Letting a plugin look for project configuration files means designing a new set of host APIs first (walk up folders, read files, query tools), which is redoing a security boundary.
 - Only a few configuration files need support, their formats are fixed, and code in the program is easy to test and behaves the same on all three platforms.
 - The provider interface (input a file path, output `Finding`s) is deliberately narrow: if someone really wants to add a language later, this interface can be opened up as the plugin API without redesign. The decision whether to do that waits until then.
@@ -200,7 +202,7 @@ Project commands (Cargo.toml)
 
 1. **Skeleton**: add `ui/src/project_cmd.rs` (data structures, tool detection, `Finding` and the provider interface), add the project-command field to `Resolved`, show the dropdown in sections, make `run_in_terminal` accept "program + arguments + cwd". Cargo only at first. Tests use a fake file system and a fake `PATH` and cover the "tool present", "tool missing" and "tool broken" outcomes, confirming the latter two produce only a notice and no clickable item.
 2. **Python**: uv / poetry / `.venv` scripts, plus the missing-tool notices.
-3. **Extensions**: PEP 723, pytest, npm, Makefile, `go`; count limit and search.
+3. **Extensions**: PEP 723, pytest, npm, count limit (done, with rule files); Makefile, `go` (not built in yet; `go` has an [example rule file](../examples/project-commands/go.toml)); search.
 4. Later, evaluate whether to open the provider interface as a plugin API.
 
 ## 11. What the tests must cover
@@ -213,6 +215,10 @@ Project commands (Cargo.toml)
 
 ## 12. Implementation notes
 
+- The providers are rule files (`ui/project_commands/*.toml`) interpreted by `project_rules`; identifiers such as `cargo:run` and `uv:file` are unchanged, so choices remembered earlier still work.
+- The list shows 12 commands directly and puts the rest under "More…"; one list read from a project holds at most 200 items.
+- npm scripts never run automatically (`auto = false` in the rule): pick one in the list first, until then the status bar shows "Choose a project command…". The tooltip shows what the script really runs.
+- `uv run` passes everything after the command to the program as is, `--` included, so no `--` is put before the extra arguments.
 - The data structures differ slightly from the draft: a provider produces `Finding`s (with `CommandSpec`s not yet bound to a tool path), and `resolve` turns them into `ProjectCommand`s after detecting the tools; for a `.venv` script `CommandSpec.program` is the script's path and `Finding.tool` is `None`.
 - Remembered choice: the key is `project#cmd:language` (for example `/code/app#cmd:Python`), the value is the command's `id`, stored in the existing `runtime_choices`; picking an interpreter or "Auto" also clears the project-command choice of the same project.
 - The notices are unified as "Found a project configuration (evidence), but tool is not installed" and "... but tool cannot run: reason", where the evidence is like `Cargo.toml` or `pyproject.toml, uv.lock`.
