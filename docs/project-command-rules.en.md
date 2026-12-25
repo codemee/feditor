@@ -116,6 +116,76 @@ args = ["run", "{item}"]
 | `list = "bins"`, `min`, `max` | The number of items in the list is in range (`min` is 1 by default) |
 | `not = { … }` | The conditions inside do not hold |
 
+## Worked examples: how commands are found
+
+### FEditor itself (Rust)
+
+Opening `ui/src/main.rs` lists `cargo run`, `cargo test` and `cargo build`.
+
+1. **Pick the rules by language**: a `.rs` file is Rust, so the built-in [`cargo.toml`](../ui/project_commands/cargo.toml) applies.
+2. **Look upwards for the project file**: the rule says `manifest = ["Cargo.toml"]`. There is none in `ui/src/`, but there is one in `ui/`, so the search stops there. The project root has one too, but the nearest wins, so the commands run in `ui/`.
+3. **Build the list**: the rule's `bins` list collects every executable. Here there is only `src/main.rs`, named after `package.name`, which gives one item: `feditor`.
+4. **Filter the commands with conditions**: there is exactly one executable, so the first condition below holds and `cargo run` is listed. With two or more and no `default-run`, each executable gets its own `cargo run --bin name` instead. `cargo test` and `cargo build` have no conditions and are always listed.
+
+   ```toml
+   [[project.command]]
+   id = "cargo:run"
+   when = [
+     { list = "bins", min = 1, max = 1 },
+     { list = "bins", min = 1, key = "package.default-run" },
+   ]
+   args = ["run"]
+   extra_sep = true
+   ```
+
+5. **Check the tool**: `cargo` is looked up on `PATH` (then in `~/.cargo/bin`) and `cargo --version` is run. Only if that works do the commands go into the list; otherwise there is just a notice.
+6. **Press Run**: Rust has no interpreter, so unless you picked another command the first one is used: `cargo run` in `ui/`.
+
+With `core/src/lib.rs` the nearest file is `core/Cargo.toml`. That crate is only a library, `bins` is empty, and only `cargo test` and `cargo build` are listed.
+
+### tubetran (Python, a uv project)
+
+The root of [tubetran](https://github.com/codemee/tubetran) has a `pyproject.toml`, a `uv.lock` and a `.venv`. The parts of `pyproject.toml` that matter for commands are:
+
+```toml
+[project.scripts]
+tubetran = "tubetran.cli:main"
+
+[dependency-groups]
+dev = ["httpx>=0.28.1", "pyinstaller>=6.22.3", "pytest>=9.2.0"]
+```
+
+Opening `tubetran/cli.py` lists `uv run cli.py`, `uv run tubetran`, and `tubetran` run directly from `.venv`.
+
+1. **Pick the rules by language**: Python has three built-in rule files and all are tried. For each, the project file found upwards is the `pyproject.toml` in the root, where the commands also run.
+2. **Decide what kind of project it is**:
+
+   | Rule file | Condition | Result |
+   |---|---|---|
+   | [`uv.toml`](../ui/project_commands/uv.toml) | `uv.lock` or `[tool.uv]` exists | `uv.lock` exists, applies |
+   | [`poetry.toml`](../ui/project_commands/poetry.toml) | `poetry.lock` or `[tool.poetry]` exists | Neither, skipped |
+   | [`python-venv.toml`](../ui/project_commands/python-venv.toml) | The virtual environment contains the program | `.venv` has `tubetran`, applies |
+
+3. **Expand commands from a list**: the `scripts` list reads every key of `project.scripts`; putting it in `{item}` gives `uv run tubetran`.
+
+   ```toml
+   [[project.lists.scripts]]
+   keys = "project.scripts"
+
+   [[project.command]]
+   id = "uv:script:{item}"
+   each = "scripts"
+   args = ["run", "{item}"]
+   ```
+
+4. **Check the tool**: the `uv run` commands are listed only if `uv --version` works. Without uv there is just a notice, but `tubetran` in `.venv` does not need uv and can still be picked.
+5. **Press Run**: Python has an interpreter, which still runs the current file by default; once you pick `uv run tubetran` in the list, it is remembered for this project.
+
+With other files:
+
+- `tests/test_transcribe_audio.py`: the name matches `test_*.py` and the `dev` dependencies include pytest, so `uv run pytest test_transcribe_audio.py` is added at the top; `.venv` has pytest too, which adds one that runs directly.
+- `tubetran/static/app.js`: there is no `package.json` above it, so there are no commands.
+
 ## Security
 
 - Rules are read only from FEditor itself and your settings folder, **never from the project folder**, so opening someone else's project adds no rules.

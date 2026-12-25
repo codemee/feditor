@@ -116,6 +116,76 @@ args = ["run", "{item}"]
 | `list = "bins"`、`min`、`max` | 清單的項目數在範圍內（`min` 沒寫是 1） |
 | `not = { … }` | 裡面的條件不成立 |
 
+## 實例：命令是怎麼找到的
+
+### FEditor 自己（Rust）
+
+開啟 `ui/src/main.rs`，會列出 `cargo run`、`cargo test`、`cargo build`。
+
+1. **用語言挑規則**：`.rs` 檔的語言是 Rust，用到內建的 [`cargo.toml`](../ui/project_commands/cargo.toml)。
+2. **往上找設定檔**：規則寫 `manifest = ["Cargo.toml"]`。`ui/src/` 沒有，`ui/` 有，就停在這裡。專案根目錄也有一份，但最近的優先，所以命令在 `ui/` 執行。
+3. **算出清單**：規則的 `bins` 清單收集所有執行檔。這裡只有 `src/main.rs`，名稱取 `package.name`，結果是一項：`feditor`。
+4. **用條件篩選命令**：執行檔剛好一個，下面的第一個條件成立，所以列出 `cargo run`。有兩個以上、又沒指定 `default-run` 時，改成每個執行檔各一項 `cargo run --bin 名稱`。`cargo test`、`cargo build` 沒有條件，一定會列。
+
+   ```toml
+   [[project.command]]
+   id = "cargo:run"
+   when = [
+     { list = "bins", min = 1, max = 1 },
+     { list = "bins", min = 1, key = "package.default-run" },
+   ]
+   args = ["run"]
+   extra_sep = true
+   ```
+
+5. **確認工具能用**：在 `PATH`（沒有再試 `~/.cargo/bin`）找到 `cargo`，並執行 `cargo --version`。成功才放進清單，否則只顯示一行說明。
+6. **按「執行」**：Rust 沒有直譯器，沒選過別的命令時就用第一個，在 `ui/` 執行 `cargo run`。
+
+換成 `core/src/lib.rs`，最近的是 `core/Cargo.toml`，那裡只有函式庫，`bins` 是空的，所以只列 `cargo test` 和 `cargo build`。
+
+### tubetran（Python，uv 專案）
+
+[tubetran](https://github.com/codemee/tubetran) 的根目錄有 `pyproject.toml`、`uv.lock` 和 `.venv`。`pyproject.toml` 裡和命令有關的是：
+
+```toml
+[project.scripts]
+tubetran = "tubetran.cli:main"
+
+[dependency-groups]
+dev = ["httpx>=0.28.1", "pyinstaller>=6.22.3", "pytest>=9.2.0"]
+```
+
+開啟 `tubetran/cli.py`，會列出 `uv run cli.py`、`uv run tubetran`，以及直接執行 `.venv` 裡的 `tubetran`。
+
+1. **用語言挑規則**：Python 有三份內建規則，都會試。設定檔都是往上找到的根目錄那份 `pyproject.toml`，命令也在根目錄執行。
+2. **判斷是哪種專案**：
+
+   | 規則 | 條件 | 結果 |
+   |---|---|---|
+   | [`uv.toml`](../ui/project_commands/uv.toml) | 有 `uv.lock` 或 `[tool.uv]` | 有 `uv.lock`，成立 |
+   | [`poetry.toml`](../ui/project_commands/poetry.toml) | 有 `poetry.lock` 或 `[tool.poetry]` | 都沒有，跳過 |
+   | [`python-venv.toml`](../ui/project_commands/python-venv.toml) | 虛擬環境裡有這個程式 | `.venv` 裡有 `tubetran`，成立 |
+
+3. **從清單展開命令**：`scripts` 清單讀 `project.scripts` 的每個鍵，代入 `{item}` 就得到 `uv run tubetran`。
+
+   ```toml
+   [[project.lists.scripts]]
+   keys = "project.scripts"
+
+   [[project.command]]
+   id = "uv:script:{item}"
+   each = "scripts"
+   args = ["run", "{item}"]
+   ```
+
+4. **確認工具能用**：`uv --version` 成功才列出 `uv run` 的命令。沒有 uv 時只顯示一行說明，但 `.venv` 裡的 `tubetran` 不需要 uv，照樣能選。
+5. **按「執行」**：Python 有直譯器，預設仍是用它執行目前的檔案；在清單選過 `uv run tubetran` 之後，這個專案就記住它。
+
+換成別的檔案：
+
+- `tests/test_transcribe_audio.py`：檔名符合 `test_*.py`，`dev` 相依裡又有 pytest，所以最前面多了 `uv run pytest test_transcribe_audio.py`；`.venv` 裡也有 pytest，另外多一項直接執行的。
+- `tubetran/static/app.js`：往上找不到 `package.json`，沒有任何命令。
+
 ## 安全
 
 - 規則只從內建與你的設定資料夾讀，**不會讀專案資料夾裡的規則檔**，打開別人的專案不會多出規則。
