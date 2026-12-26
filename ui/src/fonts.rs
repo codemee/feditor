@@ -306,13 +306,118 @@ fn build_editor_fonts(family: Option<&str>) -> egui::FontDefinitions {
 }
 
 /// 微軟正黑體的檔案內容。整個程式只讀一次、不釋放，讓字型設定重建時不必重複複製這份大檔案。
-pub(crate) fn cjk_font_bytes() -> Option<&'static [u8]> {
+fn cjk_font_bytes() -> Option<&'static [u8]> {
     static BYTES: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
         std::fs::read(r"C:\Windows\Fonts\msjh.ttc")
             .ok()
             .map(|bytes| &*Box::leak(bytes.into_boxed_slice()))
     })
+}
+
+/// 圖表（Mermaid、DOT）用的中文後備字型。整個程式只找一次、不釋放。
+///
+/// 介面文字缺字時 egui 會自己向系統要字型，圖表沒有這個機制：畫圖的字型資料庫裡只有編輯區字型和這一個，
+/// 給不出來的話中文就全部變成方框。Windows 用微軟正黑體，其他系統（或沒有正黑體時）向系統查詢繁體中文字型。
+pub(crate) fn diagram_cjk_font() -> Option<&'static [u8]> {
+    static BYTES: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        cjk_font_bytes().or_else(|| system_cjk_font().map(|bytes| &*Box::leak(bytes.into())))
+    })
+}
+
+/// 向系統查詢繁體中文字型，回傳只含那一款字型的檔案內容。
+fn system_cjk_font() -> Option<Vec<u8>> {
+    use fontique::{FallbackKey, Language, Script};
+    // 先指名繁體的黑體。只問系統的話，macOS 可能給簡體的 Heiti SC，Linux 可能給明體
+    const PREFERRED: [&str; 6] = [
+        "PingFang TC",
+        "Heiti TC",
+        "Noto Sans CJK TC",
+        "Noto Sans TC",
+        "Source Han Sans TC",
+        "Source Han Sans TW",
+    ];
+    let (mut collection, mut cache) = new_collection();
+    let mut ids: Vec<_> = PREFERRED
+        .iter()
+        .filter_map(|name| collection.family_id(name))
+        .collect();
+    let han = Script::from_bytes(*b"Hani");
+    let taiwan = Language::parse("zh-TW").ok();
+    for locale in [taiwan.as_ref(), None] {
+        ids.extend(collection.fallback_families(FallbackKey::new(han, locale)));
+    }
+    ids.into_iter().find_map(|id| {
+        let font = load_face(&collection.family(id)?, &mut cache)?;
+        // 新版 macOS 的蘋方用的是這裡畫不出來的字形格式，要確認真的有外框
+        has_outlines(&font.bytes, font.index, "中文圖體")
+            .then(|| single_face(&font.bytes, font.index))?
+    })
+}
+
+/// 這個字型是不是每個字都有外框可畫。
+fn has_outlines(bytes: &[u8], index: u32, text: &str) -> bool {
+    use skrifa::{FontRef, MetadataProvider};
+    let Ok(font) = FontRef::from_index(bytes, index) else {
+        return false;
+    };
+    let (charmap, outlines) = (font.charmap(), font.outline_glyphs());
+    text.chars().all(|ch| {
+        charmap
+            .map(ch)
+            .is_some_and(|glyph| outlines.get(glyph).is_some())
+    })
+}
+
+/// 從字型集合檔（.ttc）取出一款，組成獨立的字型檔。
+///
+/// 畫圖的程式補缺字時，會用集合裡第一款有那個字的字型。Noto Sans CJK 的第一款是日文，
+/// 整個檔案交過去的話，繁體中文會畫成日文字形。
+fn single_face(bytes: &[u8], index: u32) -> Option<Vec<u8>> {
+    use skrifa::{FontRef, raw::TableProvider as _};
+    if !bytes.starts_with(b"ttcf") {
+        return Some(bytes.to_vec());
+    }
+    let font = FontRef::from_index(bytes, index).ok()?;
+    let directory = font.table_directory();
+    let tables: Vec<_> = directory
+        .table_records()
+        .iter()
+        .filter_map(|record| {
+            let data = font.data_for_tag(record.tag())?;
+            Some((record.tag(), record.checksum(), data.as_bytes()))
+        })
+        .collect();
+
+    let count = u16::try_from(tables.len()).ok().filter(|n| *n > 0)?;
+    let entry_selector = count.ilog2() as u16;
+    let search_range = 16 << entry_selector;
+    let header = 12 + 16 * tables.len();
+    let size = header + tables.iter().map(|t| t.2.len() + 3).sum::<usize>();
+    let mut out = Vec::with_capacity(size);
+    out.extend(directory.sfnt_version().to_be_bytes());
+    for value in [
+        count,
+        search_range,
+        entry_selector,
+        count * 16 - search_range,
+    ] {
+        out.extend(value.to_be_bytes());
+    }
+    let mut offset = header;
+    for (tag, checksum, data) in &tables {
+        out.extend(tag.to_be_bytes());
+        out.extend(checksum.to_be_bytes());
+        out.extend(u32::try_from(offset).ok()?.to_be_bytes());
+        out.extend(u32::try_from(data.len()).ok()?.to_be_bytes());
+        offset += data.len().next_multiple_of(4);
+    }
+    for (_, _, data) in &tables {
+        out.extend_from_slice(data);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    Some(out)
 }
 
 /// 符號後備字型的資料（只讀一次；沒有這個檔就不補）：Windows 用 Segoe UI Symbol，macOS 用 Apple Symbols。
@@ -373,6 +478,31 @@ mod tests {
         // 終端機的字型鏈是從等寬字型鏈複製的，也要有
         let fonts = build_fonts_with(None, None);
         assert!(fonts.families[&terminal_family()].contains(&"menlo".to_string()));
+    }
+
+    /// 圖表的中文要有字可畫，而且只給一款字型：給整個 .ttc 的話，畫圖時會挑到裡面的日文字形。
+    /// Linux 機器上沒有中文字型（例如精簡的容器、CI）就跳過；macOS 一定有，不能跳過。
+    #[test]
+    fn diagram_font_is_one_face_that_draws_chinese() {
+        let Some(bytes) = system_cjk_font() else {
+            assert!(!cfg!(target_os = "macos"), "macOS 應該找得到中文字型");
+            eprintln!("這台機器沒有中文字型，跳過");
+            return;
+        };
+        assert!(!bytes.starts_with(b"ttcf"), "應該只有一款字型");
+        assert!(has_outlines(&bytes, 0, "中文圖體"));
+        // 有 Noto Sans CJK 的機器（Ubuntu 預設）要拿到繁體的那一款，不是第一款的日文
+        if load_family(Some("Noto Sans CJK TC")).is_some() && !cfg!(target_os = "macos") {
+            use skrifa::{FontRef, MetadataProvider, string::StringId};
+            let font = FontRef::new(&bytes).unwrap();
+            let name: String = font
+                .localized_strings(StringId::FAMILY_NAME)
+                .english_or_first()
+                .unwrap()
+                .chars()
+                .collect();
+            assert_eq!(name, "Noto Sans CJK TC");
+        }
     }
 
     /// 家族名稱是否在清單裡（不分大小寫）；只有 Windows 的測試用到。
