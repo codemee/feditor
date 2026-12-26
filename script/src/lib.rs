@@ -102,6 +102,11 @@ pub trait EditorApi {
         false
     }
 
+    /// 使用者在 `alert`／`confirm` 的對話框要求停止巨集：腳本引擎要立刻結束執行，不能讓腳本攔住。
+    fn stopped(&self) -> bool {
+        false
+    }
+
     /// 從位置 `from` 開始找（`opts.backward` 時找 `from` 之前），回傳找到的字元範圍。
     fn find(
         &mut self,

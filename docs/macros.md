@@ -242,9 +242,11 @@ editor.wrap("(", ")");
 
 | API | 說明 |
 |---|---|
-| `editor.alert(msg)` | 顯示訊息 |
+| `editor.alert(msg)` | 顯示訊息，按「確定」才繼續 |
 | `editor.confirm(msg)` | 詢問，回傳是否按了「是」 |
 | `console.log(...)` | 輸出到輸出窗格 |
+
+兩種對話框都有「停止巨集」，按了就中止並還原所有修改。等你回答的時間不算進執行時間上限。回答之前，編輯區顯示的是執行前的內容。
 
 ### 編輯指令：`editor.run(name, count = 1)`
 

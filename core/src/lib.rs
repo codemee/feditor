@@ -69,6 +69,15 @@ impl Buffer {
         }
     }
 
+    /// 只給畫面顯示用的複本：文字與修訂編號相同，沒有復原歷史。
+    pub fn display_copy(&self) -> Self {
+        Self {
+            rope: self.rope.clone(),
+            revision: self.revision,
+            ..Self::default()
+        }
+    }
+
     /// 修訂編號：文字內容每被改動一次（含復原、重做）就加一，純讀取與沒有實際改動的呼叫不會變。
     pub fn revision(&self) -> u64 {
         self.revision

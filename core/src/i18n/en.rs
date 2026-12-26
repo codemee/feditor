@@ -44,6 +44,16 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("無法重新命名：{e}", "Cannot rename: {e}"),
     ("路徑沒有檔名", "The path has no file name"),
     ("尚未儲存", "Unsaved"),
+    // ── 系統的選檔視窗 ──
+    ("正在選擇檔案", "Choosing a file"),
+    (
+        "請在系統的選檔視窗裡選擇。找不到那個視窗時，它可能在其他視窗後面。",
+        "Choose in the system file dialog. If you cannot see it, it may be behind other windows.",
+    ),
+    (
+        "選檔時換了分頁，沒有儲存；請再另存一次",
+        "The tab changed while you were choosing a file, so nothing was saved; please save as again",
+    ),
     // ── 在檔案中尋找 ──
     ("請輸入要搜尋的文字", "Enter the text to search for"),
     ("找不到資料夾：{}", "Folder not found: {}"),
@@ -547,6 +557,20 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("配對碼", "Pairing code"),
     ("配對", "Pair"),
     ("確定", "OK"),
+    // ── 巨集的對話框 ──
+    ("確定(&O)", "&OK"),
+    ("是(&Y)", "&Yes"),
+    ("否(&N)", "&No"),
+    ("停止巨集(&S)", "&Stop macro"),
+    ("已停止巨集", "Macro stopped"),
+    (
+        "巨集意外中斷，沒有修改文件",
+        "The macro ended unexpectedly; the document was not changed",
+    ),
+    (
+        "巨集執行時換了分頁，沒有套用修改",
+        "The tab changed while the macro was running, so its changes were not applied",
+    ),
     ("改名", "Rename"),
     ("新增配對", "Add pairing"),
     ("已配對的機器", "Paired machines"),

@@ -242,9 +242,11 @@ Options for `opts`:
 
 | API | Description |
 |---|---|
-| `editor.alert(msg)` | Show a message |
+| `editor.alert(msg)` | Show a message; continues when you press OK |
 | `editor.confirm(msg)` | Ask; returns whether "Yes" was pressed |
 | `console.log(...)` | Write to the output pane |
+
+Both dialogs have a "Stop macro" button that aborts the macro and rolls back every change. The time you take to answer does not count towards the time limit. Until you answer, the editor shows the text as it was before the macro ran.
 
 ### Editing commands: `editor.run(name, count = 1)`
 

@@ -24,6 +24,7 @@ mod remote_pty;
 mod example_pack;
 mod ext_install;
 mod file_assoc;
+mod file_dialog;
 mod default_terminal;
 #[cfg(windows)]
 mod handoff;
@@ -377,15 +378,6 @@ fn apply_shell_menu(on: bool, labels: &shell_integration::Labels) -> Result<(), 
     }
 }
 
-/// 顯示系統的「開啟檔案」交談窗（可多選），從 `dir` 開始；取消回傳空清單。
-fn pick_files_in_dialog(dir: &std::path::Path) -> Vec<PathBuf> {
-    rfd::FileDialog::new()
-        .set_title(t("開啟檔案"))
-        .set_directory(dir)
-        .pick_files()
-        .unwrap_or_default()
-}
-
 /// 配色狀態鈕目前要顯示的圖示。
 fn theme_icon(choice: ThemeChoice) -> Icon {
     match choice {
@@ -444,7 +436,42 @@ enum Then {
     InstallExtension(Box<InstallJob>),
     /// 在 Finder 雙按的檔案：是＝在終端機執行，否＝開來編輯。
     RunFile(PathBuf),
+    /// 巨集（`App::macro_run`）的 `alert`／`confirm`。
+    MacroDialog,
 }
+
+/// 文件存檔之後（或使用者取消另存、存檔失敗）要接著做的事，見 [`App::after_save`]。
+#[derive(Clone, Copy)]
+enum AfterSave {
+    Nothing,
+    /// 雙按沒有檔案的分頁：存成功就記下工作階段。
+    SaveSession,
+    CloseTab,
+    ClosePane,
+    CloseWindow,
+}
+
+/// 在系統交談窗選好路徑之後要接著做的事，見 [`App::paths_picked`]。
+enum AfterPick {
+    /// 開啟選到的檔案，再處理還沒問的資料夾（一次拖進好幾個資料夾）。
+    Open(Vec<PathBuf>),
+    /// 把 `doc` 這份文件（見 [`App::doc_key`]）存到選到的路徑。
+    SaveAs { doc: DocKey, after: AfterSave },
+    RunMacro,
+    SearchFolder,
+    /// 安裝（或移除）第幾個 skill 到選到的資料夾。
+    Skill { skill: usize, install: bool },
+}
+
+/// 停在對話框的巨集。文字與編輯狀態借給它了，`App::doc` 裡這段時間放的是執行前的複本。
+struct MacroRun {
+    running: macros::Running,
+    doc: DocKey,
+    dialog: macros::Dialog,
+}
+
+/// 認出一份文件：路徑，與「未命名」的號碼。
+type DocKey = (Option<PathBuf>, usize);
 
 /// 等使用者確認的一次安裝或移除。
 struct InstallJob {
@@ -1435,8 +1462,12 @@ struct App {
     preview_focused: bool,
     /// 預覽窗格有輸入焦點時按下的瀏覽鍵（Home／End／PageUp…），由預覽窗格這一幀換成捲動位置。
     preview_nav: Option<preview_pane::PreviewNav>,
-    /// 拖進來的是資料夾時，用這個函式讓使用者從該資料夾選要開的檔案（預設是系統的「開啟檔案」交談窗；測試時換掉）。
-    pick_files_in: fn(&std::path::Path) -> Vec<PathBuf>,
+    /// 怎麼顯示系統的選檔交談窗（測試時換掉）。
+    file_dialogs: file_dialog::Backend,
+    /// 選檔交談窗開著，在背景等結果（Linux）；這段時間介面照常重畫，但不接受操作。
+    picking: Option<(file_dialog::Waiting, AfterPick)>,
+    /// 巨集跳出對話框、停下來等回答。
+    macro_run: Option<MacroRun>,
     /// 預覽窗格（窗格編號 → 狀態）。預覽窗格也是版面裡的葉子，但不在 `layout.others`。
     previews: std::collections::HashMap<panes::PaneId, preview_pane::PreviewPane>,
     /// 按 Ctrl+` 從編輯區跳進終端機之前所在的（窗格, 分頁），繞完一圈之後回到這裡。
@@ -1599,7 +1630,9 @@ impl App {
             pending_editor_focus: true,
             preview_focused: false,
             preview_nav: None,
-            pick_files_in: pick_files_in_dialog,
+            file_dialogs: Default::default(),
+            picking: None,
+            macro_run: None,
             previews: Default::default(),
             terminal_return: None,
             shells: terminal::detect_shells(),
@@ -2414,7 +2447,7 @@ impl App {
     }
 
     /// 雙按分頁：沒有檔案的文件走「另存新檔」，有檔案的就問新檔名（只改檔名，留在同一個資料夾）。
-    fn start_rename_tab(&mut self, i: usize) {
+    fn start_rename_tab(&mut self, i: usize, ctx: &egui::Context) {
         if i >= self.tabs.len() {
             return;
         }
@@ -2422,9 +2455,7 @@ impl App {
         if self.doc.terminal.is_some() {
             self.ask_rename_terminal(None);
         } else if self.doc.path.is_none() {
-            if self.save_as() {
-                self.save_session();
-            }
+            self.save_as(AfterSave::SaveSession, ctx);
         } else {
             self.ask_rename_file(None, None);
         }
@@ -2562,6 +2593,17 @@ impl App {
                 No => self.open_path(&path),
                 _ => {}
             },
+            Then::MacroDialog => {
+                let answer = match answer {
+                    Yes => Some(true),
+                    No => Some(false),
+                    _ => None,
+                };
+                if let Some(run) = self.macro_run.take() {
+                    run.running.answer(answer);
+                    self.continue_macro(run.running, run.doc);
+                }
+            }
             Then::ReplaceInFolder => {
                 if answer == Yes {
                     self.replace_in_folder();
@@ -2635,15 +2677,12 @@ impl App {
                 }
             }
             Then::CloseTab => match answer {
-                Yes if self.save() => {
-                    self.close_active_tab();
-                    self.next_tab_close();
-                }
+                Yes => self.save_then(AfterSave::CloseTab, ctx),
                 No => {
                     self.close_active_tab();
                     self.next_tab_close();
                 }
-                // 取消，或儲存失敗／另存新檔被取消：後面還沒處理的分頁也都不關了
+                // 取消：後面還沒處理的分頁也都不關了
                 _ => self.closing_tabs.clear(),
             },
             Then::CloseRunningTerminal => {
@@ -2659,23 +2698,23 @@ impl App {
             Then::ClosePane => {
                 match answer {
                     // 儲存／不儲存：這一份處理完了，把它的分頁關掉（最後一個分頁關掉時窗格也跟著關）
-                    Yes if self.save() => self.close_active_tab(),
+                    Yes => return self.save_then(AfterSave::ClosePane, ctx),
                     No => self.close_active_tab(),
                     // 全部不儲存：剩下的也都不問了，直接關
                     modal::Answer::NoToAll => return self.finish_close_pane(),
-                    _ => return self.cancel_close_pane(), // 取消，或儲存失敗／另存新檔被取消：窗格留著
+                    _ => return self.cancel_close_pane(), // 取消：窗格留著
                 }
                 self.next_pane_close_prompt();
             }
             Then::CloseWindow => {
                 match answer {
-                    Yes if self.save() => {}
+                    Yes => return self.save_then(AfterSave::CloseWindow, ctx),
                     No => self
                         .close_skipped
                         .push((self.layout.focus, self.tabs.active())),
                     // 全部不儲存：剩下的也都不問了，直接關
                     modal::Answer::NoToAll => return self.close_now(ctx),
-                    _ => return, // 取消，或儲存失敗／另存新檔被取消：不關了
+                    _ => return, // 取消：不關了
                 }
                 self.next_close_prompt(ctx);
             }
@@ -3308,7 +3347,7 @@ impl App {
                 ),
             );
         }
-        if self.modal.is_some() {
+        if self.is_asking() {
             return;
         }
         if self.doc.dirty && self.doc.changed_on_disk() {
@@ -3384,7 +3423,7 @@ impl App {
     /// 關閉窗格 `pane` 裡 `keep` 以外的分頁：有未儲存的修改、或終端機裡還有程式在跑，就逐一詢問；
     /// 中途按「取消」，已經關掉的不會回來，還沒處理的留著。
     fn close_tabs_except(&mut self, pane: panes::PaneId, keep: pane_ops::CloseKeep) {
-        if self.modal.is_some() || self.set_ref(pane).is_none() {
+        if self.is_asking() || self.set_ref(pane).is_none() {
             return;
         }
         self.focus_pane(pane);
@@ -3432,16 +3471,77 @@ impl App {
         dir.is_dir().then_some(dir)
     }
 
-    fn open(&mut self) {
-        let mut dialog = rfd::FileDialog::new().set_title(t("開啟檔案"));
-        if let Some(dir) = self.dialog_dir() {
-            dialog = dialog.set_directory(dir);
+    fn open(&mut self, ctx: &egui::Context) {
+        let request = file_dialog::Request {
+            title: t("開啟檔案").to_owned(),
+            dir: self.dialog_dir(),
+            kind: file_dialog::Kind::OpenFiles,
+        };
+        self.pick_paths(request, AfterPick::Open(Vec::new()), ctx);
+    }
+
+    /// 顯示系統的選檔交談窗，選好（或取消）之後做 `then`。Linux 在背景等，這裡會立刻返回，
+    /// 結果由 [`App::poll_picking`] 接手；其他系統等到選好才返回。
+    fn pick_paths(&mut self, request: file_dialog::Request, then: AfterPick, ctx: &egui::Context) {
+        let file_dialog::Backend { run, background } = self.file_dialogs;
+        if background {
+            let waiting = file_dialog::Waiting::start(run, request, ctx.clone());
+            self.picking = Some((waiting, then));
+        } else {
+            let paths = run(request);
+            self.paths_picked(then, paths, ctx);
         }
-        if let Some(paths) = dialog.pick_files() {
-            for path in paths {
-                self.open_path_recent(&path);
+    }
+
+    /// 背景的選檔交談窗有結果了就接著處理。每個畫面呼叫一次。
+    fn poll_picking(&mut self, ctx: &egui::Context) {
+        // 有對話框在等回答時先不處理，免得把它蓋掉
+        if self.modal.is_none()
+            && let Some(paths) = self.picking.as_ref().and_then(|(w, _)| w.poll())
+            && let Some((_, then)) = self.picking.take()
+        {
+            self.paths_picked(then, paths, ctx);
+        }
+    }
+
+    /// 在選檔交談窗選好了；`paths` 是空的表示使用者取消。
+    fn paths_picked(&mut self, then: AfterPick, paths: Vec<PathBuf>, ctx: &egui::Context) {
+        match then {
+            AfterPick::Open(folders) => {
+                self.pending_editor_focus = true;
+                for path in paths {
+                    self.open_path_recent(&path);
+                }
+                self.pick_in_folders(folders, ctx);
+            }
+            AfterPick::SaveAs { doc, after } => {
+                self.pending_editor_focus = true;
+                let saved = paths.first().is_some_and(|path| self.save_as_to(&doc, path));
+                self.after_save(after, saved, ctx);
+            }
+            AfterPick::RunMacro => {
+                self.pending_editor_focus = true;
+                if let Some(path) = paths.into_iter().next() {
+                    self.run_macro_file(path);
+                }
+            }
+            AfterPick::SearchFolder => {
+                if let Some(dir) = paths.first() {
+                    self.folder.dir = dir.display().to_string();
+                    self.folder.dir_custom = true;
+                }
+            }
+            AfterPick::Skill { skill, install } => {
+                if let Some(dir) = paths.into_iter().next() {
+                    self.skill_install_to(skill, dir.display().to_string(), dir, install);
+                }
             }
         }
+    }
+
+    /// 有對話框或系統的選檔交談窗在等回答：這時不要開檔案、換分頁或再問別的。
+    fn is_asking(&self) -> bool {
+        self.modal.is_some() || self.picking.is_some() || self.macro_run.is_some()
     }
 
     /// 記下剛開啟（或另存）的檔案：移到「最近開啟」的最前面，並通知作業系統（跳躍清單、Dock）。
@@ -3537,21 +3637,20 @@ impl App {
     }
     /// 從檔案總管拖進視窗的檔案：每個都用 [`App::open_path`] 開（已開著的切過去，最後一個成為作用中分頁）。
     /// 拖進來的是資料夾：以它為起點顯示「開啟檔案」交談窗，讓使用者選要開哪些檔案（取消就什麼都不開）。
-    /// 同一個路徑只處理一次；有對話框正在等回答時不處理，免得換了分頁。
-    fn open_dropped(&mut self, paths: Vec<PathBuf>) {
-        if self.modal.is_some() {
+    /// 檔案先開，再依序問每個資料夾。同一個路徑只處理一次；有對話框正在等回答時不處理，免得換了分頁。
+    fn open_dropped(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
+        if self.is_asking() {
             return;
         }
         let mut seen: Vec<PathBuf> = Vec::new();
+        let mut folders: Vec<PathBuf> = Vec::new();
         for path in paths {
             if seen.contains(&path) {
                 continue;
             }
             seen.push(path.clone());
             if path.is_dir() {
-                for picked in (self.pick_files_in)(&path) {
-                    self.open_path_recent(&picked);
-                }
+                folders.push(path);
             } else if path
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -3561,6 +3660,20 @@ impl App {
                 self.open_path_recent(&path);
             }
         }
+        self.pick_in_folders(folders, ctx);
+    }
+
+    /// 以第一個資料夾為起點顯示「開啟檔案」交談窗；其餘的等這一個選完再問。
+    fn pick_in_folders(&mut self, mut folders: Vec<PathBuf>, ctx: &egui::Context) {
+        if folders.is_empty() {
+            return;
+        }
+        let request = file_dialog::Request {
+            title: t("開啟檔案").to_owned(),
+            dir: Some(folders.remove(0)),
+            kind: file_dialog::Kind::OpenFiles,
+        };
+        self.pick_paths(request, AfterPick::Open(folders), ctx);
     }
 
     /// 命令列指定了還不存在的檔案（`feditor new.txt`）：開一份空白文件，分頁用指定的檔名、標成尚未儲存，
@@ -3603,14 +3716,29 @@ impl App {
         self.save_session();
     }
 
-    /// 回傳是否成功儲存。
+    /// 儲存到文件自己的檔案，回傳是否成功。還沒有檔案的文件要用 [`App::save_then`]。
     fn save(&mut self) -> bool {
+        let result = self.doc.save();
+        self.report_save(result)
+    }
+
+    /// 儲存，還沒有檔案的文件走「另存新檔」；有結果之後做 `after`。
+    fn save_then(&mut self, after: AfterSave, ctx: &egui::Context) {
         match self.doc.save() {
+            Err(SaveDocError::NoPath) => self.save_as(after, ctx),
+            result => {
+                let saved = self.report_save(result);
+                self.after_save(after, saved, ctx);
+            }
+        }
+    }
+
+    fn report_save(&mut self, result: Result<(), SaveDocError>) -> bool {
+        match result {
             Ok(()) => {
                 self.push(LogKind::Info, tf!("已儲存 {}", self.doc.name()));
                 true
             }
-            Err(SaveDocError::NoPath) => self.save_as(),
             Err(e) => {
                 self.push(LogKind::Error, tf!("儲存失敗：{e}", e = e));
                 false
@@ -3618,25 +3746,63 @@ impl App {
         }
     }
 
-    fn save_as(&mut self) -> bool {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title(t("另存新檔"))
-            .set_file_name(self.doc.name());
-        if let Some(dir) = self.dialog_dir() {
-            dialog = dialog.set_directory(dir);
-        }
-        let Some(path) = dialog.save_file() else {
-            return false;
+    fn save_as(&mut self, after: AfterSave, ctx: &egui::Context) {
+        let request = file_dialog::Request {
+            title: t("另存新檔").to_owned(),
+            dir: self.dialog_dir(),
+            kind: file_dialog::Kind::SaveFile(self.doc.name()),
         };
-        match self.doc.save_as(path.clone()) {
-            Ok(()) => {
-                self.push(LogKind::Info, tf!("已儲存 {}", self.doc.name()));
-                self.remember_recent(&path);
-                true
+        let doc = self.doc_key();
+        self.pick_paths(request, AfterPick::SaveAs { doc, after }, ctx);
+    }
+
+    fn doc_key(&self) -> DocKey {
+        (self.doc.path.clone(), self.doc.untitled_number)
+    }
+
+    /// 把作用中的文件存到選好的路徑。等待時作用中的文件換掉了（不再是 `doc`）就不存，免得把別份文件寫進去。
+    fn save_as_to(&mut self, doc: &DocKey, path: &std::path::Path) -> bool {
+        if self.doc.terminal.is_some() || self.doc_key() != *doc {
+            self.push(LogKind::Error, t("選檔時換了分頁，沒有儲存；請再另存一次"));
+            return false;
+        }
+        let result = self.doc.save_as(path.to_path_buf());
+        let saved = self.report_save(result);
+        if saved {
+            self.remember_recent(path);
+        }
+        saved
+    }
+
+    /// 存檔有結果了，接著做原本等著的事；沒存成功（失敗或取消另存）就停下來，不關任何東西。
+    fn after_save(&mut self, after: AfterSave, saved: bool, ctx: &egui::Context) {
+        match after {
+            AfterSave::Nothing => {}
+            AfterSave::SaveSession => {
+                if saved {
+                    self.save_session();
+                }
             }
-            Err(e) => {
-                self.push(LogKind::Error, tf!("儲存失敗：{e}", e = e));
-                false
+            AfterSave::CloseTab => {
+                if saved {
+                    self.close_active_tab();
+                    self.next_tab_close();
+                } else {
+                    self.closing_tabs.clear();
+                }
+            }
+            AfterSave::ClosePane => {
+                if saved {
+                    self.close_active_tab();
+                    self.next_pane_close_prompt();
+                } else {
+                    self.cancel_close_pane();
+                }
+            }
+            AfterSave::CloseWindow => {
+                if saved {
+                    self.next_close_prompt(ctx);
+                }
             }
         }
     }
@@ -3670,17 +3836,19 @@ impl App {
 
     // ── 巨集 ────────────────────────────────────────────────
 
-    fn pick_and_run_macro(&mut self) {
-        let picked = rfd::FileDialog::new()
-            .set_title(t("選擇要執行的 JavaScript 巨集"))
-            .add_filter("JavaScript", &["js"])
-            .pick_file();
-        if let Some(path) = picked {
-            self.run_macro_file(path);
-        }
+    fn pick_and_run_macro(&mut self, ctx: &egui::Context) {
+        let request = file_dialog::Request {
+            title: t("選擇要執行的 JavaScript 巨集").to_owned(),
+            dir: None,
+            kind: file_dialog::Kind::OpenFile("JavaScript", "js"),
+        };
+        self.pick_paths(request, AfterPick::RunMacro, ctx);
     }
 
     fn run_macro_file(&mut self, path: PathBuf) {
+        if self.macro_run.is_some() {
+            return; // 上一支還停在對話框
+        }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -3700,14 +3868,60 @@ impl App {
 
         self.push(LogKind::Info, tf!("執行 {name}", name = name));
         let path_text = self.doc.path.as_ref().map(|p| p.display().to_string());
-        let report = macros::run_js_macro_in(
-            &source,
-            &mut self.doc.buffer,
-            &mut self.editor,
-            path_text,
-            true,
-        );
+        let doc = self.doc_key();
+        let copy = self.doc.buffer.display_copy();
+        let mut shown = EditorState::default();
+        shown.sel = self.editor.sel;
+        let buffer = std::mem::replace(&mut self.doc.buffer, copy);
+        let state = std::mem::replace(&mut self.editor, shown);
+        let running = macros::Running::start(source, buffer, state, path_text);
+        self.continue_macro(running, doc);
+    }
 
+    /// 等巨集跑到下一個對話框或結束。
+    fn continue_macro(&mut self, running: macros::Running, doc: DocKey) {
+        let (buffer, state, report) = match running.next() {
+            Some(macros::Event::Ask(dialog)) => {
+                self.macro_run = Some(MacroRun {
+                    running,
+                    doc,
+                    dialog,
+                });
+                return self.ask_macro_dialog();
+            }
+            Some(macros::Event::Done(done)) => *done,
+            None => {
+                self.push(LogKind::Error, t("巨集意外中斷，沒有修改文件"));
+                return;
+            }
+        };
+        self.pending_editor_focus = true;
+        if self.doc.terminal.is_some() || self.doc_key() != doc {
+            self.push(LogKind::Error, t("巨集執行時換了分頁，沒有套用修改"));
+            return;
+        }
+        self.doc.buffer = buffer;
+        self.editor = state;
+        self.macro_finished(report);
+    }
+
+    /// 顯示巨集在等的對話框。別的對話框開著時先不顯示，等它關掉（每個畫面會再試一次）。
+    fn ask_macro_dialog(&mut self) {
+        let Some(run) = self.macro_run.as_ref().filter(|_| self.modal.is_none()) else {
+            return;
+        };
+        let spec = modal::Spec::new(t("巨集"), run.dialog.message.as_str());
+        let spec = if run.dialog.confirm {
+            spec.button(t("是(&Y)"), modal::Answer::Yes)
+                .button(t("否(&N)"), modal::Answer::No)
+        } else {
+            spec.button(t("確定(&O)"), modal::Answer::Yes)
+        };
+        let spec = spec.button(t("停止巨集(&S)"), modal::Answer::Cancel).no_dismiss();
+        self.modal = Some(Pending::new(spec, Then::MacroDialog));
+    }
+
+    fn macro_finished(&mut self, report: macros::MacroReport) {
         for line in report.output {
             self.push(LogKind::Output, line);
         }
@@ -3773,14 +3987,14 @@ impl App {
         }
         match action {
             Action::New => self.new_document(),
-            Action::Open => self.open(),
+            Action::Open => self.open(ctx),
             Action::Save => {
-                self.save();
+                self.save_then(AfterSave::Nothing, ctx);
             }
             Action::SaveAs => {
-                self.save_as();
+                self.save_as(AfterSave::Nothing, ctx);
             }
-            Action::RunMacro => self.pick_and_run_macro(),
+            Action::RunMacro => self.pick_and_run_macro(ctx),
             Action::RerunMacro => {
                 if let Some(path) = self.last_macro.clone() {
                     self.run_macro_if_applicable(path);
@@ -3864,7 +4078,7 @@ impl App {
                 self.folder.start(ctx, &query, opts);
             }
             Action::StopFolderSearch => self.folder.stop(),
-            Action::PickSearchFolder => self.pick_search_folder(),
+            Action::PickSearchFolder => self.pick_search_folder(ctx),
             Action::SetFindScope(on) => {
                 if !on {
                     self.find.scope = None;
@@ -4180,7 +4394,7 @@ impl App {
                         self.pending_editor_focus = true;
                     }
                     pane_ops::TabCmd::Close(i) => self.close_tab(i),
-                    pane_ops::TabCmd::Rename(i) => self.start_rename_tab(i),
+                    pane_ops::TabCmd::Rename(i) => self.start_rename_tab(i, ctx),
                 }
             }
             Action::ClosePane(pane) => self.request_close_pane(pane),
@@ -4440,7 +4654,7 @@ impl App {
                     wake.request_repaint();
                 });
             }
-            Action::SkillInstall(skill, agent, install) => self.skill_install(skill, agent, install),
+            Action::SkillInstall(skill, agent, install) => self.skill_install(skill, agent, install, ctx),
             Action::SkillUpdateAll => self.skill_update_all(),
             Action::SetShellMenu(on) => {
                 if on != self.settings.shell_menu {
@@ -6100,11 +6314,14 @@ impl App {
 
     /// 安裝或移除第 `skill` 個內建的 Agent skill（[`agent_skill::SKILLS`] 的索引）。`agent` 是
     /// [`agent_skill::AGENTS`] 的索引；`None` 讓使用者挑一個資料夾（skill 會放在那個資料夾底下以它的名稱命名的資料夾）。
-    fn skill_install(&mut self, skill: usize, agent: Option<usize>, install: bool) {
-        let Some(skill) = agent_skill::SKILLS.get(skill) else {
-            return;
-        };
-        let (target, skills_dir) = match agent {
+    fn skill_install(
+        &mut self,
+        skill: usize,
+        agent: Option<usize>,
+        install: bool,
+        ctx: &egui::Context,
+    ) {
+        match agent {
             Some(i) => {
                 let Some(a) = agent_skill::AGENTS.get(i) else {
                     return;
@@ -6113,7 +6330,7 @@ impl App {
                     self.push(LogKind::Error, t("找不到使用者的家目錄").to_owned());
                     return;
                 };
-                (a.name.to_owned(), dir)
+                self.skill_install_to(skill, a.name.to_owned(), dir, install);
             }
             None => {
                 let title = if install {
@@ -6121,11 +6338,26 @@ impl App {
                 } else {
                     t("選擇要移除 skill 的資料夾")
                 };
-                let Some(dir) = rfd::FileDialog::new().set_title(title).pick_folder() else {
-                    return;
+                let request = file_dialog::Request {
+                    title: title.to_owned(),
+                    dir: None,
+                    kind: file_dialog::Kind::Folder,
                 };
-                (dir.display().to_string(), dir)
+                self.pick_paths(request, AfterPick::Skill { skill, install }, ctx);
             }
+        }
+    }
+
+    /// 把第 `skill` 個 skill 裝進 `skills_dir`（或從那裡移除）；`target` 是通知裡顯示的對象名稱。
+    fn skill_install_to(
+        &mut self,
+        skill: usize,
+        target: String,
+        skills_dir: PathBuf,
+        install: bool,
+    ) {
+        let Some(skill) = agent_skill::SKILLS.get(skill) else {
+            return;
         };
         let file = agent_skill::skill_file(skill, &skills_dir);
         if install {
@@ -6269,16 +6501,13 @@ impl App {
         }
         action
     }
-    fn pick_search_folder(&mut self) {
-        let mut dialog = rfd::FileDialog::new().set_title(t("選擇要搜尋的資料夾"));
-        let current = std::path::PathBuf::from(self.folder.dir.trim());
-        if current.is_dir() {
-            dialog = dialog.set_directory(current);
-        }
-        if let Some(dir) = dialog.pick_folder() {
-            self.folder.dir = dir.display().to_string();
-            self.folder.dir_custom = true;
-        }
+    fn pick_search_folder(&mut self, ctx: &egui::Context) {
+        let request = file_dialog::Request {
+            title: t("選擇要搜尋的資料夾").to_owned(),
+            dir: Some(PathBuf::from(self.folder.dir.trim())).filter(|d| d.is_dir()),
+            kind: file_dialog::Kind::Folder,
+        };
+        self.pick_paths(request, AfterPick::SearchFolder, ctx);
     }
 
     /// 在設定按鈕下方展開設定面板，並處理關閉：點到面板與設定按鈕以外的地方、或按 Esc 才關。
@@ -8705,6 +8934,22 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // 系統的選檔交談窗開著時，這個視窗不接受鍵盤輸入（快捷鍵、打字、終端機都不行），滑鼠由遮罩擋住
+        if self.picking.is_some() && self.modal.is_none() {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::Ime(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Copy
+                            | egui::Event::Cut
+                    )
+                });
+            });
+        }
         // 這個畫面要開的網頁連結改用系統的方式開（Windows；原因見 open_url.rs）。離開函式時才處理，所以中途 return 也不會漏
         let _open_urls = open_url::OpenUrlGuard(ctx.clone());
         window_chrome::window_background(ui); // Linux：圓角底色與陰影
@@ -8827,7 +9072,7 @@ impl eframe::App for App {
             self.push(LogKind::Info, t("安裝要求已逾時，沒有安裝").to_owned());
         }
         // 沒有別的對話框時才問使用者（一次一個）；逾時的要求直接略過
-        while self.modal.is_none()
+        while !self.is_asking()
             && let Some(request) = self.pending_installs.pop_front()
         {
             if request.expired.load(std::sync::atomic::Ordering::SeqCst) {
@@ -8835,11 +9080,13 @@ impl eframe::App for App {
             }
             self.begin_install(request);
         }
+        self.poll_picking(&ctx);
+        self.ask_macro_dialog();
         // 有對話框在等回答時先不開（資料夾的選檔交談窗不能疊上去），等對話框關了再處理
-        if !self.startup_paths.is_empty() && self.modal.is_none() {
+        if !self.startup_paths.is_empty() && !self.is_asking() {
             let paths = std::mem::take(&mut self.startup_paths);
             let last = paths.last().cloned();
-            self.open_dropped(paths);
+            self.open_dropped(paths, &ctx);
             for t in std::mem::take(&mut self.startup_goto) {
                 self.goto_position(&t);
             }
@@ -8895,18 +9142,18 @@ impl eframe::App for App {
         });
         if !dropped.is_empty() {
             // 放在終端機上：把路徑貼進去（像一般終端機）；其他地方才開成分頁
-            let into_terminal = self.modal.is_none()
+            let into_terminal = !self.is_asking()
                 && drop_position(&ctx)
                     .is_some_and(|pos| self.drop_into_terminal(pos, DropPayload::Paths(&dropped)));
             if !into_terminal {
                 // 開在放開位置的窗格（提示也標在那裡）
-                if self.modal.is_none()
+                if !self.is_asking()
                     && let Some((id, _, _)) =
                         drop_position(&ctx).and_then(|pos| self.drop_target_at(pos))
                 {
                     self.focus_pane(id);
                 }
-                self.open_dropped(dropped);
+                self.open_dropped(dropped, &ctx);
             }
         }
         // 別的程式拖過來的文字：放在終端機上就貼進去，放在編輯區就插在放開的位置
@@ -8923,12 +9170,12 @@ impl eframe::App for App {
         }
         #[cfg(windows)]
         for (text, pos) in text_drop::take(&ctx) {
-            if self.modal.is_none() {
+            if !self.is_asking() {
                 self.drop_text_at(&ctx, pos, &text);
             }
         }
         let hovering = ctx.input(|i| i.raw.hovered_files.len());
-        if hovering > 0 && self.modal.is_none() {
+        if hovering > 0 && !self.is_asking() {
             // 只在游標所在的窗格蓋提示：終端機是貼上路徑，其他窗格是開啟檔案
             if let Some((_, rect, into_terminal)) =
                 drop_position(&ctx).and_then(|pos| self.drop_target_at(pos))
@@ -8968,7 +9215,7 @@ impl eframe::App for App {
             && !self.allow_close
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if self.modal.is_none() {
+            if !self.is_asking() {
                 self.close_skipped.clear();
                 self.next_close_prompt(&ctx);
             }
@@ -8992,8 +9239,13 @@ impl eframe::App for App {
         self.pane_arrow_shortcut(&ctx);
         self.terminal_input(&ctx);
         self.sync_terminal_focus(&ctx);
-        self.reap_terminals(&ctx);
-        if ctx.input_mut(|i| i.consume_shortcut(&terminal_pane::NEW_TERMINAL)) {
+        let paused = self.picking.is_some() || self.macro_run.is_some();
+        if !paused {
+            self.reap_terminals(&ctx); // 會換分頁：選檔、巨集停在對話框時先不關
+        }
+        if paused {
+            // 開新終端機也會換分頁
+        } else if ctx.input_mut(|i| i.consume_shortcut(&terminal_pane::NEW_TERMINAL)) {
             self.new_terminal();
         } else if ctx.input_mut(|i| i.consume_shortcut(&terminal_pane::TOGGLE_TERMINAL)) {
             self.focus_terminal_shortcut(&ctx);
@@ -9062,7 +9314,7 @@ impl eframe::App for App {
         // 沒有任何輸入框有焦點時，Ctrl+Z／Y 由我們負責（有焦點時由該輸入框自己處理）
         let nothing_focused = ctx.memory(|m| m.focused().is_none());
         // 預覽窗格有輸入焦點：瀏覽鍵要在畫面畫出來之前就拿走，不然編輯區也會跟著動
-        if preview_zoom && nothing_focused && self.modal.is_none() {
+        if preview_zoom && nothing_focused && !self.is_asking() {
             if let Some(nav) = ctx.input_mut(preview_pane::take_nav_key) {
                 self.preview_nav = Some(nav);
             }
@@ -9244,9 +9496,22 @@ impl eframe::App for App {
                 }
                 None => self.modal = Some(p),
             }
+        } else if self.picking.is_some() {
+            // 說明為什麼不能操作；交談窗不見了（或那個程式沒有回應）時也能從這裡放棄
+            let spec = modal::Spec::new(
+                t("正在選擇檔案"),
+                t("請在系統的選檔視窗裡選擇。找不到那個視窗時，它可能在其他視窗後面。"),
+            )
+            .button(t("取消"), modal::Answer::Cancel)
+            .no_dismiss();
+            if modal::show(&ctx, &spec, None).is_some()
+                && let Some((_, then)) = self.picking.take()
+            {
+                self.paths_picked(then, Vec::new(), &ctx);
+            }
         }
 
-        if let Some(a) = action {
+        if let Some(a) = action.filter(|_| self.picking.is_none() && self.macro_run.is_none()) {
             self.handle(a, &ctx);
             if self.pending_editor_focus {
                 ctx.request_repaint(); // 下一個畫面就把鍵盤焦點移進編輯區
@@ -11356,8 +11621,8 @@ mod tests {
         std::fs::create_dir(&b).unwrap();
         std::fs::write(b.join("c.txt"), "y").unwrap();
         let mut app = App::new(None, Settings::default());
-        app.pick_files_in = |d| vec![d.join("c.txt")];
-        app.open_dropped(vec![a.clone(), b.clone()]);
+        app.file_dialogs = fake_dialog(|r| vec![r.dir.unwrap().join("c.txt")]);
+        app.open_dropped(vec![a.clone(), b.clone()], &egui::Context::default());
         assert!(app.find_open_path(&a).is_some(), "檔案直接開");
         assert!(
             app.find_open_path(&b.join("c.txt")).is_some(),
@@ -12060,7 +12325,7 @@ mod tests {
         std::fs::write(&existing, "aaa").unwrap();
         let fresh = dir.path().join("brand new.py");
         let mut app = App::new(None, Settings::default());
-        app.open_dropped(vec![fresh.clone()]);
+        app.open_dropped(vec![fresh.clone()], &egui::Context::default());
         assert_eq!(app.tabs.len(), 1, "空白文件直接用掉");
         assert_eq!(app.doc.name(), "brand new.py");
         assert!(app.doc.dirty && app.doc.buffer.is_empty(), "空白、尚未儲存");
@@ -12068,10 +12333,10 @@ mod tests {
         assert!(!fresh.exists(), "存檔之前不建立檔案");
         assert!(app.pending_editor_focus);
         // 再開一次同一個路徑：切過去，不會多開
-        app.open_dropped(vec![fresh.clone()]);
+        app.open_dropped(vec![fresh.clone()], &egui::Context::default());
         assert_eq!(app.tabs.len(), 1);
         // 存在的檔案照舊開在新分頁；不存在的再開一個新分頁
-        app.open_dropped(vec![existing.clone(), dir.path().join("second.txt")]);
+        app.open_dropped(vec![existing.clone(), dir.path().join("second.txt")], &egui::Context::default());
         assert_eq!(app.tabs.len(), 3);
         assert_eq!(app.doc.name(), "second.txt");
         assert!(app.doc.dirty);
@@ -12085,7 +12350,7 @@ mod tests {
         );
         assert!(!app.doc.dirty);
         // 資料夾不存在：還是開，但提醒存檔會失敗
-        app.open_dropped(vec![dir.path().join("no such dir").join("x.txt")]);
+        app.open_dropped(vec![dir.path().join("no such dir").join("x.txt")], &egui::Context::default());
         assert!(
             app.log
                 .iter()
@@ -12094,7 +12359,7 @@ mod tests {
         );
         // 檔名不合法（Windows 保留名）：不開
         let tabs = app.tabs.len();
-        app.open_dropped(vec![dir.path().join("CON")]);
+        app.open_dropped(vec![dir.path().join("CON")], &egui::Context::default());
         assert_eq!(app.tabs.len(), tabs);
     }
 
@@ -12116,7 +12381,7 @@ mod tests {
         app.open_path(&a); // 已經開著：切過去
         assert!(app.pending_editor_focus, "已經開著、切過去");
         app.pending_editor_focus = false;
-        app.open_dropped(vec![b.clone()]); // 拖進來／檔案總管轉交的
+        app.open_dropped(vec![b.clone()], &egui::Context::default()); // 拖進來／檔案總管轉交的
         assert!(app.pending_editor_focus, "拖進視窗或從檔案總管轉交");
     }
 
@@ -12217,6 +12482,153 @@ mod tests {
         assert_eq!(app.doc.text(), "ccc");
     }
 
+    /// 不真的開交談窗，直接用 `run` 的結果。
+    fn fake_dialog(run: fn(file_dialog::Request) -> Vec<PathBuf>) -> file_dialog::Backend {
+        file_dialog::Backend {
+            run,
+            background: false,
+        }
+    }
+
+    /// 等背景的選檔交談窗有結果並處理完。
+    fn finish_picking(app: &mut App, ctx: &egui::Context) {
+        let start = Instant::now();
+        while app.picking.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(10), "一直沒有結果");
+            std::thread::sleep(Duration::from_millis(5));
+            app.poll_picking(ctx);
+        }
+    }
+
+    #[test]
+    fn a_background_file_dialog_does_not_block_and_the_file_opens_when_it_returns() {
+        static RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        std::fs::write(&a, "aaa").unwrap();
+        std::fs::write(&b, "bbb").unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(None, Settings::default());
+        app.open_path(&a);
+        app.file_dialogs = file_dialog::Backend {
+            run: |r| {
+                while !RELEASE.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                vec![r.dir.unwrap().join("b.txt")]
+            },
+            background: true,
+        };
+        app.handle(Action::Open, &ctx);
+        app.poll_picking(&ctx);
+        assert!(app.picking.is_some(), "使用者還在選，已經返回了");
+        app.open_dropped(vec![b.clone()], &ctx);
+        assert_eq!(app.doc.text(), "aaa", "選檔時不接受別的操作");
+        RELEASE.store(true, std::sync::atomic::Ordering::SeqCst);
+        finish_picking(&mut app, &ctx);
+        assert_eq!(app.doc.text(), "bbb");
+    }
+
+    #[test]
+    fn closing_an_untitled_tab_waits_for_the_background_save_dialog() {
+        static TARGET: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let dir = tempfile::tempdir().unwrap();
+        let target = TARGET.get_or_init(|| dir.path().join("saved.txt"));
+        let ctx = egui::Context::default();
+        let mut app = App::new(None, Settings::default());
+        app.new_document();
+        make_active_tab_dirty(&mut app);
+        // 按了儲存但在交談窗取消：分頁留著
+        app.file_dialogs = file_dialog::Backend {
+            run: |_| Vec::new(),
+            background: true,
+        };
+        app.resolve_modal(Then::CloseTab, modal::Answer::Yes, None, &ctx);
+        assert_eq!(app.tabs.len(), 2, "還沒選好，不能先關");
+        finish_picking(&mut app, &ctx);
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.doc.dirty, "取消另存：分頁與修改都留著");
+        // 選了檔名：存好才關
+        app.file_dialogs.run = |_| vec![TARGET.get().unwrap().clone()];
+        app.resolve_modal(Then::CloseTab, modal::Answer::Yes, None, &ctx);
+        assert_eq!(app.tabs.len(), 2);
+        finish_picking(&mut app, &ctx);
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "x");
+        assert_eq!(app.tabs.len(), 1);
+    }
+
+    #[test]
+    fn closing_the_window_continues_after_the_background_save_dialog() {
+        static TARGET: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let dir = tempfile::tempdir().unwrap();
+        TARGET.get_or_init(|| dir.path().join("saved.txt"));
+        let ctx = egui::Context::default();
+        let mut app = app_with("abc");
+        app.doc.buffer.insert(0, "x");
+        app.doc.sync();
+        app.file_dialogs = file_dialog::Backend {
+            run: |_| Vec::new(),
+            background: true,
+        };
+        app.resolve_modal(Then::CloseWindow, modal::Answer::Yes, None, &ctx);
+        finish_picking(&mut app, &ctx);
+        assert!(!app.allow_close, "取消另存：視窗不關");
+        app.file_dialogs.run = |_| vec![TARGET.get().unwrap().clone()];
+        app.resolve_modal(Then::CloseWindow, modal::Answer::Yes, None, &ctx);
+        assert!(!app.allow_close, "還沒選好，不能先關");
+        finish_picking(&mut app, &ctx);
+        assert!(app.allow_close && !app.doc.dirty);
+    }
+
+    #[test]
+    fn a_macro_dialog_leaves_the_document_untouched_until_it_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ask.js");
+        std::fs::write(
+            &path,
+            "editor.insert(0, 'X'); if (editor.confirm('go?')) editor.insert(0, 'Y');",
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut app = app_with("abc");
+        app.run_macro_file(path.clone());
+        assert!(app.is_asking());
+        assert_eq!(app.doc.text(), "abc");
+        assert!(!app.doc.sync() && !app.doc.dirty);
+        // 對話框被別的蓋掉：會再問一次
+        app.modal = None;
+        app.ask_macro_dialog();
+        assert!(app.modal.take().is_some());
+        app.resolve_modal(Then::MacroDialog, modal::Answer::Yes, None, &ctx);
+        assert!(!app.is_asking());
+        assert_eq!(app.doc.text(), "YXabc");
+        assert!(app.doc.dirty);
+        app.editor.undo(&mut app.doc.buffer);
+        assert_eq!(app.doc.text(), "abc", "整支巨集是一個復原步驟");
+        app.doc.sync();
+        // 停止：還原
+        app.run_macro_file(path);
+        app.modal = None;
+        app.resolve_modal(Then::MacroDialog, modal::Answer::Cancel, None, &ctx);
+        assert_eq!(app.doc.text(), "abc");
+        assert!(!app.is_asking());
+    }
+
+    #[test]
+    fn save_as_does_not_write_another_document_when_the_active_tab_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("t.txt");
+        let mut app = app_with("abc");
+        app.number_untitled_docs();
+        let key = app.doc_key();
+        app.new_document();
+        assert!(!app.save_as_to(&key, &target));
+        assert!(!target.exists());
+        app.switch_tab(0);
+        assert!(app.save_as_to(&key, &target));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "abc");
+    }
+
     #[test]
     fn dropped_files_open_in_tabs_and_a_dropped_folder_asks_which_files_to_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -12226,13 +12638,13 @@ mod tests {
         std::fs::write(&b, "bbb").unwrap();
         let mut app = App::new(None, Settings::default());
         // 交談窗以拖進來的資料夾為起點；這裡假裝使用者在那個資料夾裡選了 b.txt
-        app.pick_files_in = |dir| vec![dir.join("b.txt")];
+        app.file_dialogs = fake_dialog(|r| vec![r.dir.unwrap().join("b.txt")]);
         app.open_dropped(vec![
             a.clone(),
             dir.path().to_path_buf(), // 資料夾
             b.clone(),
             b.clone(), // 同一個檔案重複
-        ]);
+        ], &egui::Context::default());
         assert_eq!(app.tabs.len(), 2, "a、b 各一個分頁（空白文件被 a 用掉）");
         assert_eq!(app.doc.text(), "bbb", "最後一個成為作用中分頁");
         let warns = app
@@ -12242,7 +12654,7 @@ mod tests {
             .count();
         assert_eq!(warns, 0, "資料夾不再被略過");
         // 再拖一次已經開著的檔案：切過去，不重複開
-        app.open_dropped(vec![a.clone()]);
+        app.open_dropped(vec![a.clone()], &egui::Context::default());
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.doc.text(), "aaa");
     }
@@ -12269,13 +12681,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), "aaa").unwrap();
         let mut app = App::new(None, Settings::default());
-        app.pick_files_in = |_| Vec::new(); // 使用者按了取消
-        app.open_dropped(vec![dir.path().to_path_buf()]);
+        app.file_dialogs = fake_dialog(|_| Vec::new()); // 使用者按了取消
+        app.open_dropped(vec![dir.path().to_path_buf()], &egui::Context::default());
         assert_eq!(app.tabs.len(), 1);
         assert!(app.doc.path.is_none(), "什麼都沒開");
         // 同一個資料夾拖兩次（同一批）只問一次：第二次回傳的檔案如果被開了兩次就會多出分頁
-        app.pick_files_in = |dir| vec![dir.join("a.txt")];
-        app.open_dropped(vec![dir.path().to_path_buf(), dir.path().to_path_buf()]);
+        app.file_dialogs = fake_dialog(|r| vec![r.dir.unwrap().join("a.txt")]);
+        app.open_dropped(vec![dir.path().to_path_buf(), dir.path().to_path_buf()], &egui::Context::default());
         assert_eq!(app.tabs.len(), 1, "只開了一次（空白文件被用掉）");
         assert!(app.doc.path.is_some());
     }
@@ -12652,7 +13064,7 @@ mod tests {
         assert!(app.settings.recent_files.is_empty());
         app.open_path_recent(&a);
         app.open_path_recent(&b);
-        app.open_dropped(vec![c.clone()]);
+        app.open_dropped(vec![c.clone()], &egui::Context::default());
         let abs = |p: &std::path::Path| {
             std::path::absolute(p)
                 .unwrap()
@@ -13445,7 +13857,7 @@ mod tests {
             modal::Spec::new("t", "m").button("好", modal::Answer::Yes),
             Then::External,
         ));
-        app.open_dropped(vec![a]);
+        app.open_dropped(vec![a], &egui::Context::default());
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.doc.text(), "", "對話框還沒回答，不開檔");
     }
@@ -13919,7 +14331,7 @@ mod tests {
         let ctx = egui::Context::default();
         app.new_terminal();
         assert_eq!(app.doc.name(), "終端機 1");
-        app.start_rename_tab(app.tabs.active());
+        app.start_rename_tab(app.tabs.active(), &egui::Context::default());
         assert!(
             matches!(
                 app.modal.as_ref().map(|m| &m.then),

@@ -14,6 +14,10 @@
 - In tree previews such as JSON, "…and N more" can be clicked to show more.
 - **The Linux builds run on older systems**: they are now built on Ubuntu 22.04 and need only glibc 2.35 or later (for example Ubuntu 22.04, 24.04 or Debian 12). The x64 build used to need glibc 2.43 and did not start on Ubuntu 24.04.
 
+### Fixed
+- **Linux: "FEditor is not responding" no longer appears while a file dialog is open**, whether you are opening files, saving as, choosing a folder or running a macro from a file. While you choose, the FEditor window is dimmed and says it is waiting for you; it returns to normal when you are done.
+- **Waiting for your answer to a macro's `editor.alert` or `editor.confirm` no longer counts as not responding**, nor towards the 5-second time limit (which used to abort the macro). The dialogs now use FEditor's own style and have a "Stop macro" button; Linux no longer needs zenity for them.
+
 ## [0.37.0] - 2026-12-26
 
 ### Added

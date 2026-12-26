@@ -194,7 +194,7 @@ impl App {
     /// 那個方向沒有窗格時什麼都不做、也不吃掉按鍵，讓編輯區照常處理（Alt+上下是移動行）。
     /// 要在編輯區、終端機處理按鍵之前呼叫。
     pub(crate) fn pane_arrow_shortcut(&mut self, ctx: &egui::Context) {
-        if self.modal.is_some() || self.tab_drag.is_some() || self.pane_rects.len() < 2 {
+        if self.is_asking() || self.tab_drag.is_some() || self.pane_rects.len() < 2 {
             return;
         }
         use crate::settings::PaneNav;
@@ -1265,7 +1265,7 @@ impl App {
 
         // 滑鼠按在別的窗格上：那個窗格取得焦點（拖曳分頁時不換；確認對話框開著時也不換：
         // 按對話框的按鈕時，按下的位置底下可能是別的窗格，焦點被切走的話，「儲存」「不儲存」就會作用在錯的分頁上）
-        if self.tab_drag.is_none() && self.modal.is_none() {
+        if self.tab_drag.is_none() && !self.is_asking() {
             let pressed = ctx.input(|i| {
                 if i.pointer.any_pressed() {
                     i.pointer.interact_pos()
@@ -1289,7 +1289,12 @@ impl App {
                 }
             }
         }
-        if std::mem::take(&mut self.pending_editor_focus) {
+        // 對話框剛關掉的那個畫面，egui 還不讓底下的元件取得焦點：留到下一個畫面再給
+        let covered = ctx.memory(|m| m.top_modal_layer().is_some());
+        if covered && self.pending_editor_focus && !self.is_asking() {
+            ctx.request_repaint();
+        }
+        if !covered && std::mem::take(&mut self.pending_editor_focus) {
             self.preview_focused = false; // 換了分頁、窗格：焦點回到編輯區
             // 換了窗格或分頁之後，鍵盤也要回到編輯區。點分頁時，分頁元件自己會拿到鍵盤焦點，
             // 所以只有使用者正在搜尋框打字（例如用 Ctrl+Tab 換分頁）時才不搶
