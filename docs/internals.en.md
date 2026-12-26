@@ -123,6 +123,12 @@ file = C:\project\b.md<Tab>0
 - The `active`, `file` and `terminal` lines after each `pane = N` belong to that pane. `file` is `path<Tab>caret`; `terminal` is `tab position<Tab>number<Tab>name<Tab>folder<Tab>shell` (the last three may be empty; an empty name means the default "Terminal N"); when an AI agent is still running in the terminal, a separate `agent = id` line follows (see [AI agent resume](agent-resume.en.md); older versions skip it); `active` is the position of the active tab, counting files and terminals together.
 - Blank documents that were never saved are not recorded; an older file with only a flat list of `active` / `file` lines (no `pane` or `layout`) is treated as a single pane. On restore, files that no longer exist are skipped and panes with no tabs left are removed from the layout.
 
+## System file dialogs
+
+- On Linux the file dialog is shown by another program (xdg-desktop-portal, or zenity without it) and `rfd`'s synchronous functions just wait for its answer. Waiting on the UI thread stops the event loop, so the window manager's pings go unanswered and GNOME says "not responding" after a few seconds. Linux therefore waits on a background thread (`ui/src/file_dialog.rs`) and wakes the UI with `request_repaint`. The Windows and macOS dialogs process window events themselves, and macOS requires the main thread, so they are still called directly.
+- Always open a dialog with `App::pick_paths(request, AfterPick, ctx)` and put what happens next in `App::paths_picked`; do not assume the answer is there when the call returns. When "Save" before closing a tab, pane or window meets a document without a file, `App::after_save` continues the closing after the save-as.
+- While waiting, `App::picking` is set: frames are still drawn, but keyboard input is dropped and the backdrop blocks the mouse ("Cancel" stops waiting), and `App::is_asking` keeps files from being opened and tabs from being switched.
+
 ## How external changes are detected
 
 - `notify` watches the folders (non-recursively) of all opened files. An event is treated only as a signal that "something happened" and is not analyzed to find which file, because paths in events are written differently on each platform (case, symbolic links, macOS's `/private`) and comparing them directly is unreliable. The signal is debounced for 250 ms, after which each document's modification time is compared (just a few `stat` calls).

@@ -44,6 +44,16 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("無法重新命名：{e}", "Cannot rename: {e}"),
     ("路徑沒有檔名", "The path has no file name"),
     ("尚未儲存", "Unsaved"),
+    // ── 系統的選檔視窗 ──
+    ("正在選擇檔案", "Choosing a file"),
+    (
+        "請在系統的選檔視窗裡選擇。找不到那個視窗時，它可能在其他視窗後面。",
+        "Choose in the system file dialog. If you cannot see it, it may be behind other windows.",
+    ),
+    (
+        "選檔時換了分頁，沒有儲存；請再另存一次",
+        "The tab changed while you were choosing a file, so nothing was saved; please save as again",
+    ),
     // ── 在檔案中尋找 ──
     ("請輸入要搜尋的文字", "Enter the text to search for"),
     ("找不到資料夾：{}", "Folder not found: {}"),

@@ -13,6 +13,9 @@
 - Dialogs with a very long message scroll, so the buttons always stay inside the window.
 - In tree previews such as JSON, "…and N more" can be clicked to show more.
 
+### Fixed
+- **Linux: "FEditor is not responding" no longer appears while a file dialog is open**, whether you are opening files, saving as, choosing a folder or running a macro from a file. While you choose, the FEditor window is dimmed and says it is waiting for you; it returns to normal when you are done.
+
 ## [0.37.0] - 2026-12-26
 
 ### Added
