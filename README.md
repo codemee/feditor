@@ -46,6 +46,8 @@ Get-Content 提示.txt -Raw | feditor terminal send -t 2 --stdin --paste -e   # 
 
 > Windows 的 FEditor 是視窗程式：在 PowerShell 或 cmd 裡執行 `feditor terminal send` 不會等它結束，錯誤訊息也可能在提示字元回來之後才出現；要在腳本裡取得結束碼，請用 `Start-Process -Wait -NoNewWindow`。
 
+**在新分頁執行程式**：`feditor -e 程式 參數…` 開一個終端機分頁直接執行它，程式結束分頁就關掉；`feditor --open-terminal` 開一個 shell。加 `--cwd 資料夾` 指定起始資料夾（`-e` 要放在最後）。已經有 FEditor 就開在那個視窗並叫到前面，沒有就啟動，例如 `feditor --cwd ~/code/app -e htop`。
+
 **從命令列開新終端機**：`feditor terminal new` 請執行中的 FEditor 開一個新終端機。同樣不會把視窗叫到前面，輸入焦點也留在原來的窗格。成功時印出新終端機的名稱。
 
 | 選項 | 說明 |
@@ -331,10 +333,11 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
   - **macOS**：用 Launch Services 把這些副檔名對應的內容類型的預設處理程式設成 FEditor，原本的記在設定資料夾的 `file-assoc-backup.txt`，取消時還原。要用打包好的 `FEditor.app`（放在「應用程式」資料夾）才設得到。
   - **Linux**：寫 `~/.local/share/applications/feditor.desktop`，並在 `~/.config/mimeapps.list` 把這些 MIME 類型的預設程式排成 FEditor 第一個（原本的留在後面，取消時拿掉就還原）。
   - 設定檔：`file_assoc = true|false`、`file_assoc_groups = code,config`（類別名稱：`code`、`config`、`markup`、`text`）。程式每次啟動、在開著的狀況下會再套用一次，所以程式搬了位置也會跟上。
-- **系統的預設終端機（Windows、macOS）**：設定面板「終端機」的「系統終端機」勾選「設為系統的預設終端機」，從 FEditor 以外的地方啟動的終端機程式就在 FEditor 的分頁裡執行。取消勾選就還原成原本的。有沒有開著以系統的登記為準：之後在系統設定改用別的終端機，FEditor 不會搶回來。（和「預設終端機」不同，那是選 FEditor 裡新終端機要執行哪個 shell。）
+- **系統的預設終端機（Windows、macOS、Linux）**：設定面板「終端機」的「系統終端機」勾選「設為系統的預設終端機」，從 FEditor 以外的地方啟動的終端機程式就在 FEditor 的分頁裡執行。取消勾選就還原成原本的。有沒有開著以系統的登記為準：之後在系統設定改用別的終端機，FEditor 不會搶回來。（和「預設終端機」不同，那是選 FEditor 裡新終端機要執行哪個 shell。）
   - **Windows**：在檔案總管雙按 `.bat`、`.cmd`、`python.exe`，或從「執行」、開始功能表開 `cmd`、PowerShell 時，不再開黑色視窗，改在 FEditor 開一個終端機分頁（已經有終端機的窗格就加在那裡）；FEditor 沒開著會自動啟動。需要 Windows 11 或 Windows 10 22H2，並裝著新版的 [Windows Terminal](https://aka.ms/terminal)（借用它附的系統元件，不會開它的視窗）。
   - **Windows 的限制**：以系統管理員身分執行的程式仍然用原本的主控台視窗；Windows「設定」的預設終端機清單不會列出 FEditor（那份清單只收商店格式的程式）；這種分頁不會記進工作階段，裡面也沒有 `FEDITOR_TERMINAL` 等環境變數。FEditor 被移走或刪除時，Windows 會自動退回傳統的主控台視窗。
   - **macOS**：系統沒有全域的「預設終端機」，能設定的是在 Finder 雙按 `.command`、`.tool` 與沒有副檔名的 Unix 執行檔時由誰執行。雙按後 FEditor 會先問要「執行」還是「編輯」（按 Enter 就是執行；選「一律執行，不再詢問」或在設定取消「執行前先詢問」就不再問），再開終端機分頁從家目錄執行。`.sh` 照舊是開來編輯。要用打包好的 `FEditor.app`（放在「應用程式」資料夾）。指名要開「終端機」App 的程式不受影響。
+  - **Linux**：桌面要開終端機、或執行要在終端機裡跑的程式（`.desktop` 寫著 `Terminal=true` 的）時，開在 FEditor 的分頁裡。KDE 直接支援；其他桌面需要裝著 `xdg-terminal-exec`（Ubuntu 25.04 起內建），沒有的話勾選時會提醒。Ubuntu 24.10 以前與 KDE 的 Ctrl+Alt+T 不看這個設定，改法見[這裡](docs/default-terminal.md#33-各桌面的差異)。
   - 做法見[系統的預設終端機](docs/default-terminal.md)。
 - **終端機指令（Windows）**：設定面板「介面」的「終端機指令」勾選「加入 feditor 指令」，會把 FEditor 所在的資料夾加進**使用者**的 `PATH`（只動這一項；該資料夾已經在 `PATH` 裡就不重複加入）。已經開著的終端機要關掉重開。**FEditor 內建的終端機不必勾選**：開啟時會自動把 `feditor` 指令的資料夾放到該終端機 `PATH` 的最前面（`PATH` 裡已經有就把既有的移到最前面，不會重複，只影響該終端機）。之後在任何終端機輸入 `feditor 檔案` 就能開啟。取消勾選只會從使用者的 `PATH` 拿掉那個資料夾。程式搬了位置時，取消再勾選一次，`PATH` 才會指到新的資料夾。
 - **終端機指令（macOS、Linux）**：設定面板「介面」的「終端機指令」勾選「加入 feditor 指令」，會在 `~/.local/bin` 建立一個很短的 `feditor` 腳本（把程式放到背景啟動，終端機馬上回到提示字元），之後可以在終端機輸入 `feditor 檔案` 開啟；已經開著 FEditor 時，檔案會交給那個視窗。加入時會跳出提醒：`~/.local/bin` 要在 `PATH` 裡，沒有的話把 `export PATH="$HOME/.local/bin:$PATH"` 加到 `~/.zshrc`（bash 用 `~/.bashrc`）再重開終端機。取消勾選就移除；只會動 FEditor 自己建立的腳本，同名的別的檔案不會被覆蓋或刪除。程式搬了位置，下次啟動會自動更新腳本裡的路徑。

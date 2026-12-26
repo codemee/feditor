@@ -129,9 +129,36 @@ impl SendArgs {
     }
 }
 
+/// `feditor --open-terminal [--cwd 資料夾] [-e 程式 參數…]`：開終端機分頁，可以直接執行一個程式。
+/// 已經有 FEditor 在執行就交給它，沒有就啟動（見 [`crate::single_instance::claim_run`]）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunArgs {
+    /// 起始資料夾；沒指定就是這個指令所在的資料夾（送出之前用 [`RunArgs::resolve_cwd`] 換成絕對路徑）。
+    pub cwd: Option<PathBuf>,
+    /// 要執行的程式與參數；空的就開設定裡的預設終端機（shell）。
+    pub command: Vec<String>,
+}
+
+impl RunArgs {
+    /// 把起始資料夾換成絕對路徑（接手的 FEditor 所在的資料夾不一樣）；指定的資料夾不存在就回傳錯誤。
+    pub fn resolve_cwd(&mut self) -> Result<(), String> {
+        if let Some(dir) = &self.cwd {
+            if !dir.is_dir() {
+                return Err(format!("資料夾不存在：{}", dir.display()));
+            }
+            self.cwd = Some(std::path::absolute(dir).map_err(|e| e.to_string())?);
+        } else {
+            self.cwd = std::env::current_dir().ok();
+        }
+        Ok(())
+    }
+}
+
 /// 解析後的命令列。
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
+    /// `--open-terminal`、`-e`：開終端機分頁。
+    pub run: Option<RunArgs>,
     pub send: Option<SendArgs>,
     pub help: bool,
     pub version: bool,
@@ -229,6 +256,7 @@ fn parse_port(text: &str) -> Result<u16, String> {
 /// 全部的說明（`feditor --help`）。
 pub const USAGE: &str = "\
 用法：feditor [選項] [檔案[:行[:欄]]]…
+      feditor [--open-terminal] [--cwd 資料夾] [-e 程式 [參數]…]
       feditor terminal <子命令> …
       feditor install <種類> <檔案> [--name 名稱]
       feditor uninstall <種類> <名稱>
@@ -244,6 +272,10 @@ pub const USAGE: &str = "\
                      （例如測試版和正式版）時各用一個名稱，也可以用環境變數 FEDITOR_INSTANCE。
                      所有模式都適用，建議放在最前面
   --port 埠          舊的寫法，等於 --instance port-埠（1024–65535，也可以用 FEDITOR_PORT）
+  -e 程式 [參數]…    開一個終端機分頁直接執行這個程式，程式結束就關掉分頁；後面的都算它的參數，
+                     所以要放在最後。已經有 FEditor 就開在那個視窗，沒有就啟動
+  --open-terminal    同上，但沒有 -e 時執行設定裡的預設終端機（shell）
+  --cwd 資料夾       上面兩個的起始資料夾；沒寫就是這個指令所在的資料夾
   -h, --help         顯示這段說明
   -v, --version      顯示版本
   --                 之後的都當成檔名
@@ -581,6 +613,8 @@ fn parse_with(
         parse_skill(&mut args, &mut out)?;
         return Ok(out);
     }
+    let mut run = RunArgs::default();
+    let mut open_terminal = false;
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         if !only_files && text.starts_with('-') && text.len() > 1 {
@@ -593,6 +627,22 @@ fn parse_with(
                 "-w" | "--wait" => out.wait = true,
                 "-h" | "--help" => out.help = true,
                 "-v" | "--version" => out.version = true,
+                "--open-terminal" => open_terminal = true,
+                "--cwd" => run.cwd = Some(args.next().ok_or("--cwd 後面要接資料夾")?.into()),
+                t if t.starts_with("--cwd=") => run.cwd = Some(t["--cwd=".len()..].into()),
+                // 之後全部是要執行的程式和它的參數，原樣交給它
+                "-e" => {
+                    for word in args.by_ref() {
+                        let word = word
+                            .into_string()
+                            .map_err(|w| format!("-e 的參數不是有效的文字：{}", w.to_string_lossy()))?;
+                        run.command.push(word);
+                    }
+                    if run.command.is_empty() {
+                        return Err("-e 後面要接要執行的程式".to_owned());
+                    }
+                    open_terminal = true;
+                }
                 // macOS 從 Finder 啟動舊式程式時會帶這個，不是檔名
                 t if t.starts_with("-psn_") => {}
                 t => return Err(unknown_option(t)),
@@ -602,7 +652,22 @@ fn parse_with(
         out.targets
             .push(split_position(&PathBuf::from(&arg), &exists));
     }
+    if open_terminal {
+        if !out.targets.is_empty() || out.wait {
+            return Err("--open-terminal、-e 不能和檔案或 --wait 一起用".to_owned());
+        }
+        out.run = Some(run);
+    } else if run.cwd.is_some() {
+        return Err("--cwd 要和 --open-terminal 或 -e 一起用".to_owned());
+    }
     Ok(out)
+}
+
+/// 用別的名字被叫起來時要補在最前面的參數：Debian、Ubuntu 的 `x-terminal-emulator` 指到 FEditor 時，
+/// 它的意思是「開終端機」（沒有參數、或 `-e 程式`），不是開編輯器。
+pub fn implied_args(argv0: Option<&std::ffi::OsStr>) -> Option<std::ffi::OsString> {
+    let name = Path::new(argv0?).file_name()?;
+    (name == "x-terminal-emulator").then(|| "--open-terminal".into())
 }
 
 /// `feditor uninstall` 後面：`種類 名稱`。沒有參數或 `-h`／`--help` 是顯示說明。
@@ -1088,6 +1153,43 @@ fn split_position(path: &Path, exists: &impl Fn(&Path) -> bool) -> Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_to_run_takes_everything_after_e_and_does_not_mix_with_files() {
+        let parse = |args: &[&str]| run(args, &[]);
+        let program = |cwd: Option<&str>, command: &[&str]| {
+            Some(RunArgs {
+                cwd: cwd.map(PathBuf::from),
+                command: command.iter().map(|w| (*w).to_owned()).collect(),
+            })
+        };
+        assert_eq!(parse(&["--open-terminal"]).unwrap().run, program(None, &[]));
+        // xdg-terminal-exec、KDE：`.desktop` 的 Exec 後面接 --cwd= 與 -e；程式自己的選項不能被我們吃掉
+        assert_eq!(
+            parse(&["--open-terminal", "--cwd=/a b", "-e", "vim", "-n", "--", "x y", "-e"])
+                .unwrap()
+                .run,
+            program(Some("/a b"), &["vim", "-n", "--", "x y", "-e"])
+        );
+        let args = parse(&["--instance", "t", "--cwd", "/x", "-n", "-e", "terminal"]).unwrap();
+        assert_eq!(args.run, program(Some("/x"), &["terminal"]));
+        assert!(args.new_window && args.instance.as_deref() == Some("t"));
+        for bad in [
+            &["-e"][..],
+            &["--cwd", "/x"],
+            &["--open-terminal", "--cwd"],
+            &["a.txt", "-e", "vim"],
+            &["--open-terminal", "a.txt"],
+            &["--wait", "-e", "vim"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        // `--` 之後是檔名
+        assert_eq!(parse(&["--", "-e"]).unwrap().targets.len(), 1);
+        let implied = |name: &str| implied_args(Some(std::ffi::OsStr::new(name)));
+        assert!(implied("/usr/bin/x-terminal-emulator").is_some());
+        assert!(implied("/opt/feditor").is_none() && implied_args(None).is_none());
+    }
 
     fn run(args: &[&str], existing: &[&str]) -> Result<Args, String> {
         parse_with(args.iter().map(std::ffi::OsString::from), |p| {

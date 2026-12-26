@@ -2,14 +2,15 @@
 
 [繁體中文](default-terminal.md)
 
-"System terminal → Make FEditor the system's default terminal" on the settings panel's Terminal page makes terminal programs that were started outside FEditor run in an FEditor tab. How to use it is in the [README](../README.en.md); this page covers how it works and its limits. Windows (x64) and macOS are supported.
+"System terminal → Make FEditor the system's default terminal" on the settings panel's Terminal page makes terminal programs that were started outside FEditor run in an FEditor tab. How to use it is in the [README](../README.en.md); this page covers how it works and its limits. Windows (x64), macOS and Linux are supported.
 
 | File | Contents |
 |---|---|
 | `ui/src/default_terminal.rs` | Registering with the system, restoring, querying (the registry on Windows, Launch Services on macOS) |
+| `ui/src/default_terminal_linux.rs` | The same for Linux: the `.desktop` file, `xdg-terminals.list` and `kdeglobals` |
 | `ui/src/handoff.rs` | Windows: receives the programs the system hands over (a COM server) |
 | `RemotePty::from_handoff` in `ui/src/remote_pty.rs` | Windows: wraps the received pipes as a pseudo-terminal |
-| `adopt_program`, `run_file_in_terminal` in `ui/src/terminal_pane.rs` | Opens the tab |
+| `adopt_program`, `run_file_in_terminal`, `run_from_command_line` in `ui/src/terminal_pane.rs` | Opens the tab |
 
 **The system's registration decides whether it is on**; nothing is stored in `settings.conf`. If you later pick another terminal in the system settings, FEditor does not take it back at the next start.
 
@@ -79,3 +80,54 @@ The previous handlers are kept in `default-terminal-backup.txt` in the settings 
 "Always run, don't ask again" in that dialog, or unticking "Ask before running" in the settings panel (`default_terminal_ask = false` in `settings.conf`), makes it run right away; to edit such a file then, use Open File or `feditor file`.
 
 Programs that ask for the Terminal app by name (`open -a Terminal`) are not affected, and `ssh://` links are not handled for now.
+
+## 3. Linux
+
+### 3.1 The flow
+
+The desktop does not hand over a running program. It runs the default terminal's command with the program after `-e`, so FEditor needs a command line for that:
+
+```text
+feditor --open-terminal [--cwd=FOLDER] [-e PROGRAM ARGS…]
+```
+
+If FEditor is already running, it opens the tab; otherwise this process opens the window. Arguments are passed on one by one, untouched and without a shell. Only when the whole command is a single string (`-e "vim a.txt"`) and there is no program by that name does it go to `/bin/sh`, as in xterm. The tab closes when the program ends. The wire format is in [Command line and single-instance communication](cli-ipc.en.md).
+
+### 3.2 Files written (all belong to the current user)
+
+| Location | Contents |
+|---|---|
+| `~/.local/share/applications/feditor-terminal.desktop` | Declares a terminal (`TerminalEmulator`, `X-TerminalArgExec=-e`). Updated to the current location at every start; thanks to `TryExec`, `xdg-terminal-exec` moves on to the next terminal if FEditor is deleted |
+| `~/.local/share/xdg-terminals/feditor-terminal.desktop` | The same content. Old versions of `xdg-terminal-exec` (the Ubuntu 24.04 repository has one from 2023) look only here |
+| `~/.config/xdg-terminals.list` | Puts the file above on the first line; existing entries stay behind it |
+| `~/.config/<desktop>-xdg-terminals.list` | The same, only if the file already exists (it overrides the general one) |
+| `[General]` in `~/.config/kdeglobals` | Only on KDE: `TerminalApplication` and `TerminalService` |
+| `default-terminal-backup.txt` in the settings folder | KDE's previous two values, restored and deleted when you turn it off |
+
+`feditor-terminal.desktop` is separate from the editor's `feditor.desktop` and exists only while the setting is on: when no terminal has been chosen, `xdg-terminal-exec` picks one by itself, and it should not pick FEditor just because it is installed.
+
+Turning it off removes only what FEditor wrote. If you later pick another terminal, FEditor is no longer first; it does not take the setting back at the next start, and turning it off leaves your choice alone.
+
+### 3.3 Differences between desktops
+
+| Desktop | What happens |
+|---|---|
+| Desktops with `xdg-terminal-exec` (included since Ubuntu 25.04) | Ctrl+Alt+T (Ubuntu) and `Terminal=true` programs use FEditor. This is a [proposed specification](https://github.com/Vladimir-csp/xdg-terminal-exec) |
+| Desktops without `xdg-terminal-exec` | There is no common setting to write; ticking the box asks you to install it first |
+| Ctrl+Alt+T on Ubuntu 24.10 and earlier | Follows the system's `x-terminal-emulator`, which only an administrator can change, so FEditor does not change it by itself. The commands are below |
+| KDE | Uses its own "Default Applications" setting. Ctrl+Alt+T is a shortcut registered by Konsole itself; change it under "Shortcuts" in System Settings |
+
+Started under the name `x-terminal-emulator`, FEditor opens a terminal, so it can be registered directly:
+
+```bash
+sudo update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /path/to/feditor 60
+sudo update-alternatives --set x-terminal-emulator /path/to/feditor
+# To undo
+sudo update-alternatives --remove x-terminal-emulator /path/to/feditor
+```
+
+### 3.4 Limits
+
+- Programs that ask for a particular terminal by name (such as a file manager's own "Open in Terminal") are not affected.
+- When an open FEditor takes the program, it runs with that FEditor's environment variables, not the caller's; the folder is the caller's.
+- Programs run with `-e` are not saved in the session; `--open-terminal` opens an ordinary terminal, which is.

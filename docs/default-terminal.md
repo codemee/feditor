@@ -2,14 +2,15 @@
 
 [English](default-terminal.en.md)
 
-設定面板「終端機」的「系統終端機 → 設為系統的預設終端機」讓從 FEditor 以外啟動的終端機程式在 FEditor 的分頁裡執行。怎麼用見 [README](../README.md)，這裡說明做法與限制。支援 Windows（x64）與 macOS。
+設定面板「終端機」的「系統終端機 → 設為系統的預設終端機」讓從 FEditor 以外啟動的終端機程式在 FEditor 的分頁裡執行。怎麼用見 [README](../README.md)，這裡說明做法與限制。支援 Windows（x64）、macOS 與 Linux。
 
 | 檔案 | 內容 |
 |---|---|
 | `ui/src/default_terminal.rs` | 向系統登記、還原、查詢（Windows 的登錄檔、macOS 的 Launch Services） |
+| `ui/src/default_terminal_linux.rs` | 同上，Linux 的 `.desktop`、`xdg-terminals.list` 與 `kdeglobals` |
 | `ui/src/handoff.rs` | Windows：接收系統交過來的程式（COM 伺服器） |
 | `ui/src/remote_pty.rs` 的 `RemotePty::from_handoff` | Windows：把收到的管道包成終端機用的偽終端機 |
-| `ui/src/terminal_pane.rs` 的 `adopt_program`、`run_file_in_terminal` | 開成分頁 |
+| `ui/src/terminal_pane.rs` 的 `adopt_program`、`run_file_in_terminal`、`run_from_command_line` | 開成分頁 |
 
 **有沒有開著以系統的登記為準**，不記在 `settings.conf`：使用者之後在系統設定改用別的終端機，FEditor 下次啟動不會搶回來。
 
@@ -79,3 +80,54 @@ macOS 沒有「預設終端機」這個設定。能設定的是「執行這個�
 詢問框的「一律執行，不再詢問」或設定面板取消「執行前先詢問」（`settings.conf` 的 `default_terminal_ask = false`）之後就直接執行；這時要編輯這類檔案，改用「開啟檔案」或 `feditor 檔案`。
 
 指名要開「終端機」App 的程式（`open -a Terminal`）不受影響；`ssh://` 網址目前也不接手。
+
+## 3. Linux
+
+### 3.1 流程
+
+桌面不會把執行中的程式交過來，而是執行「預設終端機」的指令，把程式接在 `-e` 後面，所以 FEditor 要先有這種用法：
+
+```text
+feditor --open-terminal [--cwd=資料夾] [-e 程式 參數…]
+```
+
+已經有 FEditor 在執行就交給它開分頁，沒有就由這個行程開視窗。參數一個一個原樣傳過去，不經過 shell；只有整個命令寫成一個字串（`-e "vim a.txt"`）又找不到叫這個名字的程式時，才和 xterm 一樣交給 `/bin/sh`。程式結束，分頁就關掉。傳輸格式見[命令列與單一執行個體的通訊](cli-ipc.md)。
+
+### 3.2 寫了哪些檔案（都在目前使用者底下）
+
+| 位置 | 內容 |
+|---|---|
+| `~/.local/share/applications/feditor-terminal.desktop` | 宣告自己是終端機（`TerminalEmulator`、`X-TerminalArgExec=-e`）。每次啟動更新成目前的位置；`TryExec` 讓 FEditor 被刪掉之後，`xdg-terminal-exec` 自動改用下一個終端機 |
+| `~/.local/share/xdg-terminals/feditor-terminal.desktop` | 內容同上。舊版 `xdg-terminal-exec`（Ubuntu 24.04 套件庫的是 2023 年版）只在這裡找 |
+| `~/.config/xdg-terminals.list` | 把上面那個檔案排在第一行，原本的留在後面 |
+| `~/.config/<桌面>-xdg-terminals.list` | 同上，已經有這個檔案才改（它會蓋過通用的那份） |
+| `~/.config/kdeglobals` 的 `[General]` | 只有在 KDE 才寫：`TerminalApplication`、`TerminalService` |
+| 設定資料夾的 `default-terminal-backup.txt` | KDE 原本的兩個值，取消時還原後刪掉 |
+
+`feditor-terminal.desktop` 和編輯器的 `feditor.desktop` 分開，而且只有開著時才存在：`xdg-terminal-exec` 在使用者沒有指定終端機時會自己挑一個，不該因為裝了 FEditor 就挑到它。
+
+取消時只拿掉自己寫的。使用者之後改選別的終端機，FEditor 就不再是第一個，啟動時不會搶回來，取消時也不動他選的。
+
+### 3.3 各桌面的差異
+
+| 桌面 | 情形 |
+|---|---|
+| 有 `xdg-terminal-exec` 的桌面（Ubuntu 25.04 起內建） | Ctrl+Alt+T（Ubuntu）與 `Terminal=true` 的程式都用 FEditor。這是[提案中的規格](https://github.com/Vladimir-csp/xdg-terminal-exec) |
+| 沒有 `xdg-terminal-exec` 的桌面 | 沒有共同的設定可以寫，勾選時會請你先安裝 |
+| Ubuntu 24.10 以前的 Ctrl+Alt+T | 看系統的 `x-terminal-emulator`，要系統管理員才能改，所以 FEditor 不自動改。指令在下面 |
+| KDE | 用它自己的「預設應用程式」設定。Ctrl+Alt+T 是 Konsole 自己登記的快捷鍵，要在系統設定的「快捷鍵」裡改 |
+
+FEditor 以 `x-terminal-emulator` 這個名字啟動時就是開終端機，所以可以直接登記：
+
+```bash
+sudo update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /路徑/feditor 60
+sudo update-alternatives --set x-terminal-emulator /路徑/feditor
+# 還原
+sudo update-alternatives --remove x-terminal-emulator /路徑/feditor
+```
+
+### 3.4 限制
+
+- 指名要開某個終端機的程式（例如檔案管理員自己的「在終端機開啟」）不受影響。
+- 交給已經開著的 FEditor 時，程式用的是那個 FEditor 的環境變數，不是呼叫端的；資料夾則是呼叫端的。
+- 用 `-e` 執行的程式不記進工作階段；`--open-terminal` 開的是一般的終端機，會記。

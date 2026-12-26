@@ -767,6 +767,15 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "需要先安裝新版的 Windows Terminal（系統用它附的元件把主控台程式交給 FEditor）。請從 Microsoft Store 安裝或更新，再試一次。",
         "A recent Windows Terminal is required (Windows uses its components to hand console programs over to FEditor). Install or update it from the Microsoft Store, then try again.",
     ),
+    (
+        "桌面要開終端機、或執行要在終端機裡跑的程式時，開在 FEditor 的終端機分頁。KDE 直接支援，其他桌面需要裝著 xdg-terminal-exec。取消勾選就還原",
+        "When the desktop opens a terminal, or runs a program that needs one, it opens in an FEditor terminal tab. Works directly on KDE; other desktops need xdg-terminal-exec to be installed. Uncheck to restore the previous setting",
+    ),
+    (
+        "這個桌面要先安裝 xdg-terminal-exec，才能指定預設終端機。請用系統的套件管理員安裝，再試一次。",
+        "This desktop needs xdg-terminal-exec before a default terminal can be chosen. Install it with your system's package manager, then try again.",
+    ),
+    ("無法執行 {}：{}", "Cannot run {}: {}"),
     ("要在終端機執行這個檔案嗎？", "Run this file in a terminal?"),
     ("執行(&R)", "&Run"),
     ("一律執行，不再詢問(&A)", "&Always run, don't ask again"),
