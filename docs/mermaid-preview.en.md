@@ -19,7 +19,7 @@ The Markdown preview draws ` ```mermaid ` code blocks as diagrams (Graphviz grap
 | Syntax error | Shows the source, with the reason in red below |
 
 - Verified: flowchart, sequence, pie and state diagrams.
-- Diagrams are drawn in the **editor font**, and text is measured with the same font, so labels never touch lines or overflow boxes.
+- Diagrams are drawn in the **editor font**, and text is measured with the same font, so labels never touch lines or overflow boxes. Chinese characters missing from the editor font come from Microsoft JhengHei on Windows and from a Traditional Chinese system font on macOS and Linux; on Linux they show as boxes if no Chinese font is installed (on Ubuntu, install `fonts-noto-cjk`).
 - The width follows the preview pane; on resize the diagram is re-sampled to the displayed pixels instead of being scaled (no blur).
 - **Follows the dark / light theme**: dark uses Mermaid's dark colors and the same background as the preview pane (the diagram blends in); switching theme redraws automatically. Pie charts use a brighter palette in dark mode.
 - Conversion and sampling run on a **background thread**, so the UI never stalls; while a diagram is not ready it shows "Drawing…", and on resize or theme change the old image stays until the new one arrives.

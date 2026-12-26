@@ -14611,7 +14611,7 @@ fn main() -> eframe::Result {
         },
         load_font: |name| fonts::load_family(name).map(|font| font.bytes),
         default_font_name: fonts::default_monospace_name,
-        cjk_font: fonts::cjk_font_bytes,
+        cjk_font: fonts::diagram_cjk_font,
         can_read: |_| true,
         open_url: |ctx, url| ctx.open_url(egui::OpenUrl::new_tab(url)),
     });
