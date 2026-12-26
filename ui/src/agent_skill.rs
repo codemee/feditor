@@ -104,6 +104,10 @@ pub const SKILLS: &[Skill] = &[
                 include_str!("../../skills/feditor-extend/examples/previews/todo-markdown.js"),
             ),
             (
+                "examples/previews/jsonl-table.js",
+                include_str!("../../skills/feditor-extend/examples/previews/jsonl-table.js"),
+            ),
+            (
                 "examples/syntax/php.conf",
                 include_str!("../../skills/feditor-extend/examples/syntax/php.conf"),
             ),
@@ -468,7 +472,7 @@ mod tests {
                 "skills/feditor-extend/{rel} 和 examples/{name} 不一致，請重新複製"
             );
         }
-        assert_eq!(n, 8);
+        assert_eq!(n, 9);
     }
 
     /// 參考文件裡的語法檔範例要能被 FEditor 自己的解析器載入。

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+- **Diagram files can be previewed directly**: open the preview on a Mermaid (`.mmd`) or DOT (`.dot`, `.gv`) file and it is drawn as a diagram, updated as you edit, with no Markdown around it. See [Mermaid and DOT preview](docs/mermaid-preview.en.md#diagram-files).
+- A new example preview plugin, `examples/previews/jsonl-table.js`, shows JSON Lines (`.jsonl`, `.ndjson`) as a table. See [Preview plugins](docs/preview-plugins.en.md) for how to install it; the `feditor-extend` skill includes it too.
+
 ### Improved
 - **Syntax coloring for the built-in languages now uses the same `.conf` format as custom languages**, with [one file per language](https://github.com/codemee/egui-kit/tree/main/crates/syntax/languages) that you can copy and turn into your own version. The coloring itself is unchanged.
 - Custom language files gain `mode = css`, `char_literals` (Rust single quotes) and `embeds` (CSS and JavaScript inside HTML), and `extensions` can match the start of a file name (`.env.*`). See [Customization](docs/customization.en.md#custom-syntax).

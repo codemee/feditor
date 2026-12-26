@@ -1,7 +1,7 @@
 //! 預覽：把文字檔轉成可以顯示的內容。這裡只做「文字 → 呈現模型」，畫面在 [`crate::preview_ui`]。
 //!
 //! 呈現模型（[`Rendered`]）只有幾種：Markdown 區塊、表格、樹、SVG、純文字，外加錯誤訊息。
-//! 內建的預覽（Markdown、CSV／TSV、JSON／TOML／YAML、SVG）和使用者的 JavaScript 外掛
+//! 內建的預覽（Markdown、CSV／TSV、JSON／TOML／YAML、SVG、Mermaid／DOT 圖表檔）和使用者的 JavaScript 外掛
 //! （設定資料夾的 `previews/*.js`）都是產生同一種模型，所以外掛能用到所有內建的呈現方式。
 //!
 //! 外掛檔頭用 `//` 註解宣告：
@@ -30,9 +30,9 @@ pub const MAX_ROWS: usize = 5000;
 // ── 呈現模型 ────────────────────────────────────────────────
 
 // Markdown 的模型與解析在共用的 `egui-kit-markdown`
-pub use egui_kit_markdown::{Block, parse_markdown, parse_markdown_lines};
+pub use egui_kit_markdown::{Block, Span, parse_markdown, parse_markdown_lines};
 #[cfg(test)]
-pub use egui_kit_markdown::{Span, SpanImage};
+pub use egui_kit_markdown::SpanImage;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Rendered {
@@ -157,6 +157,56 @@ pub fn parse_yaml(text: &str) -> Rendered {
             None => Rendered::Error(strip_location(&e.to_string())),
         },
     }
+}
+
+// ── 圖表檔（Mermaid、DOT） ──────────────────────────────────
+
+/// 整個檔案就是一張圖：當成 Markdown 裡只有一個 `lang` 程式碼區塊，繪圖、複製、另存、錯誤訊息都共用。
+/// 圖的上下位置和原文的行對不起來，所以起始行的清單是空的（不同步捲動）。
+fn diagram(lang: &str, text: &str) -> Rendered {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.trim().is_empty() {
+        return Rendered::Markdown(Vec::new(), Vec::new()); // 剛建立的空檔案不算錯
+    }
+    let mut blocks = Vec::new();
+    let mut code = text;
+    if lang == "mermaid" {
+        // 繪圖器會在最前面加一行設定，front matter 不在開頭就畫不出來：先拿掉，標題另外放在圖的上面
+        if let Some((front, body)) = split_front_matter(text) {
+            code = body;
+            let title = serde_yaml::from_str::<Value>(front)
+                .ok()
+                .and_then(|v| v.get("title")?.as_str().map(str::to_owned));
+            if let Some(text) = title {
+                blocks.push(Block::Heading(
+                    3,
+                    vec![Span {
+                        text,
+                        ..Default::default()
+                    }],
+                ));
+            }
+        }
+    }
+    blocks.push(Block::Code {
+        lang: lang.to_owned(),
+        text: code.to_owned(),
+    });
+    Rendered::Markdown(blocks, Vec::new())
+}
+
+/// 開頭用兩行 `---` 包起來的 front matter：回傳（裡面的 YAML，後面的內容）；沒有或沒有結尾就是 `None`。
+fn split_front_matter(text: &str) -> Option<(&str, &str)> {
+    let mut lines = text.split_inclusive('\n');
+    let start = lines.next().filter(|l| l.trim_end() == "---")?.len();
+    let mut end = start;
+    for line in lines {
+        if line.trim_end() == "---" {
+            return Some((&text[start..end], &text[end + line.len()..]));
+        }
+        end += line.len();
+    }
+    None
 }
 
 // ── 外掛 ────────────────────────────────────────────────────
@@ -358,6 +408,8 @@ pub enum Kind {
     Toml,
     Yaml,
     Svg,
+    Mermaid,
+    Dot,
 }
 
 impl Kind {
@@ -370,6 +422,8 @@ impl Kind {
             "toml" => Kind::Toml,
             "yaml" | "yml" => Kind::Yaml,
             "svg" => Kind::Svg,
+            "mmd" => Kind::Mermaid,
+            "dot" | "gv" => Kind::Dot,
             _ => return None,
         })
     }
@@ -383,6 +437,8 @@ impl Kind {
             Kind::Toml => "TOML",
             Kind::Yaml => "YAML",
             Kind::Svg => "SVG",
+            Kind::Mermaid => "Mermaid",
+            Kind::Dot => "DOT",
         }
     }
 }
@@ -446,6 +502,8 @@ pub fn render(renderer: &Renderer, text: &str, path: Option<&Path>) -> Rendered 
             Kind::Toml => parse_toml(text),
             Kind::Yaml => parse_yaml(text),
             Kind::Svg => Rendered::Svg(text.to_owned()),
+            Kind::Mermaid => diagram("mermaid", text),
+            Kind::Dot => diagram("dot", text),
         },
         Renderer::Plugin(plugin) => {
             let path_str = path.map(|p| p.to_string_lossy().into_owned());
@@ -1018,6 +1076,9 @@ mod tests {
         assert_eq!(label("a.json").as_deref(), Some("JSON"));
         assert_eq!(label("a.YML").as_deref(), Some("YAML"));
         assert_eq!(label("x.svg").as_deref(), Some("SVG"));
+        assert_eq!(label("x.mmd").as_deref(), Some("Mermaid"));
+        assert_eq!(label("x.dot").as_deref(), Some("DOT"));
+        assert_eq!(label("x.GV").as_deref(), Some("DOT"));
         assert_eq!(label("x.txt"), None);
         assert!(resolve(None, &plugins).is_none(), "沒存過檔的文件沒有預覽");
         assert!(resolve(Some(Path::new("noext")), &plugins).is_none());
@@ -1027,6 +1088,43 @@ mod tests {
             md.signature(),
             resolve(Some(Path::new("a.csv")), &[]).unwrap().signature()
         );
+    }
+
+    #[test]
+    fn diagram_files_become_one_diagram_block_with_the_source_untouched() {
+        // 內容像 Markdown 的圍欄也不會把圖切斷
+        let text = "digraph {\n  a [label=\"```\"];\n\n  a -> b\n}\n";
+        for (kind, lang) in [(Kind::Mermaid, "mermaid"), (Kind::Dot, "dot")] {
+            let r = render(&Renderer::Builtin(kind), &format!("\u{feff}{text}"), None);
+            let block = Block::Code {
+                lang: lang.into(),
+                text: text.into(),
+            };
+            assert_eq!(r, Rendered::Markdown(vec![block], Vec::new()));
+            let empty = render(&Renderer::Builtin(kind), " \n", None);
+            assert_eq!(empty, Rendered::Markdown(Vec::new(), Vec::new()));
+        }
+    }
+
+    #[test]
+    fn mermaid_front_matter_becomes_a_title_above_the_diagram() {
+        let show = |text: &str| match render(&Renderer::Builtin(Kind::Mermaid), text, None) {
+            Rendered::Markdown(blocks, _) => blocks,
+            r => panic!("{r:?}"),
+        };
+        let code = |text: &str| Block::Code {
+            lang: "mermaid".into(),
+            text: text.into(),
+        };
+        let body = "flowchart TD\r\n  A --> B\r\n";
+        let blocks = show(&format!(
+            "---\r\ntitle: 流程 *一*\r\nconfig:\r\n  theme: forest\r\n---\r\n{body}"
+        ));
+        assert!(matches!(&blocks[0], Block::Heading(3, s) if plain(s) == "流程 *一*"));
+        assert_eq!(blocks[1..], [code(body)]);
+        // 沒有標題就只有圖；沒有結尾的 --- 不是 front matter，照原文交給繪圖器回報錯誤
+        assert_eq!(show(&format!("---\nconfig: {{}}\n---\n{body}")), [code(body)]);
+        assert_eq!(show("---\ntitle: x\n"), [code("---\ntitle: x\n")]);
     }
 
     #[test]
@@ -1083,7 +1181,31 @@ mod tests {
         };
         assert!(matches!(&items[0][0], Block::Paragraph(s) if plain(s) == "☑ 買牛奶"));
         assert!(matches!(&items[1][0], Block::Paragraph(s) if plain(s) == "☐ 寫程式"));
+        // JSON Lines → 表格：欄位取所有物件的聯集，不是物件或格式錯誤的行整行保留
+        let jsonl = by_file("jsonl-table.js");
+        let r = render(
+            &jsonl,
+            "\u{feff}{\"id\":1,\"msg\":\"甲\"}\r\n\r\n{\"id\":2,\"tags\":[\"x\",{\"b\":1,\"a\":null}],\"ok\":false}\r\n[1,2]\r\n{壞掉\r\n",
+            None,
+        );
+        let Rendered::Table { header, rows, .. } = r else {
+            panic!("{r:?}")
+        };
+        assert_eq!(header, ["行", "id", "msg", "tags", "ok", "其他內容"]);
+        assert_eq!(rows[0], ["1", "1", "甲", "", "", ""]);
+        assert_eq!(rows[1], ["3", "2", "", r#"["x",{"b":1,"a":null}]"#, "false", ""]);
+        assert_eq!(rows[2], ["4", "", "", "", "", "[1,2]"]);
+        assert_eq!(rows[3], ["5", "", "", "", "", "{壞掉"]);
+        // 每一行都是物件就沒有「其他內容」欄；超過列數上限會標示截斷
+        let many = "{\"toString\":1}\n".repeat(MAX_ROWS + 10);
+        let Rendered::Table { header, rows, truncated } = render(&jsonl, &many, None) else {
+            panic!()
+        };
+        assert_eq!(header, ["行", "toString"]);
+        assert!(truncated && rows.len() == MAX_ROWS);
         // 副檔名對得上
+        assert!(resolve(Some(Path::new("a.jsonl")), &plugins).is_some());
+        assert!(resolve(Some(Path::new("a.ndjson")), &plugins).is_some());
         assert!(resolve(Some(Path::new("a.cfg")), &plugins).is_some());
         assert!(resolve(Some(Path::new("t.todo")), &plugins).is_some());
     }

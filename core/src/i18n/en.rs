@@ -1394,8 +1394,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ),
     ("正在產生預覽…", "Rendering the preview…"),
     (
-        "這個檔案沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG（檔案要有副檔名），也可以在預覽資料夾放外掛",
-        "This file has no preview: Markdown, CSV, TSV, JSON, TOML, YAML, and SVG are built in (the file needs an extension), and you can add plugins in the preview folder",
+        "這個檔案沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG、Mermaid、DOT（檔案要有副檔名），也可以在預覽資料夾放外掛",
+        "This file has no preview: Markdown, CSV, TSV, JSON, TOML, YAML, SVG, Mermaid, and DOT are built in (the file needs an extension), and you can add plugins in the preview folder",
     ),
     (
         "窗格太窄，放不下預覽",

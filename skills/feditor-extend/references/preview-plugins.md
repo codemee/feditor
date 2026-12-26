@@ -3,7 +3,8 @@
 A preview plugin turns the text of a file into something the preview pane can show. It is one `*.js` file in
 `previews/`; the settings panel re-reads the folder every time it opens.
 
-Built-in previews exist for Markdown, CSV/TSV, JSON, TOML, YAML and SVG. A plugin for the same extension
+Built-in previews exist for Markdown, CSV/TSV, JSON, TOML, YAML, SVG, Mermaid (`.mmd`)
+and DOT (`.dot`, `.gv`). A plugin for the same extension
 **overrides** the built-in one, so only do that on purpose.
 
 ## Header
@@ -80,5 +81,6 @@ Tips:
 - Be tolerant: lines that do not match should still appear (for example in the last column) rather than throw.
 - For something richer than a table or tree, return `markdown` (tables, headings, task lists, code fences,
   Mermaid and math all render).
-- Start from [../examples/previews/](../examples/previews/): `log-table.js` (table), `ini-tree.js` (tree),
+- Start from [../examples/previews/](../examples/previews/): `log-table.js` (table), `jsonl-table.js`
+  (table whose columns come from the data; for JSON Lines, which has no built-in preview), `ini-tree.js` (tree),
   `todo-markdown.js` (markdown).
