@@ -288,26 +288,6 @@ pub fn summary_lines(kind: Kind, content: &str) -> Vec<String> {
     out
 }
 
-/// 內容的前幾行（太長的行截短），給使用者在對話框裡看一眼。
-pub fn preview_text(content: &str, max_lines: usize, max_cols: usize) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut out: Vec<String> = lines
-        .iter()
-        .take(max_lines)
-        .map(|l| {
-            if l.chars().count() > max_cols {
-                format!("{}…", l.chars().take(max_cols).collect::<String>())
-            } else {
-                (*l).to_owned()
-            }
-        })
-        .collect();
-    if lines.len() > max_lines {
-        out.push(tf!("…（還有 {n} 行）", n = lines.len() - max_lines));
-    }
-    out.join("\n")
-}
-
 /// 目標資料夾裡已安裝的檔案（主檔名，排序）。只算一般的檔案，副檔名要對。
 pub fn list(kind: Kind, dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -596,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn summaries_show_the_header_and_previews_are_truncated() {
+    fn summaries_show_the_header() {
         assert_eq!(summary_lines(Kind::Macro, MACRO), ["@name 加括號", "@shortcut Alt+9"]);
         assert_eq!(
             summary_lines(Kind::Preview, PREVIEW),
@@ -613,11 +593,5 @@ mod tests {
         assert!(shown[0].contains("go version") && shown[1].contains("go test ./..."), "{shown:?}");
         // 檔頭之後的 @ 不算
         assert_eq!(summary_lines(Kind::Macro, "code();\n// @name x\n"), Vec::<String>::new());
-        let long = (1..=30).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
-        let shown = preview_text(&long, 5, 100);
-        assert_eq!(shown.lines().count(), 6);
-        assert!(shown.starts_with("line 1\n") && shown.contains("25"));
-        assert!(preview_text(&"x".repeat(300), 5, 20).ends_with('…'));
-        assert_eq!(preview_text("a\nb", 5, 20), "a\nb");
     }
 }

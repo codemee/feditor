@@ -25,6 +25,10 @@ pub enum Answer {
 pub struct Spec {
     pub title: String,
     pub message: String,
+    /// 訊息下面可以捲動的文字區：（標題，內容），內容再長也完整顯示。
+    pub blocks: Vec<(Option<String>, String)>,
+    /// 文字區下面、按鈕上面的一段話。
+    pub note: Option<String>,
     /// 由左到右的按鈕。第一個是預設按鈕（按 Enter 就是它）。
     pub buttons: Vec<(String, Answer)>,
     /// 輸入有誤時顯示在文字框下面的紅字。
@@ -38,6 +42,8 @@ impl Spec {
         Spec {
             title: title.into(),
             message: message.into(),
+            blocks: Vec::new(),
+            note: None,
             buttons: Vec::new(),
             error: None,
             dismiss: None,
@@ -48,6 +54,17 @@ impl Spec {
     pub fn button(mut self, label: &str, answer: Answer) -> Self {
         self.buttons.push((label.to_owned(), answer));
         self.dismiss = Some(self.default_dismiss());
+        self
+    }
+
+    /// 加一塊可以捲動的文字區。最後加的那一塊是主要的，用掉視窗剩下的高度；前面的只有幾行高。
+    pub fn block(mut self, title: Option<String>, text: impl Into<String>) -> Self {
+        self.blocks.push((title, text.into()));
+        self
+    }
+
+    pub fn note(mut self, text: impl Into<String>) -> Self {
+        self.note = Some(text.into());
         self
     }
 
@@ -151,6 +168,50 @@ impl Input {
     }
 }
 
+/// 前面的（不是最後一塊的）文字區最多多高。
+const SIDE_BLOCK_HEIGHT: f32 = 110.0;
+/// 標題、訊息、按鈕與前面的文字區大約要留多高，剩下的才給最後一塊文字區。
+const BLOCK_RESERVED_HEIGHT: f32 = 370.0;
+
+/// 可以捲動的文字區：完整的內容，太長的行折行，捲軸一直看得到，才知道後面還有。
+fn show_blocks(ui: &mut egui::Ui, blocks: &[(Option<String>, String)]) {
+    let room = ui.ctx().content_rect().height() - BLOCK_RESERVED_HEIGHT;
+    for (i, (title, text)) in blocks.iter().enumerate() {
+        let last = i + 1 == blocks.len();
+        ui.add_space(10.0);
+        if let Some(title) = title {
+            ui.label(egui::RichText::new(title).color(ui.visuals().weak_text_color()));
+            ui.add_space(2.0);
+        }
+        egui::Frame::new()
+            .fill(ui.visuals().extreme_bg_color)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(4.0)
+            .inner_margin(6.0)
+            .show(ui, |ui| {
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                egui::ScrollArea::vertical()
+                    .id_salt(("modal_block", i))
+                    .max_height(if last { room.clamp(80.0, 480.0) } else { SIDE_BLOCK_HEIGHT })
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        // 主要的那一塊也能用 PageUp／PageDown 捲
+                        if last {
+                            let page = ui.clip_rect().height() * 0.9;
+                            let delta = ui.input(|i| {
+                                f32::from(i.key_pressed(egui::Key::PageUp))
+                                    - f32::from(i.key_pressed(egui::Key::PageDown))
+                            });
+                            if delta != 0.0 {
+                                ui.scroll_with_delta(egui::vec2(0.0, delta * page));
+                            }
+                        }
+                        ui.add(egui::Label::new(egui::RichText::new(text).monospace()).wrap());
+                    });
+            });
+    }
+}
+
 /// 畫出對話框。使用者做出選擇時回傳答案；有 `input` 時，按 Enter 等於按第一個按鈕。
 pub fn show(ctx: &egui::Context, spec: &Spec, mut input: Option<&mut Input>) -> Option<Answer> {
     let mut answer = None;
@@ -169,7 +230,12 @@ pub fn show(ctx: &egui::Context, spec: &Spec, mut input: Option<&mut Input>) -> 
         modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
     }
     let response = modal.show(ctx, |ui| {
-        ui.set_width(360.0);
+        ui.set_width(if spec.blocks.is_empty() {
+            360.0
+        } else {
+            // 有檔案內容要看：寬一點，但不超出視窗
+            (ctx.content_rect().width() - 60.0).clamp(300.0, 620.0)
+        });
         {
             // 按鈕 hover 時不畫外框，只留底色（與其他地方一致）
             let w = &mut ui.visuals_mut().widgets;
@@ -179,7 +245,24 @@ pub fn show(ctx: &egui::Context, spec: &Spec, mut input: Option<&mut Input>) -> 
         }
         ui.label(egui::RichText::new(&spec.title).strong().size(15.0));
         ui.add_space(8.0);
-        ui.label(&spec.message);
+        if spec.blocks.is_empty() {
+            // 訊息太長時可以捲動，按鈕才不會被擠到視窗外面
+            ui.scope(|ui| {
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                egui::ScrollArea::vertical()
+                    .id_salt("modal_message")
+                    .max_height((ctx.content_rect().height() - 220.0).max(60.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| ui.label(&spec.message));
+            });
+        } else {
+            ui.label(&spec.message);
+        }
+        show_blocks(ui, &spec.blocks);
+        if let Some(note) = &spec.note {
+            ui.add_space(10.0);
+            ui.label(note);
+        }
         if let Some(input) = input.as_deref_mut() {
             ui.add_space(8.0);
             let out = egui::TextEdit::singleline(&mut input.text)
@@ -334,6 +417,36 @@ mod tests {
         });
         output.textures_delta.clear();
         out
+    }
+
+    #[test]
+    fn long_text_blocks_stay_inside_the_window_and_keep_the_buttons_visible() {
+        let long: String = (1..=5000).map(|n| format!("第 {n} 行 {}\n", "x".repeat(200))).collect();
+        let spec = Spec::new("安裝", "會新增這個檔案：\n/a/very/long/path/go.toml")
+            .block(None, long.clone())
+            .block(Some("檔案內容".to_owned()), long)
+            .note("請看過內容再按「安裝」。")
+            .button("取消(&C)", Answer::Cancel)
+            .button("安裝(&I)", Answer::Yes);
+        // 沒有文字區、訊息本身很長的（例如全部取代時很長的搜尋字串）也一樣
+        let wordy = Spec::new("全部取代", "很長的訊息\n".repeat(500)).button("知道了", Answer::Yes);
+        for (spec, size) in [
+            (&spec, egui::vec2(800.0, 600.0)),
+            (&spec, egui::vec2(1600.0, 1000.0)),
+            (&wordy, egui::vec2(800.0, 600.0)),
+        ] {
+            let ctx = egui::Context::default();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            for _ in 0..3 {
+                let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    show(ui.ctx(), spec, None);
+                });
+                output.textures_delta.clear();
+            }
+            let rect = ctx.memory(|m| m.area_rect(egui::Id::unique("app_modal"))).unwrap();
+            assert!(screen.contains_rect(rect), "{size:?}：{rect:?}");
+        }
     }
 
     fn save_dialog() -> Spec {

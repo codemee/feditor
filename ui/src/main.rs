@@ -486,6 +486,18 @@ impl InstallJob {
     }
 }
 
+/// 在安裝或移除的對話框裡放上重點（例如專案命令規則會執行的命令）與完整的檔案內容，都可以捲動。
+fn with_file_content(spec: modal::Spec, kind: ext_install::Kind, content: &str) -> modal::Spec {
+    let summary = ext_install::summary_lines(kind, content);
+    let spec = if summary.is_empty() {
+        spec
+    } else {
+        spec.block(None, summary.join("\n"))
+    };
+    let title = tf!("檔案內容（{n} 行）", n = content.lines().count());
+    spec.block(Some(title), content)
+}
+
 struct Pending {
     spec: modal::Spec,
     then: Then,
@@ -1132,6 +1144,8 @@ enum Action {
     RemoveExtension(ext_install::Kind, String),
     /// 套用「範例」頁列出的範例；已經有的略過，不覆蓋。
     ApplyExamples,
+    /// 看一個範例檔的完整內容。
+    ShowExample(example_pack::Example),
     OpenSyntaxDir,
     /// 開啟專案命令規則的資料夾。
     OpenProjectRulesDir,
@@ -4171,6 +4185,12 @@ impl App {
             Action::OpenPreviewsDir => self.open_folder(preview::previews_dir()),
             Action::OpenSyntaxDir => self.open_folder(syntax::syntax_dir()),
             Action::OpenProjectRulesDir => self.open_folder(project_rules::rules_dir()),
+            Action::ShowExample(example) => {
+                let spec = modal::Spec::new(example.file, example.about());
+                let spec = with_file_content(spec, example.kind, example.content)
+                    .button(t("知道了(&O)"), modal::Answer::Yes);
+                self.modal = Some(Pending::new(spec, Then::Notice));
+            }
             Action::ApplyExamples => self.apply_examples(&|kind| kind.dir(), ctx),
             Action::RemoveExtension(kind, name) => self.begin_remove(kind, &name, None, None),
             Action::OpenLocalFile(path) => {
@@ -5293,17 +5313,9 @@ impl App {
             message.push_str("\n\n");
             message.push_str(t("這個檔名和內建的規則相同，安裝後會整份取代內建的規則。"));
         }
-        let summary = ext_install::summary_lines(kind, &plan.content);
-        if !summary.is_empty() {
-            message.push_str("\n\n");
-            // 專案命令規則可能列出很多命令，太長的截短，對話框才放得下
-            message.push_str(&ext_install::preview_text(&summary.join("\n"), 12, 90));
-        }
-        message.push_str("\n\n");
-        message.push_str(&ext_install::preview_text(&plan.content, 12, 90));
-        message.push_str("\n\n");
-        message.push_str(t("這是外部程式（例如 AI 程式助理）要求安裝的，請看過內容再按「安裝」。"));
         let spec = modal::Spec::new(tf!("要安裝這個{}嗎？", kind.label()), message)
+            .note(t("這是外部程式（例如 AI 程式助理）要求安裝的，請看過內容再按「安裝」。"));
+        let spec = with_file_content(spec, kind, &plan.content)
             .button(t("取消(&C)"), modal::Answer::Cancel)
             .button(if overwrite { t("覆蓋並安裝(&O)") } else { t("安裝(&I)") }, modal::Answer::Yes);
         self.modal = Some(Pending::new(
@@ -5354,19 +5366,12 @@ impl App {
                 return;
             }
         };
-        let mut message = tf!("會刪除這個檔案：\n{}", plan.path.display());
-        let summary = ext_install::summary_lines(kind, &plan.content);
-        if !summary.is_empty() {
-            message.push_str("\n\n");
-            message.push_str(&ext_install::preview_text(&summary.join("\n"), 12, 90));
-        }
-        message.push_str("\n\n");
-        message.push_str(&ext_install::preview_text(&plan.content, 8, 90));
+        let message = tf!("會刪除這個檔案：\n{}", plan.path.display());
+        let mut spec = modal::Spec::new(tf!("要移除這個{}嗎？", kind.label()), message);
         if reply.is_some() {
-            message.push_str("\n\n");
-            message.push_str(t("這是外部程式（例如 AI 程式助理）要求移除的，請確認再按「移除」。"));
+            spec = spec.note(t("這是外部程式（例如 AI 程式助理）要求移除的，請確認再按「移除」。"));
         }
-        let spec = modal::Spec::new(tf!("要移除這個{}嗎？", kind.label()), message)
+        let spec = with_file_content(spec, kind, &plan.content)
             .button(t("取消(&C)"), modal::Answer::Cancel)
             .button(t("移除(&R)"), modal::Answer::Yes);
         self.modal = Some(Pending::new(
@@ -5511,7 +5516,13 @@ impl App {
                     for entry in entries {
                         let weak = ui.visuals().weak_text_color();
                         ui.label(entry.example.kind.label());
-                        ui.label(entry.example.file);
+                        if ui
+                            .link(entry.example.file)
+                            .on_hover_text(t("看完整的檔案內容"))
+                            .clicked()
+                        {
+                            action = Some(Action::ShowExample(entry.example));
+                        }
                         let note = entry.skip.as_deref().unwrap_or(entry.example.about());
                         ui.label(egui::RichText::new(note).color(weak))
                             .on_hover_text(entry.example.about());

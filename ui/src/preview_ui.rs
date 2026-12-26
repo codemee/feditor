@@ -235,7 +235,7 @@ fn visible_text(text: &str, flags: &[bool], at: usize) -> (String, usize) {
     (out, mapped)
 }
 
-/// 樹裡一個陣列或物件最多展開幾個子項（其餘只顯示「還有 N 項」）。
+/// 樹裡一個陣列或物件一次畫幾個子項；其餘按「還有 N 項」再多顯示這麼多。
 const TREE_LIMIT: usize = 300;
 /// 畫出預覽內容。`base_dir` 是來源檔案所在的資料夾（Markdown 的圖片相對路徑以它為準），
 /// `salt` 讓同時開著的多個預覽窗格互不干擾。
@@ -360,17 +360,20 @@ fn children(
 ) {
     let mut shown = 0;
     let total;
+    // 使用者按過「還有 N 項」：這一層顯示到第幾項
+    let limit_id = ui.id().with(("preview_tree_limit", salt, path));
+    let limit = ui.data(|d| d.get_temp::<usize>(limit_id)).unwrap_or(TREE_LIMIT);
     match v {
         Value::Object(map) => {
             total = map.len();
-            for (k, c) in map.iter().take(TREE_LIMIT) {
+            for (k, c) in map.iter().take(limit) {
                 node(ui, k, c, &format!("{path}/{k}"), depth, salt, colors);
                 shown += 1;
             }
         }
         Value::Array(items) => {
             total = items.len();
-            for (i, c) in items.iter().take(TREE_LIMIT).enumerate() {
+            for (i, c) in items.iter().take(limit).enumerate() {
                 node(
                     ui,
                     &i.to_string(),
@@ -386,7 +389,15 @@ fn children(
         _ => return,
     }
     if total > shown {
-        ui.label(RichText::new(tf!("…還有 {} 項", total - shown)).weak());
+        let more = RichText::new(tf!("…還有 {} 項", total - shown)).weak();
+        if ui
+            .add(egui::Label::new(more).sense(egui::Sense::click()))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(t("按一下再多顯示一些"))
+            .clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(limit_id, limit + TREE_LIMIT));
+        }
     }
 }
 

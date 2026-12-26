@@ -49,8 +49,8 @@ What happens:
 - FEditor must already be running (the command talks to the open window; add `--instance NAME` if the user runs a
   named instance, or inherit `FEDITOR_INSTANCE` from a FEditor terminal). If it is not running, open it through an
   available authorized app-launch tool or ask the user to open it before retrying.
-- The window shows a **confirmation dialog** with the kind, the destination, the header and the first lines of the
-  file; the default button is **Cancel**. The command **waits** (up to 2 minutes) until the user answers, so tell the
+- The window shows a **confirmation dialog** with the kind, the destination, the header and the whole file
+  (scrollable); the default button is **Cancel**. The command **waits** (up to 2 minutes) until the user answers, so tell the
   user to look at the FEditor window. Exit status is 0 only when the file was installed.
 - If the user cancels, do not retry; ask what they want changed.
 - FEditor checks the file first with its own parsers (syntax and theme files, project command rules, a preview plugin's
