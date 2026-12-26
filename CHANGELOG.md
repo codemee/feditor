@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-26
+
 ### 新增
 - **圖表檔可以直接預覽**：Mermaid（`.mmd`）與 DOT（`.dot`、`.gv`）檔案打開預覽就畫成圖，邊改邊更新，不用包在 Markdown 裡。見 [Mermaid 與 DOT 圖表預覽](docs/mermaid-preview.md#圖表檔)。
 - 預覽外掛多一個範例 `examples/previews/jsonl-table.js`：把 JSON Lines（`.jsonl`、`.ndjson`）顯示成表格。裝法與說明見[預覽外掛](docs/preview-plugins.md)，`feditor-extend` skill 也附上這個範例。
