@@ -7,6 +7,7 @@ use feditor_core::tf;
 use feditor_script::{EditorApi, ScriptEngine};
 use feditor_script_js::JsEngine;
 use std::ops::Range;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// 一次巨集執行的結果。
 #[derive(Debug)]
@@ -19,14 +20,75 @@ pub struct MacroReport {
     pub rolled_back: bool,
 }
 
+/// 巨集要跳出的對話框。
+#[derive(Debug)]
+pub struct Dialog {
+    pub message: String,
+    /// `confirm`（是／否）；否則是 `alert`。
+    pub confirm: bool,
+}
+
+/// 顯示對話框並等使用者回答；`None` 是停止巨集。
+type Ask<'a> = &'a dyn Fn(Dialog) -> Option<bool>;
+
+/// 在背景執行緒執行的巨集送回介面的消息。
+pub enum Event {
+    /// 巨集停下來等使用者回答，見 [`Running::answer`]。
+    Ask(Dialog),
+    /// 跑完了，把借走的文字與編輯狀態還回來。
+    Done(Box<(Buffer, EditorState, MacroReport)>),
+}
+
+/// 正在背景執行緒執行的巨集。
+///
+/// 巨集本身跑得很快，介面會停下來等它（[`Running::next`]）；放在另一個執行緒，是為了讓它跳出對話框時
+/// 停在原地，而介面可以繼續重畫、回應系統。
+pub struct Running {
+    events: Receiver<Event>,
+    answers: Sender<Option<bool>>,
+}
+
+impl Running {
+    pub fn start(
+        source: String,
+        mut buffer: Buffer,
+        mut state: EditorState,
+        path: Option<String>,
+    ) -> Self {
+        let (event_tx, events) = channel();
+        let (answers, answer_rx) = channel();
+        std::thread::spawn(move || {
+            let ask = |dialog| {
+                event_tx.send(Event::Ask(dialog)).ok()?;
+                answer_rx.recv().ok()? // 介面已經不在了：停止
+            };
+            let report = run_js_macro_in(&source, &mut buffer, &mut state, path, Some(&ask));
+            let _ = event_tx.send(Event::Done(Box::new((buffer, state, report))));
+        });
+        Running { events, answers }
+    }
+
+    /// 等到巨集要跳出對話框、或跑完。`None` 是巨集的執行緒意外結束。
+    pub fn next(&self) -> Option<Event> {
+        self.events.recv().ok()
+    }
+
+    /// 回答對話框，巨集接著跑；`None` 是停止巨集。
+    pub fn answer(&self, answer: Option<bool>) {
+        let _ = self.answers.send(answer);
+    }
+}
+
 /// 巨集看到的編輯器：文字在緩衝區，選取與指令在編輯狀態。
 /// 巨集直接改文字（`insert`／`remove`／`replace`）時，選取會跟著文字移動。
 struct Host<'a> {
     buffer: &'a mut Buffer,
     state: &'a mut EditorState,
     path: Option<String>,
-    /// 可以跳出對話框（測試時不行）。
-    interactive: bool,
+    /// 怎麼跳出對話框；`None` 是沒有對話框可用（測試）。
+    ask: Option<Ask<'a>>,
+    /// 使用者在對話框按了「停止巨集」。
+    stopped: bool,
     /// 沒有對話框可用時，`alert` 的內容改記在這裡，會併進巨集的輸出。
     notes: Vec<String>,
 }
@@ -43,6 +105,18 @@ fn map_pos(p: usize, edit: &Range<usize>, new_len: usize) -> usize {
 }
 
 impl Host<'_> {
+    fn show(&mut self, message: &str, confirm: bool) -> bool {
+        let Some(ask) = self.ask else {
+            return false;
+        };
+        let answer = ask(Dialog {
+            message: message.to_owned(),
+            confirm,
+        });
+        self.stopped = answer.is_none();
+        answer.unwrap_or(false)
+    }
+
     fn remap_selection(&mut self, edit: Range<usize>, new_len: usize) {
         let s = self.state.sel;
         self.state.sel = Selection {
@@ -124,35 +198,24 @@ impl EditorApi for Host<'_> {
         self.state.wrap_selections(self.buffer, prefix, suffix);
     }
     fn alert(&mut self, message: &str) {
-        if self.interactive {
-            rfd::MessageDialog::new()
-                .set_level(rfd::MessageLevel::Info)
-                .set_title(t("巨集"))
-                .set_description(message)
-                .set_buttons(rfd::MessageButtons::Ok)
-                .show();
+        if self.ask.is_some() {
+            self.show(message, false);
         } else {
             self.notes.push(format!("[alert] {message}"));
         }
     }
     fn confirm(&mut self, message: &str) -> bool {
-        if !self.interactive {
-            return false;
-        }
-        rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Info)
-            .set_title(t("巨集"))
-            .set_description(message)
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes
+        self.show(message, true)
+    }
+    fn stopped(&self) -> bool {
+        self.stopped
     }
 }
 
 /// 以 JavaScript 執行巨集（沒有編輯狀態、沒有對話框，給測試與簡單用途）。
 #[allow(dead_code)]
 pub fn run_js_macro(source: &str, buffer: &mut Buffer) -> MacroReport {
-    run_js_macro_in(source, buffer, &mut EditorState::default(), None, false)
+    run_js_macro_in(source, buffer, &mut EditorState::default(), None, None)
 }
 
 /// 以 JavaScript 執行巨集。失敗時把緩衝區與選取還原成執行前的樣子，不留下做到一半的修改；
@@ -162,7 +225,7 @@ pub fn run_js_macro_in(
     buffer: &mut Buffer,
     state: &mut EditorState,
     path: Option<String>,
-    interactive: bool,
+    ask: Option<Ask<'_>>,
 ) -> MacroReport {
     let mut engine = match JsEngine::new() {
         Ok(engine) => engine,
@@ -185,11 +248,13 @@ pub fn run_js_macro_in(
         buffer,
         state,
         path,
-        interactive,
+        ask,
+        stopped: false,
         notes: Vec::new(),
     };
     let result = engine.run(source, &mut host);
     let notes = std::mem::take(&mut host.notes);
+    let stopped = host.stopped;
     let (buffer, state) = (host.buffer, host.state);
     state.recording = recording;
     let mut output = engine.take_output();
@@ -215,7 +280,11 @@ pub fn run_js_macro_in(
             state.clamp(buffer);
             MacroReport {
                 output,
-                error: Some(e.to_string()),
+                error: Some(if stopped {
+                    t("已停止巨集").to_owned()
+                } else {
+                    e.to_string()
+                }),
                 rolled_back,
             }
         }
@@ -225,6 +294,38 @@ pub fn run_js_macro_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_macro_waits_for_the_answer_and_can_be_stopped_even_inside_try() {
+        let start = |source: &str| {
+            Running::start(
+                source.to_owned(),
+                Buffer::from_text("abc"),
+                EditorState::default(),
+                None,
+            )
+        };
+        let run = start("editor.insert(0, 'X'); if (editor.confirm('q')) editor.insert(0, 'Y');");
+        let Some(Event::Ask(d)) = run.next() else {
+            panic!("要先問")
+        };
+        assert!(d.confirm && d.message == "q");
+        run.answer(Some(true));
+        let Some(Event::Done(done)) = run.next() else {
+            panic!("要跑完")
+        };
+        assert_eq!(done.0.text(), "YXabc");
+        assert!(done.2.error.is_none());
+
+        let run = start("editor.insert(0, 'X'); while (true) { try { editor.alert('again'); } catch (e) {} }");
+        assert!(matches!(run.next(), Some(Event::Ask(_))));
+        run.answer(None);
+        let Some(Event::Done(done)) = run.next() else {
+            panic!("停止之後不能再問")
+        };
+        assert_eq!(done.0.text(), "abc", "還原所有修改");
+        assert_eq!(done.2.error.as_deref(), Some("已停止巨集"));
+    }
 
     #[test]
     fn success_keeps_changes_and_collects_output() {
@@ -321,7 +422,7 @@ mod tests {
             &mut buf,
             &mut state,
             Some("C:\\x\\a.txt".to_owned()),
-            false,
+            None,
         );
         (buf, state, r)
     }
@@ -405,7 +506,7 @@ mod tests {
             &mut buf,
             &mut state,
             None,
-            false,
+            None,
         );
         assert_eq!(buf.undo_depth(), before + 1);
         buf.undo();
@@ -434,7 +535,7 @@ mod tests {
             &mut buf,
             &mut state,
             None,
-            false,
+            None,
         );
         let src = state.stop_recording().unwrap();
         assert_eq!(

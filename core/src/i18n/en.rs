@@ -557,6 +557,20 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("配對碼", "Pairing code"),
     ("配對", "Pair"),
     ("確定", "OK"),
+    // ── 巨集的對話框 ──
+    ("確定(&O)", "&OK"),
+    ("是(&Y)", "&Yes"),
+    ("否(&N)", "&No"),
+    ("停止巨集(&S)", "&Stop macro"),
+    ("已停止巨集", "Macro stopped"),
+    (
+        "巨集意外中斷，沒有修改文件",
+        "The macro ended unexpectedly; the document was not changed",
+    ),
+    (
+        "巨集執行時換了分頁，沒有套用修改",
+        "The tab changed while the macro was running, so its changes were not applied",
+    ),
     ("改名", "Rename"),
     ("新增配對", "Add pairing"),
     ("已配對的機器", "Paired machines"),

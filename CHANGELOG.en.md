@@ -15,6 +15,7 @@
 
 ### Fixed
 - **Linux: "FEditor is not responding" no longer appears while a file dialog is open**, whether you are opening files, saving as, choosing a folder or running a macro from a file. While you choose, the FEditor window is dimmed and says it is waiting for you; it returns to normal when you are done.
+- **Waiting for your answer to a macro's `editor.alert` or `editor.confirm` no longer counts as not responding**, nor towards the 5-second time limit (which used to abort the macro). The dialogs now use FEditor's own style and have a "Stop macro" button; Linux no longer needs zenity for them.
 
 ## [0.37.0] - 2026-12-26
 

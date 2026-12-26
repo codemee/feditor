@@ -436,6 +436,8 @@ enum Then {
     InstallExtension(Box<InstallJob>),
     /// 在 Finder 雙按的檔案：是＝在終端機執行，否＝開來編輯。
     RunFile(PathBuf),
+    /// 巨集（`App::macro_run`）的 `alert`／`confirm`。
+    MacroDialog,
 }
 
 /// 文件存檔之後（或使用者取消另存、存檔失敗）要接著做的事，見 [`App::after_save`]。
@@ -459,6 +461,13 @@ enum AfterPick {
     SearchFolder,
     /// 安裝（或移除）第幾個 skill 到選到的資料夾。
     Skill { skill: usize, install: bool },
+}
+
+/// 停在對話框的巨集。文字與編輯狀態借給它了，`App::doc` 裡這段時間放的是執行前的複本。
+struct MacroRun {
+    running: macros::Running,
+    doc: DocKey,
+    dialog: macros::Dialog,
 }
 
 /// 認出一份文件：路徑，與「未命名」的號碼。
@@ -1457,6 +1466,8 @@ struct App {
     file_dialogs: file_dialog::Backend,
     /// 選檔交談窗開著，在背景等結果（Linux）；這段時間介面照常重畫，但不接受操作。
     picking: Option<(file_dialog::Waiting, AfterPick)>,
+    /// 巨集跳出對話框、停下來等回答。
+    macro_run: Option<MacroRun>,
     /// 預覽窗格（窗格編號 → 狀態）。預覽窗格也是版面裡的葉子，但不在 `layout.others`。
     previews: std::collections::HashMap<panes::PaneId, preview_pane::PreviewPane>,
     /// 按 Ctrl+` 從編輯區跳進終端機之前所在的（窗格, 分頁），繞完一圈之後回到這裡。
@@ -1621,6 +1632,7 @@ impl App {
             preview_nav: None,
             file_dialogs: Default::default(),
             picking: None,
+            macro_run: None,
             previews: Default::default(),
             terminal_return: None,
             shells: terminal::detect_shells(),
@@ -2581,6 +2593,17 @@ impl App {
                 No => self.open_path(&path),
                 _ => {}
             },
+            Then::MacroDialog => {
+                let answer = match answer {
+                    Yes => Some(true),
+                    No => Some(false),
+                    _ => None,
+                };
+                if let Some(run) = self.macro_run.take() {
+                    run.running.answer(answer);
+                    self.continue_macro(run.running, run.doc);
+                }
+            }
             Then::ReplaceInFolder => {
                 if answer == Yes {
                     self.replace_in_folder();
@@ -3518,7 +3541,7 @@ impl App {
 
     /// 有對話框或系統的選檔交談窗在等回答：這時不要開檔案、換分頁或再問別的。
     fn is_asking(&self) -> bool {
-        self.modal.is_some() || self.picking.is_some()
+        self.modal.is_some() || self.picking.is_some() || self.macro_run.is_some()
     }
 
     /// 記下剛開啟（或另存）的檔案：移到「最近開啟」的最前面，並通知作業系統（跳躍清單、Dock）。
@@ -3823,6 +3846,9 @@ impl App {
     }
 
     fn run_macro_file(&mut self, path: PathBuf) {
+        if self.macro_run.is_some() {
+            return; // 上一支還停在對話框
+        }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -3842,14 +3868,60 @@ impl App {
 
         self.push(LogKind::Info, tf!("執行 {name}", name = name));
         let path_text = self.doc.path.as_ref().map(|p| p.display().to_string());
-        let report = macros::run_js_macro_in(
-            &source,
-            &mut self.doc.buffer,
-            &mut self.editor,
-            path_text,
-            true,
-        );
+        let doc = self.doc_key();
+        let copy = self.doc.buffer.display_copy();
+        let mut shown = EditorState::default();
+        shown.sel = self.editor.sel;
+        let buffer = std::mem::replace(&mut self.doc.buffer, copy);
+        let state = std::mem::replace(&mut self.editor, shown);
+        let running = macros::Running::start(source, buffer, state, path_text);
+        self.continue_macro(running, doc);
+    }
 
+    /// 等巨集跑到下一個對話框或結束。
+    fn continue_macro(&mut self, running: macros::Running, doc: DocKey) {
+        let (buffer, state, report) = match running.next() {
+            Some(macros::Event::Ask(dialog)) => {
+                self.macro_run = Some(MacroRun {
+                    running,
+                    doc,
+                    dialog,
+                });
+                return self.ask_macro_dialog();
+            }
+            Some(macros::Event::Done(done)) => *done,
+            None => {
+                self.push(LogKind::Error, t("巨集意外中斷，沒有修改文件"));
+                return;
+            }
+        };
+        self.pending_editor_focus = true;
+        if self.doc.terminal.is_some() || self.doc_key() != doc {
+            self.push(LogKind::Error, t("巨集執行時換了分頁，沒有套用修改"));
+            return;
+        }
+        self.doc.buffer = buffer;
+        self.editor = state;
+        self.macro_finished(report);
+    }
+
+    /// 顯示巨集在等的對話框。別的對話框開著時先不顯示，等它關掉（每個畫面會再試一次）。
+    fn ask_macro_dialog(&mut self) {
+        let Some(run) = self.macro_run.as_ref().filter(|_| self.modal.is_none()) else {
+            return;
+        };
+        let spec = modal::Spec::new(t("巨集"), run.dialog.message.as_str());
+        let spec = if run.dialog.confirm {
+            spec.button(t("是(&Y)"), modal::Answer::Yes)
+                .button(t("否(&N)"), modal::Answer::No)
+        } else {
+            spec.button(t("確定(&O)"), modal::Answer::Yes)
+        };
+        let spec = spec.button(t("停止巨集(&S)"), modal::Answer::Cancel).no_dismiss();
+        self.modal = Some(Pending::new(spec, Then::MacroDialog));
+    }
+
+    fn macro_finished(&mut self, report: macros::MacroReport) {
         for line in report.output {
             self.push(LogKind::Output, line);
         }
@@ -9009,6 +9081,7 @@ impl eframe::App for App {
             self.begin_install(request);
         }
         self.poll_picking(&ctx);
+        self.ask_macro_dialog();
         // 有對話框在等回答時先不開（資料夾的選檔交談窗不能疊上去），等對話框關了再處理
         if !self.startup_paths.is_empty() && !self.is_asking() {
             let paths = std::mem::take(&mut self.startup_paths);
@@ -9166,10 +9239,13 @@ impl eframe::App for App {
         self.pane_arrow_shortcut(&ctx);
         self.terminal_input(&ctx);
         self.sync_terminal_focus(&ctx);
-        if self.picking.is_none() {
-            self.reap_terminals(&ctx); // 會換分頁：選檔時先不關
+        let paused = self.picking.is_some() || self.macro_run.is_some();
+        if !paused {
+            self.reap_terminals(&ctx); // 會換分頁：選檔、巨集停在對話框時先不關
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&terminal_pane::NEW_TERMINAL)) {
+        if paused {
+            // 開新終端機也會換分頁
+        } else if ctx.input_mut(|i| i.consume_shortcut(&terminal_pane::NEW_TERMINAL)) {
             self.new_terminal();
         } else if ctx.input_mut(|i| i.consume_shortcut(&terminal_pane::TOGGLE_TERMINAL)) {
             self.focus_terminal_shortcut(&ctx);
@@ -9435,7 +9511,7 @@ impl eframe::App for App {
             }
         }
 
-        if let Some(a) = action.filter(|_| self.picking.is_none()) {
+        if let Some(a) = action.filter(|_| self.picking.is_none() && self.macro_run.is_none()) {
             self.handle(a, &ctx);
             if self.pending_editor_focus {
                 ctx.request_repaint(); // 下一個畫面就把鍵盤焦點移進編輯區
@@ -12502,6 +12578,40 @@ mod tests {
         assert!(!app.allow_close, "還沒選好，不能先關");
         finish_picking(&mut app, &ctx);
         assert!(app.allow_close && !app.doc.dirty);
+    }
+
+    #[test]
+    fn a_macro_dialog_leaves_the_document_untouched_until_it_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ask.js");
+        std::fs::write(
+            &path,
+            "editor.insert(0, 'X'); if (editor.confirm('go?')) editor.insert(0, 'Y');",
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut app = app_with("abc");
+        app.run_macro_file(path.clone());
+        assert!(app.is_asking());
+        assert_eq!(app.doc.text(), "abc");
+        assert!(!app.doc.sync() && !app.doc.dirty);
+        // 對話框被別的蓋掉：會再問一次
+        app.modal = None;
+        app.ask_macro_dialog();
+        assert!(app.modal.take().is_some());
+        app.resolve_modal(Then::MacroDialog, modal::Answer::Yes, None, &ctx);
+        assert!(!app.is_asking());
+        assert_eq!(app.doc.text(), "YXabc");
+        assert!(app.doc.dirty);
+        app.editor.undo(&mut app.doc.buffer);
+        assert_eq!(app.doc.text(), "abc", "整支巨集是一個復原步驟");
+        app.doc.sync();
+        // 停止：還原
+        app.run_macro_file(path);
+        app.modal = None;
+        app.resolve_modal(Then::MacroDialog, modal::Answer::Cancel, None, &ctx);
+        assert_eq!(app.doc.text(), "abc");
+        assert!(!app.is_asking());
     }
 
     #[test]

@@ -75,6 +75,31 @@ impl JsEngine {
 /// 執行期間暫時借出的編輯器指標。只在 `run` 期間有值，結束（含 panic）時一律清除。
 type HostCell = Rc<Cell<Option<*mut dyn EditorApi>>>;
 
+/// 執行期限。等使用者回答對話框的時間不算，所以對話框關掉時會往後延。
+type Deadline = Rc<Cell<Instant>>;
+
+/// 顯示對話框 `f`，期限往後延等待的時間；使用者要求停止就立刻到期，讓引擎中斷執行。
+fn with_dialog<R>(
+    host: &HostCell,
+    deadline: &Deadline,
+    ctx: &Ctx<'_>,
+    f: impl FnOnce(&mut dyn EditorApi) -> R,
+) -> rquickjs::Result<R> {
+    let asked = Instant::now();
+    // 引擎每隔一段指令才檢查期限：已經要求停止而腳本用 try 接著跑時，不能再跳出對話框
+    let result = with_editor(host, ctx, |e| {
+        let result = (!e.stopped()).then(|| f(e));
+        result.filter(|_| !e.stopped())
+    })?;
+    let now = Instant::now();
+    let Some(result) = result else {
+        deadline.set(now);
+        return Err(Exception::throw_message(ctx, t("已停止巨集")));
+    };
+    deadline.set(deadline.get() + (now - asked));
+    Ok(result)
+}
+
 struct ClearOnDrop(HostCell);
 
 impl Drop for ClearOnDrop {
@@ -112,6 +137,7 @@ fn to_index(ctx: &Ctx<'_>, name: &str, v: f64) -> rquickjs::Result<usize> {
 fn install_api<'js>(
     ctx: &Ctx<'js>,
     host: &HostCell,
+    deadline: &Deadline,
     output: &Rc<RefCell<Vec<String>>>,
 ) -> rquickjs::Result<()> {
     // 注意：閉包不可捕獲 `Ctx`，否則會形成 context → 函式 → 閉包 → context 的循環參考，
@@ -292,19 +318,19 @@ fn install_api<'js>(
         ),
     )?;
 
-    let h = host.clone();
+    let (h, d) = (host.clone(), deadline.clone());
     editor.set(
         "alert",
         Function::new(ctx.clone(), move |c: Ctx<'_>, msg: Coerced<String>| {
-            with_editor(&h, &c, |e| e.alert(&msg.0))
+            with_dialog(&h, &d, &c, |e| e.alert(&msg.0))
         }),
     )?;
 
-    let h = host.clone();
+    let (h, d) = (host.clone(), deadline.clone());
     editor.set(
         "confirm",
         Function::new(ctx.clone(), move |c: Ctx<'_>, msg: Coerced<String>| {
-            with_editor(&h, &c, |e| e.confirm(&msg.0))
+            with_dialog(&h, &d, &c, |e| e.confirm(&msg.0))
         }),
     )?;
 
@@ -372,15 +398,16 @@ impl JsEngine {
         path: Option<&str>,
     ) -> Result<String, ScriptError> {
         let host: HostCell = Rc::default(); // 沒有編輯器
-        let deadline = Instant::now() + self.timeout;
+        let deadline: Deadline = Rc::new(Cell::new(Instant::now() + self.timeout));
+        let limit = deadline.clone();
         self.runtime
-            .set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+            .set_interrupt_handler(Some(Box::new(move || Instant::now() >= limit.get())));
 
         let context = Context::full(&self.runtime).map_err(|e| ScriptError(e.to_string()))?;
         let output = self.output.clone();
         let result = context.with(|ctx| {
             (|| -> rquickjs::Result<String> {
-                install_api(&ctx, &host, &output)?;
+                install_api(&ctx, &host, &deadline, &output)?;
                 ctx.eval::<(), _>(source)?;
                 let globals = ctx.globals();
                 let Ok(func) = globals.get::<_, Function>("preview") else {
@@ -425,14 +452,15 @@ impl ScriptEngine for JsEngine {
         host.set(Some(ptr));
         let _guard = ClearOnDrop(host.clone());
 
-        let deadline = Instant::now() + self.timeout;
+        let deadline: Deadline = Rc::new(Cell::new(Instant::now() + self.timeout));
+        let limit = deadline.clone();
         self.runtime
-            .set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+            .set_interrupt_handler(Some(Box::new(move || Instant::now() >= limit.get())));
 
         let context = Context::full(&self.runtime).map_err(|e| ScriptError(e.to_string()))?;
         let output = self.output.clone();
         let result = context.with(|ctx| {
-            install_api(&ctx, &host, &output)
+            install_api(&ctx, &host, &deadline, &output)
                 .and_then(|()| ctx.eval::<(), _>(source))
                 .catch(&ctx)
                 .map_err(|e| ScriptError(e.to_string()))
@@ -481,6 +509,45 @@ mod tests {
             convert("function preview(t) { return '# ' + t; }", "hi", None).unwrap(),
             "\"# hi\""
         );
+    }
+
+    #[test]
+    fn waiting_for_a_dialog_does_not_count_towards_the_time_limit() {
+        struct Slow(Buffer);
+        impl EditorApi for Slow {
+            fn text(&self) -> String {
+                self.0.text()
+            }
+            fn len_chars(&self) -> usize {
+                self.0.len_chars()
+            }
+            fn line_count(&self) -> usize {
+                self.0.line_count()
+            }
+            fn line(&self, idx: usize) -> Option<String> {
+                self.0.line(idx)
+            }
+            fn insert(&mut self, at: usize, text: &str) {
+                self.0.insert(at, text);
+            }
+            fn remove(&mut self, range: std::ops::Range<usize>) {
+                self.0.remove(range);
+            }
+            fn replace(&mut self, range: std::ops::Range<usize>, text: &str) {
+                self.0.replace(range, text);
+            }
+            fn confirm(&mut self, _message: &str) -> bool {
+                std::thread::sleep(Duration::from_millis(600));
+                true
+            }
+        }
+        let mut engine = JsEngine::new().unwrap();
+        engine.set_timeout(Duration::from_millis(300));
+        let mut e = Slow(Buffer::from_text(""));
+        engine
+            .run("if (editor.confirm('?')) { for (let i = 0; i < 50000; i++) {} editor.insert(0, 'ok'); }", &mut e)
+            .unwrap();
+        assert_eq!(e.0.text(), "ok");
     }
 
     #[test]
