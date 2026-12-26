@@ -789,6 +789,8 @@ pub(crate) mod imp {
             content_type: CFStringRef,
             roles: u32,
         ) -> CFStringRef;
+        fn LSSetDefaultHandlerForURLScheme(scheme: CFStringRef, handler: CFStringRef) -> i32;
+        fn LSCopyDefaultHandlerForURLScheme(scheme: CFStringRef) -> CFStringRef;
     }
 
     /// 擁有一個 CFString（用完自動釋放）。
@@ -860,6 +862,23 @@ pub(crate) mod imp {
         };
         // SAFETY: 兩個參數都是有效的 CFString
         let status = unsafe { LSSetDefaultRoleHandlerForContentType(uti.0, roles, bundle.0) };
+        if status == 0 { Ok(()) } else { Err(status) }
+    }
+
+    /// 某種網址（`ssh`…）目前的處理程式。
+    pub(crate) fn url_handler(scheme: &str) -> Option<String> {
+        let scheme = Cf::new(scheme)?;
+        // SAFETY: scheme 是有效的 CFString；回傳的處理程式識別碼由我們擁有
+        let handler = unsafe { LSCopyDefaultHandlerForURLScheme(scheme.0) };
+        Cf::owned(handler)?.to_text()
+    }
+
+    pub(crate) fn set_url_handler(scheme: &str, bundle: &str) -> Result<(), i32> {
+        let (Some(scheme), Some(bundle)) = (Cf::new(scheme), Cf::new(bundle)) else {
+            return Err(-1);
+        };
+        // SAFETY: 兩個參數都是有效的 CFString
+        let status = unsafe { LSSetDefaultHandlerForURLScheme(scheme.0, bundle.0) };
         if status == 0 { Ok(()) } else { Err(status) }
     }
 

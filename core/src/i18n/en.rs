@@ -758,8 +758,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Console programs started from File Explorer, Run and so on (.bat, cmd, python…) run in an FEditor terminal tab instead of a separate console window. Requires Windows Terminal to be installed; programs run as administrator keep their own window. Uncheck to restore the previous setting",
     ),
     (
-        "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）。需要用打包好的 FEditor.app。取消勾選就還原",
-        "Double-clicking a .command, .tool or Unix executable in Finder runs it in an FEditor terminal (you are asked whether to run or edit it first). Requires the packaged FEditor.app. Uncheck to restore the previous setting",
+        "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）；ssh:// 連結也在 FEditor 開啟（會先問要不要連線）。需要用打包好的 FEditor.app。取消勾選就還原",
+        "Double-clicking a .command, .tool or Unix executable in Finder runs it in an FEditor terminal (you are asked whether to run or edit it first). ssh:// links open in FEditor too (you are asked before it connects). Requires the packaged FEditor.app. Uncheck to restore the previous setting",
     ),
     ("沒有設定成功", "Could not change the setting"),
     ("無法設定預設終端機：{}", "Could not set the default terminal: {}"),
@@ -785,6 +785,20 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Ask whether to run or edit when a file is double-clicked in Finder. Unchecked, it runs right away; to edit such a file, use Open File or the feditor command",
     ),
     ("編輯(&E)", "&Edit"),
+    ("要用 SSH 連線嗎？", "Connect with SSH?"),
+    ("主機：{}", "Host: {}"),
+    ("使用者：{}", "User: {}"),
+    ("連接埠：{}", "Port: {}"),
+    (
+        "這是網頁或其他程式要求的連線，請確認是你認得的主機。",
+        "A web page or another program asked for this connection. Make sure you recognize the host.",
+    ),
+    ("連線(&N)", "Co&nnect"),
+    ("無法開啟這個 ssh 網址", "Cannot open this ssh link"),
+    (
+        "網址的格式不對，或含有不允許的字元，所以沒有連線：\n{}",
+        "The link is malformed or contains characters that are not allowed, so no connection was made:\n{}",
+    ),
     (
         "雙按檔案時用 FEditor 開啟",
         "Open files in FEditor when double-clicked",
@@ -1295,6 +1309,11 @@ pub const ENGLISH: &[(&str, &str)] = &[
     (
         "用 FEditor 選取檔案開啟…",
         "Pick files to open with FEditor...",
+    ),
+    ("在 FEditor 終端機開啟", "Open in FEditor terminal"),
+    (
+        "在 Finder 的右鍵選單加入「{}」（檔案）、「{}」與「{}」（資料夾）；取消勾選就移除",
+        "In the Finder context menu: add \"{}\" (files), \"{}\" and \"{}\" (folders); untick to remove",
     ),
     ("檔案總管", "File Explorer"),
     ("加入右鍵選單", "Add to the context menu"),

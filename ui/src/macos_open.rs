@@ -5,6 +5,9 @@
 //! 所以這裡在 delegate 的類別上補上這個方法（執行階段 `class_addMethod`），把收到的路徑放進全域佇列，
 //! 由主畫面迴圈用 [`take`] 取走。冷啟動（用 Finder 開檔案而啟動）與程式已在執行時都走這條路。
 //!
+//! `ssh://` 網址是另一種事件（`GURL`），直接向 NSAppleEventManager 登記接收，由 [`take_urls`] 取走。不用 delegate 的
+//! `application:openURLs:`：補上它之後，系統會連檔案也改送到那裡，不再呼叫 `application:openFiles:`。
+//!
 //! 補方法的時機：winit 在事件迴圈開始前才設定 delegate，而 NSApplication 要到 `finishLaunching` 才會把開啟文件的
 //! 事件送給 delegate，所以在 `NSApplicationWillFinishLaunchingNotification` 時補（此時 delegate 已經設好、事件還沒送）。
 
@@ -19,6 +22,8 @@ use objc2_foundation::{MainThreadMarker, NSString};
 
 /// 收到、還沒被主畫面取走的路徑，以及收到時要叫醒畫面的函式。
 static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// 收到、還沒被主畫面取走的網址（原樣，還沒檢查過）。
+static URLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WAKE: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
 /// 取走目前收到的路徑。
@@ -26,7 +31,18 @@ pub fn take() -> Vec<PathBuf> {
     std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// 設定收到路徑時叫醒畫面的函式（畫面建好之後才有 egui 的 Context）。
+/// 取走目前收到的網址。內容來自別的程式（可能是網頁），使用前要檢查。
+pub fn take_urls() -> Vec<String> {
+    std::mem::take(&mut *URLS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn wake() {
+    if let Some(wake) = WAKE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        wake();
+    }
+}
+
+/// 設定收到路徑或網址時叫醒畫面的函式（畫面建好之後才有 egui 的 Context）。
 pub fn set_wake(wake: impl Fn() + Send + 'static) {
     *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(wake));
 }
@@ -53,9 +69,7 @@ extern "C" fn open_files(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(paths);
-            if let Some(wake) = WAKE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                wake();
-            }
+            wake();
         }
         // NSApplicationDelegateReplySuccess = 0：告訴系統開啟文件的事件處理完了
         let _: () = msg_send![app, replyToOpenOrPrint: 0usize];
@@ -94,9 +108,47 @@ define_class!(
         #[unsafe(method(willFinishLaunching:))]
         fn will_finish_launching(&self, _note: &AnyObject) {
             patch_delegate();
+            receive_urls(self);
+        }
+
+        #[unsafe(method(handleGetURL:withReplyEvent:))]
+        fn handle_get_url(&self, event: &AnyObject, _reply: &AnyObject) {
+            // SAFETY: event 是 NSAppleEventDescriptor；兩個方法都可能回傳 nil
+            let url: Option<Retained<NSString>> = unsafe {
+                let direct: Option<Retained<AnyObject>> =
+                    msg_send![event, paramDescriptorForKeyword: KEY_DIRECT_OBJECT];
+                direct.and_then(|d| msg_send![&*d, stringValue])
+            };
+            if let Some(url) = url {
+                URLS.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(url.to_string());
+                wake();
+            }
         }
     }
 );
+
+/// 「開啟網址」事件的類別與編號（`kInternetEventClass`、`kAEGetURL`，兩個值一樣）。
+const GET_URL: u32 = u32::from_be_bytes(*b"GURL");
+/// 事件的主要參數（`keyDirectObject`），這裡是網址。
+const KEY_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+
+/// 請系統把「開啟網址」事件交給 `observer`（`Info.plist` 宣告了 `ssh`，見 `default_terminal.rs`）。
+fn receive_urls(observer: &Observer) {
+    // SAFETY: 事件管理員不持有接收者，`install` 讓它活到程式結束；選擇器與方法相符。
+    unsafe {
+        let manager: Retained<AnyObject> =
+            msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+        let _: () = msg_send![
+            &*manager,
+            setEventHandler: observer,
+            andSelector: sel!(handleGetURL:withReplyEvent:),
+            forEventClass: GET_URL,
+            andEventID: GET_URL
+        ];
+    }
+}
 
 /// 安裝。要在主執行緒、事件迴圈開始之前呼叫。
 pub fn install() {

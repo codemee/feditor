@@ -3,25 +3,28 @@
 //! - **Windows**：寫在 `HKEY_CURRENT_USER\Software\Classes`（不需要系統管理員權限）。
 //!   檔案多一個「用 FEditor 開啟」，資料夾（以及資料夾的空白處）多一個「用 FEditor 選取檔案開啟…」。
 //!   Windows 11 的新版右鍵選單會把它收在「顯示其他選項」裡。
-//! - **macOS**：Finder 沒有直接加項目的方式，所以在 `~/Library/Services` 產生兩個服務項目
-//!   （檔案：開啟；資料夾：選取檔案開啟），出現在右鍵的「服務」子選單（在系統設定的 Finder 擴充功能勾選後，也會在「快速動作」）。
+//! - **macOS**：Finder 沒有直接加項目的方式，所以在 `~/Library/Services` 產生三個服務項目
+//!   （檔案：開啟；資料夾：選取檔案開啟、在終端機開啟），出現在右鍵的「服務」子選單（在系統設定的 Finder 擴充功能勾選後，也會在「快速動作」）。
 //! - 其他系統不支援（[`supported`] 回傳 `false`，設定面板就不顯示開關）。
 //!
-//! 兩種項目執行的都是同一件事：用 `feditor <路徑…>` 啟動。檔案直接開；資料夾會顯示「開啟檔案」交談窗，
+//! 開啟檔案的項目執行的都是同一件事：用 `feditor <路徑…>` 啟動。檔案直接開；資料夾會顯示「開啟檔案」交談窗，
 //! 從那個資料夾開始讓使用者選（見 `App::open_dropped`）。
+//! 「在終端機開啟」是 `feditor --open-terminal --cwd=<資料夾>`，每個選到的資料夾一次。
 
 // 兩個平台的內容產生邏輯在每個平台都編譯（為了測試），另一個平台用不到的部分不算多餘
 #![allow(dead_code)]
 
 use std::path::Path;
 
-/// 右鍵選單裡兩個項目的文字（跟著介面語言，所以由呼叫端翻譯好再傳進來）。
+/// 右鍵選單裡各個項目的文字（跟著介面語言，所以由呼叫端翻譯好再傳進來）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Labels {
     /// 檔案上的項目。
     pub open: String,
     /// 資料夾上的項目。
     pub pick: String,
+    /// 資料夾上的項目：在終端機開啟（只有 macOS 用）。
+    pub terminal: String,
 }
 
 /// 這個系統支不支援右鍵選單整合。
@@ -89,11 +92,29 @@ pub fn registry_values(exe: &Path, labels: &Labels) -> Vec<RegValue> {
 
 // ───────── macOS 快速動作的內容（同樣是純文字邏輯） ─────────
 
-/// 快速動作的資料夾名稱與要處理的檔案類型（`public.data` 是檔案，`public.folder` 是資料夾）。
-pub const SERVICE_NAMES: [(&str, &str); 2] = [
-    ("FEditor-Open.workflow", "public.data"),
-    ("FEditor-Pick.workflow", "public.folder"),
+/// 各個快速動作的資料夾名稱。
+pub const SERVICE_NAMES: [&str; 3] = [
+    "FEditor-Open.workflow",
+    "FEditor-Pick.workflow",
+    "FEditor-Terminal.workflow",
 ];
+
+/// 把選到的檔案或資料夾交給 FEditor 開啟的 shell 指令。
+/// 放到背景、斷開輸出：快速動作結束時不會把 FEditor 一起帶走。
+pub fn open_script(exe: &Path) -> String {
+    format!(
+        "nohup {} \"$@\" >/dev/null 2>&1 &",
+        shell_quote(&exe.display().to_string())
+    )
+}
+
+/// 在選到的每個資料夾各開一個終端機的 shell 指令。
+pub fn terminal_script(exe: &Path) -> String {
+    format!(
+        "for dir in \"$@\"; do nohup {} --open-terminal --cwd=\"$dir\" >/dev/null 2>&1 & done",
+        shell_quote(&exe.display().to_string())
+    )
+}
 
 fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -143,13 +164,8 @@ pub fn service_info_plist(label: &str, file_type: &str) -> String {
     )
 }
 
-/// 快速動作的 `Contents/document.wflow`：只有一個「執行 Shell 描述檔」，把選到的項目當參數交給 FEditor。
-pub fn service_workflow(exe: &Path) -> String {
-    // 放到背景、斷開輸出：快速動作結束時不會把 FEditor 一起帶走
-    let script = format!(
-        "nohup {} \"$@\" >/dev/null 2>&1 &",
-        shell_quote(&exe.display().to_string())
-    );
+/// 快速動作的 `Contents/document.wflow`：只有一個「執行 Shell 描述檔」，選到的項目是 `script` 的參數。
+pub fn service_workflow(script: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -280,32 +296,34 @@ pub fn service_workflow(exe: &Path) -> String {
 </dict>
 </plist>
 "#,
-        script = xml_escape(&script),
+        script = xml_escape(script),
     )
 }
 
-/// 在 `dir`（通常是 `~/Library/Services`）寫入兩個快速動作。
+/// 在 `dir`（通常是 `~/Library/Services`）寫入我們的快速動作。
 pub fn write_services(dir: &Path, exe: &Path, labels: &Labels) -> std::io::Result<()> {
-    for (name, file_type) in SERVICE_NAMES {
-        let label = if file_type == "public.folder" {
-            &labels.pick
-        } else {
-            &labels.open
-        };
+    let [open, pick, terminal] = SERVICE_NAMES;
+    // `public.data` 是檔案，`public.folder` 是資料夾
+    let items = [
+        (open, "public.data", &labels.open, open_script(exe)),
+        (pick, "public.folder", &labels.pick, open_script(exe)),
+        (terminal, "public.folder", &labels.terminal, terminal_script(exe)),
+    ];
+    for (name, file_type, label, script) in items {
         let contents = dir.join(name).join("Contents");
         std::fs::create_dir_all(&contents)?;
         std::fs::write(
             contents.join("Info.plist"),
             service_info_plist(label, file_type),
         )?;
-        std::fs::write(contents.join("document.wflow"), service_workflow(exe))?;
+        std::fs::write(contents.join("document.wflow"), service_workflow(&script))?;
     }
     Ok(())
 }
 
 /// 從 `dir` 移除我們的快速動作（沒有就略過）。
 pub fn remove_services(dir: &Path) -> std::io::Result<()> {
-    for (name, _) in SERVICE_NAMES {
+    for name in SERVICE_NAMES {
         match std::fs::remove_dir_all(dir.join(name)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -480,6 +498,7 @@ mod tests {
         Labels {
             open: "用 FEditor 開啟".to_owned(),
             pick: "用 FEditor 選取檔案開啟…".to_owned(),
+            terminal: "在 FEditor 終端機開啟".to_owned(),
         }
     }
 
@@ -535,7 +554,7 @@ mod tests {
         );
         assert_eq!(shell_quote("/a b/it's"), r"'/a b/it'\''s'");
         assert_eq!(xml_escape(r#"a&b<c>"d""#), "a&amp;b&lt;c&gt;&quot;d&quot;");
-        let wflow = service_workflow(Path::new("/Users/me/My Apps/it's & <ok>/feditor"));
+        let wflow = service_workflow(&open_script(Path::new("/Users/me/My Apps/it's & <ok>/feditor")));
         assert!(wflow.contains("nohup '/Users/me/My Apps/it'\\''s &amp; &lt;ok&gt;/feditor' &quot;$@&quot; &gt;/dev/null 2&gt;&amp;1 &amp;"), "{wflow}");
         let info = service_info_plist("用 FEditor 選取檔案開啟…", "public.folder");
         assert!(
@@ -566,10 +585,15 @@ mod tests {
                 .join("FEditor-Pick.workflow/Contents/document.wflow")
                 .is_file()
         );
+        assert!(
+            info("FEditor-Terminal.workflow").contains("在 FEditor 終端機開啟")
+                && info("FEditor-Terminal.workflow").contains("public.folder")
+        );
         // 換語言、換位置：重寫一次就更新
         let english = Labels {
             open: "Open with FEditor".to_owned(),
             pick: "Pick files with FEditor...".to_owned(),
+            terminal: "Open in FEditor terminal".to_owned(),
         };
         write_services(&services, Path::new("/y/feditor"), &english).unwrap();
         assert!(info("FEditor-Open.workflow").contains("Open with FEditor"));
@@ -584,9 +608,49 @@ mod tests {
         assert!(
             !services.join("FEditor-Open.workflow").exists()
                 && !services.join("FEditor-Pick.workflow").exists()
+                && !services.join("FEditor-Terminal.workflow").exists()
         );
         assert!(services.join("Other.workflow").exists());
         remove_services(&services).unwrap(); // 沒有也算成功
+    }
+
+    /// 真的交給 shell 執行：資料夾名稱怎麼寫都只是參數，每個資料夾一次。
+    #[cfg(unix)]
+    #[test]
+    fn the_terminal_service_passes_every_folder_name_through_unchanged() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("it's feditor");
+        // 每次呼叫把收到的參數寫成一個檔案；先寫暫存檔再改名，讀到的一定是完整的
+        let script = "#!/bin/sh\nprintf '%s|' \"$@\" > \"$0.$$.tmp\"\nmv \"$0.$$.tmp\" \"$0.$$.out\"\n";
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let folders = ["/a b/$(touch x)", "/it's; \"q\"", "-n"];
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", &terminal_script(&exe), "sh"])
+            .args(folders)
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let calls = || -> Vec<String> {
+            let mut calls: Vec<String> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|e| e == "out"))
+                .map(|p| std::fs::read_to_string(p).unwrap())
+                .collect();
+            calls.sort();
+            calls
+        };
+        let start = std::time::Instant::now();
+        while calls().len() < folders.len() && start.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut expected = folders.map(|f| format!("--open-terminal|--cwd={f}|"));
+        expected.sort();
+        assert_eq!(calls(), expected);
+        assert!(!dir.path().join("x").exists(), "資料夾名稱不能被執行");
     }
 
     #[cfg(windows)]
