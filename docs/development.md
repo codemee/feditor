@@ -12,7 +12,7 @@
 | `script/` | `feditor-script`：與語言無關的巨集 API（`EditorApi`、`ScriptEngine`） |
 | `script-js/` | `feditor-script-js`：JavaScript 巨集引擎（QuickJS，經由 rquickjs） |
 | `ui/` | `feditor`：egui 前端，含自繪的編輯區（`ui/src/editor/`）、分頁與分割窗格（`panes.rs`、`pane_ops.rs`）、預覽（`preview*.rs`）、終端機（`terminal*.rs`，背景知識見[開發終端機需要知道的事](terminal-guide.md)）、檔案監看（`watcher.rs`）、自繪標題列（`window_chrome.rs`、Windows 專用的 `win_frame.rs`，見[自繪標題列與 Windows 11 貼齊版面](windows-titlebar.md)；macOS 專用的 `mac_titlebar.rs`，見 [macOS：工具列兼任標題列](macos-titlebar.md)；Linux 專用的 `window_shadow.rs`、`system_buttons.rs`，見 [Linux：圓角視窗與視窗按鈕](linux-window.md)）、巨集庫、語法上色、工作階段 |
-| `examples/` | 範例巨集（`macros/`）與不同編碼的測試檔（`files/`） |
+| `examples/` | 範例巨集（`macros/`）、不同編碼的測試檔（`files/`），以及每種可預覽類型的測試檔（`files/preview/`，README 列出該看到什麼） |
 | `proto/` | 獨立的 IME 驗證原型（egui、iced、Slint），不屬於主 workspace |
 
 ## 設計決策

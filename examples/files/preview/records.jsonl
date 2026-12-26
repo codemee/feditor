@@ -1,0 +1,4 @@
+{"time": "12:00:01", "level": "INFO", "msg": "伺服器啟動 Server started"}
+{"time": "12:00:05", "level": "ERROR", "msg": "連線中斷", "retry": 3}
+{"time": "12:00:09", "level": "INFO", "msg": "重新連線", "tags": ["網路", "retry"]}
+這一行不是 JSON (not JSON)

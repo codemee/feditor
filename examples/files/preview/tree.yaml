@@ -1,0 +1,12 @@
+# YAML 預覽測試
+名稱: 部署設定
+version: 2
+服務:
+  - name: web
+    說明: 網站 front end
+    ports: [80, 443]
+  - name: worker
+    說明: 背景工作
+description: |
+  第一行 first line
+  第二行 second line

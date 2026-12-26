@@ -12,7 +12,7 @@
 | `script/` | `feditor-script`: language-agnostic macro API (`EditorApi`, `ScriptEngine`) |
 | `script-js/` | `feditor-script-js`: JavaScript macro engine (QuickJS via rquickjs) |
 | `ui/` | `feditor`: egui front end, including the custom-drawn editor area (`ui/src/editor/`), tabs and split panes (`panes.rs`, `pane_ops.rs`), preview (`preview*.rs`), terminals (`terminal*.rs`; background in [What you need to know to build a terminal](terminal-guide.en.md)), file watching (`watcher.rs`), the custom title bar (`window_chrome.rs`, and the Windows-only `win_frame.rs`; see [Custom title bar and Windows 11 Snap Layouts](windows-titlebar.en.md); and the macOS-only `mac_titlebar.rs`, see [macOS: the toolbar doubles as the title bar](macos-titlebar.en.md); and the Linux-only `window_shadow.rs` and `system_buttons.rs`, see [Linux: rounded window and window buttons](linux-window.en.md)), macro library, syntax highlighting, and session restore |
-| `examples/` | Example macros (`macros/`) and test files in various encodings (`files/`) |
+| `examples/` | Example macros (`macros/`) and test files in various encodings (`files/`), and one test file per previewable type (`files/preview/`; its README, in Chinese, lists what you should see) |
 | `proto/` | Standalone IME verification prototypes (egui, iced, Slint); not part of the main workspace |
 
 ## Design decisions

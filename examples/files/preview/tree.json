@@ -1,0 +1,12 @@
+{
+  "名稱": "FEditor 預覽測試",
+  "version": 1,
+  "enabled": true,
+  "空值": null,
+  "ratio": 0.75,
+  "作者": { "name": "王小明", "語言": ["中文", "English"] },
+  "items": [
+    { "id": 1, "標題": "第一項 first" },
+    { "id": 2, "標題": "第二項 second" }
+  ]
+}
