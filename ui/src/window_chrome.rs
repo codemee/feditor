@@ -65,7 +65,8 @@ pub fn left_inset(ctx: &egui::Context) -> f32 {
 }
 
 /// 圓角視窗（macOS、Linux）的底部兩角會削到貼著邊的內容：狀態列左右要再往內縮這麼多（佔滿螢幕時沒有圓角，不縮）。
-pub const BOTTOM_CORNER_INSET: i8 = 6;
+/// Linux 加上面板原有的 4 點剛好是圓角的半徑，內容從圓角結束的地方開始。
+pub const BOTTOM_CORNER_INSET: i8 = if ROUNDED { WINDOW_RADIUS as i8 - 4 } else { 6 };
 
 /// 目前狀態列左右要額外內縮的寬度。
 pub fn bottom_corner_inset(ctx: &egui::Context) -> i8 {
