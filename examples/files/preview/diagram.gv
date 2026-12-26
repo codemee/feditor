@@ -1,0 +1,7 @@
+graph {
+    a [label="前端 Front end"];
+    b [label="後端 Back end"];
+    c [label="資料庫 Database", shape=cylinder];
+    a -- b [label="請求 request"];
+    b -- c [label="查詢 query"];
+}

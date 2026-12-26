@@ -1,0 +1,4 @@
+2026-12-26 12:00:01 INFO 伺服器啟動 Server started
+2026-12-26 12:00:05 WARN 回應變慢 Slow response
+2026-12-26 12:00:09 ERROR 連線中斷 Connection lost
+格式不符的一行（no time）
