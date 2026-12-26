@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-26
+
 ### Added
 - **Diagram files can be previewed directly**: open the preview on a Mermaid (`.mmd`) or DOT (`.dot`, `.gv`) file and it is drawn as a diagram, updated as you edit, with no Markdown around it. See [Mermaid and DOT preview](docs/mermaid-preview.en.md#diagram-files).
 - A new example preview plugin, `examples/previews/jsonl-table.js`, shows JSON Lines (`.jsonl`, `.ndjson`) as a table. See [Preview plugins](docs/preview-plugins.en.md) for how to install it; the `feditor-extend` skill includes it too.
