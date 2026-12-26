@@ -22,7 +22,7 @@ The toolbar layout, dragging the window and the "more" list work as on Windows; 
 
 - Panels that touch the window edge must not paint their own background, or they cover the rounded corners; pass their frame through `window_chrome::panel_frame`.
 - `modal.rs` draws the dialog backdrop with rounded corners for the same reason; the one built into egui is square.
-- As on macOS, the status bar is inset on both sides (`window_chrome::bottom_corner_inset`) so the corners do not cut off its content: 8 more points on Linux, which together with the existing 4 equals the corner radius. There is no extra inset when the window fills the screen. In a very narrow window, overflowing content is clipped so nothing is drawn outside the corners.
+- The status bar is inset by 6 more points on each side so the corners do not cut off its content. The value is shared with macOS (`window_chrome::BOTTOM_CORNER_INSET`), and there is no extra inset when the window fills the screen. In a very narrow window, overflowing content is clipped so nothing is drawn outside the corners.
 - The shadow's subsurface shares winit's Wayland connection and must be removed before the window closes (`App::on_exit`).
 
 ## Button placement and icons
