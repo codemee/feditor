@@ -326,8 +326,8 @@ pub(crate) fn diagram_cjk_font() -> Option<&'static [u8]> {
     })
 }
 
-/// 向系統查詢繁體中文字型，回傳只含那一款字型的檔案內容。
-fn system_cjk_font() -> Option<Vec<u8>> {
+/// 可以拿來補中文字的字型家族，最適合的在前面。
+fn cjk_families(collection: &mut Collection) -> Vec<fontique::FamilyId> {
     use fontique::{FallbackKey, Language, Script};
     // 先指名繁體的黑體。只問系統的話，macOS 可能給簡體的 Heiti SC，Linux 可能給明體
     const PREFERRED: [&str; 6] = [
@@ -338,9 +338,10 @@ fn system_cjk_font() -> Option<Vec<u8>> {
         "Source Han Sans TC",
         "Source Han Sans TW",
     ];
-    let (mut collection, mut cache) = new_collection();
-    let mut ids: Vec<_> = PREFERRED
-        .iter()
+    let windows = cfg!(windows).then_some("Microsoft JhengHei");
+    let mut ids: Vec<_> = windows
+        .into_iter()
+        .chain(PREFERRED)
         .filter_map(|name| collection.family_id(name))
         .collect();
     let han = Script::from_bytes(*b"Hani");
@@ -348,26 +349,57 @@ fn system_cjk_font() -> Option<Vec<u8>> {
     for locale in [taiwan.as_ref(), None] {
         ids.extend(collection.fallback_families(FallbackKey::new(han, locale)));
     }
-    ids.into_iter().find_map(|id| {
+    ids
+}
+
+/// 可以拿來補中文字的字型家族名稱，最適合的在前面。
+pub(crate) fn cjk_family_names() -> Vec<String> {
+    let (mut collection, _) = new_collection();
+    cjk_families(&mut collection)
+        .into_iter()
+        .filter_map(|id| collection.family_name(id).map(str::to_owned))
+        .collect()
+}
+
+/// CSS 通用字型名稱在這個系統上對應的家族名稱。
+pub(crate) struct GenericFamilyNames {
+    pub serif: Option<String>,
+    pub sans_serif: Option<String>,
+    pub monospace: Option<String>,
+}
+
+pub(crate) fn generic_family_names() -> GenericFamilyNames {
+    let (mut collection, _) = new_collection();
+    let mut name = |generic| {
+        let id = collection.generic_families(generic).next()?;
+        collection.family_name(id).map(str::to_owned)
+    };
+    GenericFamilyNames {
+        serif: name(GenericFamily::Serif),
+        sans_serif: name(GenericFamily::SansSerif),
+        monospace: name(GenericFamily::Monospace),
+    }
+}
+
+/// 向系統查詢繁體中文字型，回傳只含那一款字型的檔案內容。
+pub(crate) fn system_cjk_font() -> Option<Vec<u8>> {
+    let (mut collection, mut cache) = new_collection();
+    cjk_families(&mut collection).into_iter().find_map(|id| {
         let font = load_face(&collection.family(id)?, &mut cache)?;
         // 新版 macOS 的蘋方用的是這裡畫不出來的字形格式，要確認真的有外框
-        has_outlines(&font.bytes, font.index, "中文圖體")
+        "中文圖體"
+            .chars()
+            .all(|ch| has_outline(&font.bytes, font.index, ch) == Some(true))
             .then(|| single_face(&font.bytes, font.index))?
     })
 }
 
-/// 這個字型是不是每個字都有外框可畫。
-fn has_outlines(bytes: &[u8], index: u32, text: &str) -> bool {
+/// 這個字型裡的這個字有沒有外框可畫。字型沒有這個字時回傳 `None`。
+pub(crate) fn has_outline(bytes: &[u8], index: u32, ch: char) -> Option<bool> {
     use skrifa::{FontRef, MetadataProvider};
-    let Ok(font) = FontRef::from_index(bytes, index) else {
-        return false;
-    };
-    let (charmap, outlines) = (font.charmap(), font.outline_glyphs());
-    text.chars().all(|ch| {
-        charmap
-            .map(ch)
-            .is_some_and(|glyph| outlines.get(glyph).is_some())
-    })
+    let font = FontRef::from_index(bytes, index).ok()?;
+    let glyph = font.charmap().map(ch)?;
+    Some(font.outline_glyphs().get(glyph).is_some())
 }
 
 /// 從字型集合檔（.ttc）取出一款，組成獨立的字型檔。
@@ -490,7 +522,7 @@ mod tests {
             return;
         };
         assert!(!bytes.starts_with(b"ttcf"), "應該只有一款字型");
-        assert!(has_outlines(&bytes, 0, "中文圖體"));
+        assert!("中文圖體".chars().all(|ch| has_outline(&bytes, 0, ch) == Some(true)));
         // 有 Noto Sans CJK 的機器（Ubuntu 預設）要拿到繁體的那一款，不是第一款的日文
         if load_family(Some("Noto Sans CJK TC")).is_some() && !cfg!(target_os = "macos") {
             use skrifa::{FontRef, MetadataProvider, string::StringId};
