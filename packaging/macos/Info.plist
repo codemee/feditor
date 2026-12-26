@@ -22,6 +22,24 @@
     <string>11.0</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
+    <!-- 當「預設終端機」時接手的網址（見 ui/src/ssh_url.rs）。LSHandlerRank 必須是 None：
+         使用者沒有選過 ssh 的處理程式時，只要原本的 App（「終端機」）宣告的角色是 Viewer、
+         我們是 Shell，macOS 就會在我們啟動後換過來，Alternate 擋不住，結果沒打開開關、只是啟動過 FEditor 就把 ssh:// 接走。None 不影響明確設定 -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>SSH URL</string>
+            <key>CFBundleTypeRole</key>
+            <string>Shell</string>
+            <key>LSHandlerRank</key>
+            <string>None</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>ssh</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <!-- 當「預設終端機」時執行的檔案（見 ui/src/default_terminal.rs）：角色是 Shell，不是編輯 -->

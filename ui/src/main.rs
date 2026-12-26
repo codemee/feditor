@@ -69,6 +69,7 @@ mod system_buttons;
 mod system_theme;
 mod shortcuts;
 mod single_instance;
+mod ssh_url;
 mod wait_files;
 mod svg_text;
 mod syntax;
@@ -352,11 +353,12 @@ fn keep_tab_in_find_inputs(ui: &egui::Ui) {
     });
 }
 
-/// 右鍵選單兩個項目的文字（跟著目前的介面語言）。
+/// 右鍵選單各個項目的文字（跟著目前的介面語言）。
 fn shell_menu_labels() -> shell_integration::Labels {
     shell_integration::Labels {
         open: t("用 FEditor 開啟").to_owned(),
         pick: t("用 FEditor 選取檔案開啟…").to_owned(),
+        terminal: t("在 FEditor 終端機開啟").to_owned(),
     }
 }
 
@@ -437,6 +439,8 @@ enum Then {
     InstallExtension(Box<InstallJob>),
     /// 在 Finder 雙按的檔案：是＝在終端機執行，否＝開來編輯。
     RunFile(PathBuf),
+    /// 別的程式要求開啟的 `ssh://` 網址：使用者按了「連線」才連。
+    ConnectSsh(ssh_url::Target),
     /// 巨集（`App::macro_run`）的 `alert`／`confirm`。
     MacroDialog,
 }
@@ -1544,6 +1548,8 @@ struct App {
     cli_paths: Vec<PathBuf>,
     /// 在 Finder 雙按、等著問使用者要不要執行的檔案。
     pending_runs: std::collections::VecDeque<PathBuf>,
+    /// 系統交過來、等著問使用者要不要連線的 `ssh://` 網址（還沒檢查過）。
+    pending_ssh: std::collections::VecDeque<String>,
     /// `feditor --open-terminal`、`feditor -e` 要開的終端機，下一個畫面開。
     pending_terminals: Vec<cli::RunArgs>,
     /// 讓選到的檔案類別預設用 FEditor 開啟（測試時換成不碰系統的替身）。
@@ -1677,6 +1683,7 @@ impl App {
             #[cfg(target_os = "macos")]
             cli_paths: Vec::new(),
             pending_runs: Default::default(),
+            pending_ssh: Default::default(),
             pending_terminals: Vec::new(),
             assoc_backend: file_assoc::apply,
             open_default_apps: file_assoc::open_default_apps_page,
@@ -2597,6 +2604,11 @@ impl App {
                 No => self.open_path(&path),
                 _ => {}
             },
+            Then::ConnectSsh(target) => {
+                if answer == Yes {
+                    self.connect_ssh(&target);
+                }
+            }
             Then::MacroDialog => {
                 let answer = match answer {
                     Yes => Some(true),
@@ -3024,6 +3036,41 @@ impl App {
             .button(t("編輯(&E)"), modal::Answer::No)
             .button(t("取消(&C)"), modal::Answer::Cancel);
         self.modal = Some(Pending::new(spec, Then::RunFile(path)));
+    }
+
+    /// 點了 `ssh://` 連結（FEditor 是預設終端機時）：問過才連線，一次問一個。網頁也能送來這種網址，
+    /// 所以和執行檔案不同，**一律要問**，不受「執行前先詢問」影響；格式不對的只說明，不連線。
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    fn ask_next_ssh(&mut self) {
+        if self.modal.is_some() {
+            return;
+        }
+        let Some(url) = self.pending_ssh.pop_front() else {
+            return;
+        };
+        let Some(target) = ssh_url::Target::parse(&url) else {
+            // 內容不可信：控制字元不顯示，太長就截斷
+            let shown: String = url.chars().filter(|c| !c.is_control()).take(200).collect();
+            self.show_notice(
+                t("無法開啟這個 ssh 網址"),
+                tf!("網址的格式不對，或含有不允許的字元，所以沒有連線：\n{}", shown),
+            );
+            return;
+        };
+        // 分行列出：寫成「使用者@主機」的話，`trusted.com@evil.com` 會讓人看錯主機
+        let mut message = tf!("主機：{}", target.host);
+        if let Some(user) = &target.user {
+            message.push_str(&format!("\n{}", tf!("使用者：{}", user)));
+        }
+        if let Some(port) = target.port {
+            message.push_str(&format!("\n{}", tf!("連接埠：{}", port)));
+        }
+        message.push_str("\n\n");
+        message.push_str(t("這是網頁或其他程式要求的連線，請確認是你認得的主機。"));
+        let spec = modal::Spec::new(t("要用 SSH 連線嗎？"), message)
+            .button(t("連線(&N)"), modal::Answer::Yes)
+            .button(t("取消(&C)"), modal::Answer::Cancel);
+        self.modal = Some(Pending::new(spec, Then::ConnectSsh(target)));
     }
 
     /// 設定裡有開「預設開啟」時，啟動時再套用一次（程式搬了位置也會跟上）。
@@ -6700,12 +6747,22 @@ impl App {
                     form_row(ui, file_manager_name(), |ui| {
                         let mut on = self.settings.shell_menu;
                         let labels = shell_menu_labels();
-                        let response = ui.checkbox(&mut on, t("加入右鍵選單")).on_hover_text(tf!(
-                            "在{}的右鍵選單加入「{}」（檔案）與「{}」（資料夾）；取消勾選就移除",
-                            file_manager_name(),
-                            labels.open,
-                            labels.pick
-                        ));
+                        let tip = if cfg!(target_os = "macos") {
+                            tf!(
+                                "在 Finder 的右鍵選單加入「{}」（檔案）、「{}」與「{}」（資料夾）；取消勾選就移除",
+                                labels.open,
+                                labels.pick,
+                                labels.terminal
+                            )
+                        } else {
+                            tf!(
+                                "在{}的右鍵選單加入「{}」（檔案）與「{}」（資料夾）；取消勾選就移除",
+                                file_manager_name(),
+                                labels.open,
+                                labels.pick
+                            )
+                        };
+                        let response = ui.checkbox(&mut on, t("加入右鍵選單")).on_hover_text(tip);
                         if response.changed() {
                             action = Some(Action::SetShellMenu(on));
                         }
@@ -7398,7 +7455,7 @@ impl App {
                             )
                         } else {
                             t(
-                                "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）。需要用打包好的 FEditor.app。取消勾選就還原",
+                                "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）；ssh:// 連結也在 FEditor 開啟（會先問要不要連線）。需要用打包好的 FEditor.app。取消勾選就還原",
                             )
                         };
                         let response = ui
@@ -8996,8 +9053,25 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
+        // macOS：點了 ssh:// 連結
         #[cfg(target_os = "macos")]
-        self.ask_next_run();
+        {
+            let urls = macos_open::take_urls();
+            if !urls.is_empty() {
+                for url in urls {
+                    if !self.pending_ssh.contains(&url) {
+                        self.pending_ssh.push_back(url);
+                    }
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.ask_next_run();
+            self.ask_next_ssh();
+        }
         // Windows：系統交給預設終端機的主控台程式，各開一個分頁，並把視窗叫到前面（使用者剛啟動了它）
         #[cfg(windows)]
         if self.adopt_waiting_programs(&ctx) {
@@ -11528,6 +11602,38 @@ mod tests {
         answer(&mut app, modal::Answer::Yes);
         let typed = app.all_terminals_mut()[0].pending_text();
         assert!(typed.contains(".command") && typed.ends_with('\r'), "{typed}");
+    }
+
+    #[test]
+    fn an_ssh_link_connects_only_after_asking_and_a_malformed_one_never_does() {
+        let ctx = egui::Context::default();
+        let mut settings = Settings::default();
+        settings.default_terminal_ask = false; // 執行檔案不問，ssh 網址還是要問
+        let mut app = App::new(None, settings);
+        let ask = |app: &mut App, url: &str| {
+            app.pending_ssh.push_back(url.to_owned());
+            app.ask_next_ssh();
+            assert!(app.all_terminals_mut().is_empty(), "回答之前不能連線");
+            app.modal.take().expect("要先問")
+        };
+        let bad = ask(&mut app, "ssh://-oProxyCommand=id/\u{1b}[2J");
+        assert!(matches!(bad.then, Then::Notice), "格式不對只說明");
+        assert!(!bad.spec.message.contains('\u{1b}'));
+
+        let url = "ssh://trusted.com@evil.example:2222/";
+        let asked = ask(&mut app, url);
+        for line in ["evil.example\n", "trusted.com\n", "2222\n"] {
+            assert!(asked.spec.message.contains(line), "{}", asked.spec.message);
+        }
+        app.resolve_modal(asked.then, modal::Answer::Cancel, None, &ctx);
+        assert!(app.all_terminals_mut().is_empty());
+
+        let asked = ask(&mut app, url);
+        app.resolve_modal(asked.then, modal::Answer::Yes, None, &ctx);
+        let typed = app.all_terminals_mut()[0].pending_text();
+        assert!(typed.contains("ssh") && typed.contains("-p 2222 "), "{typed}");
+        assert!(typed.contains("trusted.com@evil.example"), "{typed}");
+        assert_eq!(typed.matches(['\r', '\n']).count(), 1, "只有結尾的 Enter：{typed}");
     }
 
     #[test]

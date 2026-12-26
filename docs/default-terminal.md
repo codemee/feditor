@@ -10,7 +10,8 @@
 | `ui/src/default_terminal_linux.rs` | 同上，Linux 的 `.desktop`、`xdg-terminals.list` 與 `kdeglobals` |
 | `ui/src/handoff.rs` | Windows：接收系統交過來的程式（COM 伺服器） |
 | `ui/src/remote_pty.rs` 的 `RemotePty::from_handoff` | Windows：把收到的管道包成終端機用的偽終端機 |
-| `ui/src/terminal_pane.rs` 的 `adopt_program`、`run_file_in_terminal`、`run_from_command_line` | 開成分頁 |
+| `ui/src/macos_open.rs`、`ui/src/ssh_url.rs` | macOS：接收檔案與 `ssh://` 網址；檢查網址 |
+| `ui/src/terminal_pane.rs` 的 `adopt_program`、`run_file_in_terminal`、`connect_ssh`、`run_from_command_line` | 開成分頁 |
 
 **有沒有開著以系統的登記為準**，不記在 `settings.conf`：使用者之後在系統設定改用別的終端機，FEditor 下次啟動不會搶回來。
 
@@ -66,6 +67,8 @@ sequenceDiagram
 
 ## 2. macOS
 
+### 2.1 執行檔案
+
 macOS 沒有「預設終端機」這個設定。能設定的是「執行這個檔案」由哪個 App 負責：用 Launch Services 把下面兩種類型的 **Shell 角色**設成 FEditor，和「編輯」的角色分開，所以不影響其他檔案。
 
 | 類型 | 檔案 |
@@ -73,13 +76,32 @@ macOS 沒有「預設終端機」這個設定。能設定的是「執行這個�
 | `com.apple.terminal.shell-script` | `.command`、`.tool` |
 | `public.unix-executable` | 沒有副檔名、有執行權限的檔案 |
 
-原本的處理程式記在設定資料夾的 `default-terminal-backup.txt`，取消時還原（沒有記錄就還原成系統的「終端機」）。兩種類型有一種設定失敗時，另一種也會換回去。
+原本的處理程式記在設定資料夾的 `default-terminal-backup.txt`，取消時還原（沒有記錄就還原成系統的「終端機」）。這兩種類型和下面的 `ssh://` 有一個設定失敗時，其他的也會換回去。
 
 **為什麼執行前要問**：Finder 的「雙按」和「打開方式 → FEditor」送來的事件完全一樣，而 FEditor 本來是編輯器，想看內容的人不該因此把程式跑起來。命令列的 `feditor 檔案` 一律是編輯。
 
 詢問框的「一律執行，不再詢問」或設定面板取消「執行前先詢問」（`settings.conf` 的 `default_terminal_ask = false`）之後就直接執行；這時要編輯這類檔案，改用「開啟檔案」或 `feditor 檔案`。
 
-指名要開「終端機」App 的程式（`open -a Terminal`）不受影響；`ssh://` 網址目前也不接手。
+指名要開「終端機」App 的程式（`open -a Terminal`）不受影響。
+
+### 2.2 `ssh://` 網址
+
+`Info.plist` 宣告支援 `ssh`，但排名（`LSHandlerRank`）是 `None`：不然沒有打開開關，macOS 也會在 FEditor 啟動過之後把 `ssh://` 換給它。開關打開時用 Launch Services 把它的處理程式設成 FEditor，備份與還原和檔案類型一起做。舊版設定的預設終端機沒有接手 `ssh://`，升級後第一次啟動會補上，只補一次，而且只在原本是系統的「終端機」（或沒有指定）時才換；你選了別的程式就不動。
+
+點連結之後先列出主機、使用者與連接埠，按「連線」才開終端機分頁，在 shell 裡執行 `ssh -p 連接埠 -- 使用者@主機`。在 shell 裡執行，連不上時才看得到原因。
+
+網頁也能送出這種連結，所以把內容當成不可信的輸入：
+
+| 做法 | 防什麼 |
+|---|---|
+| 每次都問，不受「執行前先詢問」影響 | 點了連結就連到不認識的主機 |
+| 主機只收英數字與 `.`、`_`、`-`（或 IPv6 位址），使用者多收 `+`、`@`；有其他字元就整個不接受 | shell 指令注入，包括 `~/.ssh/config` 的 `ProxyCommand %h` 這類設定（CVE-2023-51385） |
+| 不能以 `-` 開頭 | 被 ssh 當成選項，例如 `-oProxyCommand=…` |
+| 只用使用者、主機、連接埠；密碼與路徑忽略 | 其他部分夾帶內容 |
+
+### 2.3 Finder 的「在 FEditor 終端機開啟」
+
+不屬於這個開關，由設定面板「介面」頁的「加入右鍵選單」控制（`ui/src/shell_integration.rs`）。它是 `~/Library/Services/FEditor-Terminal.workflow`，對選到的每個資料夾執行 `feditor --open-terminal --cwd=資料夾`。
 
 ## 3. Linux
 

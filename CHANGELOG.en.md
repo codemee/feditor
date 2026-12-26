@@ -7,6 +7,8 @@
 ### Added
 - **FEditor can be the system's default terminal on Linux too**: "System terminal" on the settings panel's Terminal page. When the desktop opens a terminal, or runs a program that needs one, it opens in an FEditor tab. Works directly on KDE; other desktops need `xdg-terminal-exec` to be installed. See [The system's default terminal](docs/default-terminal.en.md#3-linux) for how desktops differ.
 - **`feditor -e PROGRAM ARGS…`** opens a terminal tab that runs a program directly, `feditor --open-terminal` opens a shell, and `--cwd` chooses the folder (on all three platforms). They use the FEditor window that is already open, or start FEditor.
+- **macOS: `ssh://` links can connect in FEditor.** When FEditor is the system's default terminal it also takes over `ssh://` links: it shows the host, user and port, and runs `ssh` in a new terminal tab after you press "Connect". If FEditor is already your default terminal, this is added when you upgrade (another app you chose for `ssh://` is left alone).
+- **macOS: "Open in FEditor terminal" in the Finder context menu of folders**, in the "Services" submenu. It comes with "Add to the context menu" on the settings panel's Interface page and is added when you upgrade.
 
 ### Fixed
 - The `feditor` command now finds the running FEditor in environments without a `USER` variable, such as containers.

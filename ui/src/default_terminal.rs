@@ -9,7 +9,8 @@
 //!   （COM 傳遞控制代碼要用的介面轉接元件也是它登記的，所以需要裝著 Windows Terminal）。
 //!   接手的部分在 `handoff.rs`。任何一步失敗，`conhost.exe` 都會退回自己開傳統的主控台視窗。
 //! - **macOS**：系統沒有「預設終端機」的設定，實際上就是「雙按可執行的檔案用哪個 App 執行」：把 `.command`／`.tool`
-//!   與 Unix 執行檔的「Shell」角色設成 FEditor（iTerm2 的「Make iTerm2 Default Term」也是這樣做）。
+//!   與 Unix 執行檔的「Shell」角色設成 FEditor（iTerm2 的「Make iTerm2 Default Term」也是這樣做），
+//!   `ssh://` 網址也一起接手（見 `ssh_url.rs`）。
 //! - **Linux**：裝一個宣告自己是終端機的 `feditor-terminal.desktop`（執行 `feditor --open-terminal`），再把它排進
 //!   `xdg-terminal-exec` 的 `xdg-terminals.list` 最前面；KDE 用自己的設定（`kdeglobals`），所以另外寫。
 
@@ -129,6 +130,37 @@ fn switch_handlers(
     }
     *backup = updated;
     Ok(())
+}
+
+/// 已經是預設終端機、但當初設定的版本還沒有接手 `kind`（備份裡沒有它）：補上，只做一次。
+/// 原本交給系統的終端機（或沒有指定）才換成我們的；使用者自己選了別的程式就不動，只記下來。
+/// 回傳備份有沒有更新。
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn adopt_new_type(
+    kind: &str,
+    mine: &str,
+    system: &str,
+    backup: &mut BTreeMap<String, String>,
+    get: impl Fn(&str) -> Option<String>,
+    mut set: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<bool, String> {
+    if backup.contains_key(kind) {
+        return Ok(false);
+    }
+    let current = get(kind)
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| system.to_owned());
+    if current.eq_ignore_ascii_case(system) {
+        set(kind, mine)?;
+    }
+    // 沒有備份卻已經是我們：不知道原本是誰，取消時還原成系統的終端機
+    let previous = if current.eq_ignore_ascii_case(mine) {
+        system.to_owned()
+    } else {
+        current
+    };
+    backup.insert(kind.to_owned(), previous);
+    Ok(true)
 }
 
 #[cfg(unix)]
@@ -377,46 +409,68 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use crate::file_assoc::imp::{BUNDLE_ID, handler_for, read_backup, set_handler_for, write_backup};
+    use crate::file_assoc::imp::{
+        BUNDLE_ID, handler_for, read_backup, set_handler_for, set_url_handler, url_handler,
+        write_backup,
+    };
     use feditor_core::tf;
+    use std::path::PathBuf;
 
     /// `kLSRolesShell`：「執行這個檔案」的角色，和「編輯」「檢視」分開。
     const ROLE_SHELL: u32 = 8;
     /// Unix 執行檔，以及 Terminal.app 定義的 `.command`／`.tool`。
-    const TYPES: [&str; 2] = ["public.unix-executable", "com.apple.terminal.shell-script"];
+    const FILES: [&str; 2] = ["public.unix-executable", "com.apple.terminal.shell-script"];
+    /// `ssh://` 網址；結尾的冒號用來和上面的檔案類型區分（也這樣記在備份檔）。
+    const SSH: &str = "ssh:";
+    const ALL: [&str; 3] = [FILES[0], FILES[1], SSH];
     /// 沒有備份可以還原時（例如備份檔被刪了）用系統的終端機。
     const TERMINAL_APP: &str = "com.apple.Terminal";
 
-    fn is_mine(uti: &str) -> bool {
-        handler_for(uti, ROLE_SHELL).is_some_and(|h| h.eq_ignore_ascii_case(BUNDLE_ID))
+    fn get(kind: &str) -> Option<String> {
+        match kind.strip_suffix(':') {
+            Some(scheme) => url_handler(scheme),
+            None => handler_for(kind, ROLE_SHELL),
+        }
     }
 
+    fn set(kind: &str, target: &str) -> Result<(), String> {
+        match kind.strip_suffix(':') {
+            Some(scheme) => set_url_handler(scheme, target),
+            None => set_handler_for(kind, ROLE_SHELL, target),
+        }
+        .map_err(|code| tf!("無法設定預設終端機：{}", format!("{kind} (OSStatus {code})")))
+    }
+
+    fn backup_file() -> Result<PathBuf, String> {
+        crate::settings::Settings::default_path()
+            .and_then(|p| p.parent().map(|d| d.join("default-terminal-backup.txt")))
+            .ok_or_else(|| tf!("無法設定預設終端機：{}", "HOME"))
+    }
+
+    /// 只看檔案類型：`ssh://` 可以單獨指定給別的程式，不影響這個開關。
     pub fn is_default() -> bool {
-        TYPES.iter().any(|uti| is_mine(uti))
+        FILES
+            .iter()
+            .any(|uti| get(uti).is_some_and(|h| h.eq_ignore_ascii_case(BUNDLE_ID)))
     }
 
+    /// 登記的是 App 的識別碼，不是路徑，搬了位置系統自己找得到；只需要補上舊版沒有接手的 `ssh://`。
     pub fn refresh() -> Result<(), String> {
-        Ok(()) // 登記的是 App 的識別碼，不是路徑：搬了位置系統自己找得到
+        if !is_default() {
+            return Ok(());
+        }
+        let file = backup_file()?;
+        let mut backup = read_backup(&file);
+        if super::adopt_new_type(SSH, BUNDLE_ID, TERMINAL_APP, &mut backup, get, set)? {
+            write_backup(&file, &backup)?;
+        }
+        Ok(())
     }
 
     pub fn apply(on: bool) -> Result<(), String> {
-        let file = crate::settings::Settings::default_path()
-            .and_then(|p| p.parent().map(|d| d.join("default-terminal-backup.txt")))
-            .ok_or_else(|| tf!("無法設定預設終端機：{}", "HOME"))?;
+        let file = backup_file()?;
         let mut backup = read_backup(&file);
-        super::switch_handlers(
-            on,
-            &TYPES,
-            BUNDLE_ID,
-            TERMINAL_APP,
-            &mut backup,
-            |uti| handler_for(uti, ROLE_SHELL),
-            |uti, target| {
-                set_handler_for(uti, ROLE_SHELL, target).map_err(|code| {
-                    tf!("無法設定預設終端機：{}", format!("{uti} (OSStatus {code})"))
-                })
-            },
-        )?;
+        super::switch_handlers(on, &ALL, BUNDLE_ID, TERMINAL_APP, &mut backup, get, set)?;
         write_backup(&file, &backup)
     }
 }
@@ -564,5 +618,64 @@ mod tests {
         switch(false, &system, &mut backup, "").unwrap();
         assert_eq!(*system.borrow(), map(&[("exe", "picked"), ("script", "terminal")]));
         assert!(backup.is_empty(), "用不到的備份不留著");
+    }
+
+    #[test]
+    fn a_type_added_in_a_later_version_is_taken_over_once_unless_the_user_chose_another_app() {
+        let adopt = |system: &std::cell::RefCell<BTreeMap<String, String>>,
+                     backup: &mut BTreeMap<String, String>| {
+            adopt_new_type(
+                "ssh:",
+                "me",
+                "terminal",
+                backup,
+                |kind| system.borrow().get(kind).cloned(),
+                |kind, target| {
+                    system.borrow_mut().insert(kind.to_owned(), target.to_owned());
+                    Ok(())
+                },
+            )
+            .unwrap()
+        };
+        let ssh = |system: &std::cell::RefCell<BTreeMap<String, String>>| {
+            system.borrow().get("ssh:").cloned()
+        };
+
+        // 系統的終端機，或根本沒有指定：接手
+        for before in [map(&[("ssh:", "Terminal")]), map(&[])] {
+            let system = std::cell::RefCell::new(before);
+            let mut backup = map(&[("exe", "old")]);
+            assert!(adopt(&system, &mut backup));
+            assert_eq!(ssh(&system).as_deref(), Some("me"));
+            assert!(backup.contains_key("exe") && backup.contains_key("ssh:"));
+            // 使用者之後改回系統的終端機：下次啟動不能再搶
+            system.borrow_mut().insert("ssh:".to_owned(), "terminal".to_owned());
+            assert!(!adopt(&system, &mut backup));
+            assert_eq!(ssh(&system).as_deref(), Some("terminal"));
+        }
+
+        // 使用者選了別的程式：不動
+        let system = std::cell::RefCell::new(map(&[("ssh:", "iterm")]));
+        let mut backup = BTreeMap::new();
+        assert!(adopt(&system, &mut backup));
+        assert_eq!(ssh(&system).as_deref(), Some("iterm"));
+        assert_eq!(backup, map(&[("ssh:", "iterm")]));
+
+        // 已經是我們、又沒有備份：取消時要有得還原，不能還原成自己
+        let system = std::cell::RefCell::new(map(&[("ssh:", "ME")]));
+        let mut backup = BTreeMap::new();
+        assert!(adopt(&system, &mut backup));
+        assert_eq!(backup, map(&[("ssh:", "terminal")]));
+    }
+
+    /// 只有打開開關才能接手 `ssh://`：排名不是 `None` 的話，macOS 會在 FEditor 啟動過之後自己把它換過來。
+    #[test]
+    fn the_app_bundle_does_not_volunteer_for_ssh_links() {
+        let plist = include_str!("../../packaging/macos/Info.plist");
+        let urls = plist.split("<key>CFBundleURLTypes</key>").nth(1).unwrap();
+        let urls = urls.split("<key>CFBundleDocumentTypes</key>").next().unwrap();
+        let rank = urls.split("<key>LSHandlerRank</key>").nth(1).unwrap();
+        assert!(rank.trim_start().starts_with("<string>None</string>"));
+        assert!(urls.contains("<string>ssh</string>"));
     }
 }

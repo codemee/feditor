@@ -10,7 +10,8 @@
 | `ui/src/default_terminal_linux.rs` | The same for Linux: the `.desktop` file, `xdg-terminals.list` and `kdeglobals` |
 | `ui/src/handoff.rs` | Windows: receives the programs the system hands over (a COM server) |
 | `RemotePty::from_handoff` in `ui/src/remote_pty.rs` | Windows: wraps the received pipes as a pseudo-terminal |
-| `adopt_program`, `run_file_in_terminal`, `run_from_command_line` in `ui/src/terminal_pane.rs` | Opens the tab |
+| `ui/src/macos_open.rs`, `ui/src/ssh_url.rs` | macOS: receives files and `ssh://` links; checks the links |
+| `adopt_program`, `run_file_in_terminal`, `connect_ssh`, `run_from_command_line` in `ui/src/terminal_pane.rs` | Opens the tab |
 
 **The system's registration decides whether it is on**; nothing is stored in `settings.conf`. If you later pick another terminal in the system settings, FEditor does not take it back at the next start.
 
@@ -66,6 +67,8 @@ Windows Terminal registers both, and Windows 11 ships with it, so FEditor uses t
 
 ## 2. macOS
 
+### 2.1 Running files
+
 macOS has no "default terminal" setting. What can be set is which app is responsible for *running* a file: FEditor uses Launch Services to take the **Shell role** of the two types below. That role is separate from "editing", so other files are not affected.
 
 | Type | Files |
@@ -73,13 +76,32 @@ macOS has no "default terminal" setting. What can be set is which app is respons
 | `com.apple.terminal.shell-script` | `.command`, `.tool` |
 | `public.unix-executable` | Files with no extension and execute permission |
 
-The previous handlers are kept in `default-terminal-backup.txt` in the settings folder and restored when you turn it off (without a record, the system's Terminal is used). If setting one of the two types fails, the other is put back as well.
+The previous handlers are kept in `default-terminal-backup.txt` in the settings folder and restored when you turn it off (without a record, the system's Terminal is used). If setting one of these two types or `ssh://` (below) fails, the others are put back as well.
 
 **Why it asks before running**: a double-click and "Open With → FEditor" in Finder send exactly the same event, and FEditor is an editor first; someone who wants to read a file must not end up running it. `feditor file` on the command line always means edit.
 
 "Always run, don't ask again" in that dialog, or unticking "Ask before running" in the settings panel (`default_terminal_ask = false` in `settings.conf`), makes it run right away; to edit such a file then, use Open File or `feditor file`.
 
-Programs that ask for the Terminal app by name (`open -a Terminal`) are not affected, and `ssh://` links are not handled for now.
+Programs that ask for the Terminal app by name (`open -a Terminal`) are not affected.
+
+### 2.2 `ssh://` links
+
+`Info.plist` declares support for `ssh` with the rank (`LSHandlerRank`) `None`; otherwise macOS would hand `ssh://` to FEditor once it had been started, even with the switch off. Turning the switch on makes FEditor its handler through Launch Services; backup and restore work together with the file types. A default terminal set by an older version did not cover `ssh://`, so the first start after upgrading adds it. This happens only once, and only if the handler was the system's Terminal (or not set); another app you chose is left alone.
+
+Clicking a link first shows the host, user and port. Only after you press "Connect" does FEditor open a terminal tab and run `ssh -p PORT -- USER@HOST` in the shell. Running it in a shell keeps the reason visible when the connection fails.
+
+Web pages can send such links too, so their content is treated as untrusted input:
+
+| What it does | What it prevents |
+|---|---|
+| Asks every time, regardless of "Ask before running" | Connecting to an unknown host just by clicking a link |
+| The host may contain only letters, digits, `.`, `_` and `-` (or be an IPv6 address), the user also `+` and `@`; anything else rejects the whole link | Shell command injection, including through settings such as `ProxyCommand %h` in `~/.ssh/config` (CVE-2023-51385) |
+| Neither may start with `-` | Being taken as an ssh option, such as `-oProxyCommand=…` |
+| Only the user, host and port are used; the password and path are ignored | Content smuggled in the other parts |
+
+### 2.3 "Open in FEditor terminal" in Finder
+
+This is not part of the switch; it is controlled by "Add to the context menu" on the settings panel's Interface page (`ui/src/shell_integration.rs`). It is `~/Library/Services/FEditor-Terminal.workflow`, which runs `feditor --open-terminal --cwd=FOLDER` for each selected folder.
 
 ## 3. Linux
 
