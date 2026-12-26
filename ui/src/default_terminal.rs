@@ -667,4 +667,15 @@ mod tests {
         assert!(adopt(&system, &mut backup));
         assert_eq!(backup, map(&[("ssh:", "terminal")]));
     }
+
+    /// 只有打開開關才能接手 `ssh://`：排名不是 `None` 的話，macOS 會在 FEditor 啟動過之後自己把它換過來。
+    #[test]
+    fn the_app_bundle_does_not_volunteer_for_ssh_links() {
+        let plist = include_str!("../../packaging/macos/Info.plist");
+        let urls = plist.split("<key>CFBundleURLTypes</key>").nth(1).unwrap();
+        let urls = urls.split("<key>CFBundleDocumentTypes</key>").next().unwrap();
+        let rank = urls.split("<key>LSHandlerRank</key>").nth(1).unwrap();
+        assert!(rank.trim_start().starts_with("<string>None</string>"));
+        assert!(urls.contains("<string>ssh</string>"));
+    }
 }
