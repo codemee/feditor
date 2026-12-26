@@ -458,7 +458,7 @@ impl App {
                 Status::NoRenderer => {
                     ui.label(
                         egui::RichText::new(t(
-                            "這個檔案沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG（檔案要有副檔名），也可以在預覽資料夾放外掛",
+                            "這個檔案沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG、Mermaid、DOT（檔案要有副檔名），也可以在預覽資料夾放外掛",
                         ))
                         .weak(),
                     );

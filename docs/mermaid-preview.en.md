@@ -2,7 +2,7 @@
 
 # Mermaid and DOT preview
 
-The Markdown preview draws ` ```mermaid ` code blocks as diagrams (Graphviz graphs in ` ```dot ` blocks are in [the last section](#dot-graphviz-graphs)). Other code blocks and other preview types are unchanged.
+The Markdown preview draws ` ```mermaid ` code blocks as diagrams (Graphviz graphs in ` ```dot ` blocks are in [the last section](#dot-graphviz-graphs)). Standalone diagram files can be previewed too, see [Diagram files](#diagram-files). Other code blocks are unchanged.
 
 ## Usage
 
@@ -24,6 +24,19 @@ The Markdown preview draws ` ```mermaid ` code blocks as diagrams (Graphviz grap
 - **Follows the dark / light theme**: dark uses Mermaid's dark colors and the same background as the preview pane (the diagram blends in); switching theme redraws automatically. Pie charts use a brighter palette in dark mode.
 - Conversion and sampling run on a **background thread**, so the UI never stalls; while a diagram is not ready it shows "Drawing…", and on resize or theme change the old image stays until the new one arrives.
 - "Copy image" and "Copy SVG" copy what is on screen (a dark background in the dark theme).
+
+## Diagram files
+
+Open a diagram file and turn on the preview, and the whole file is drawn as one diagram, with no Markdown around it:
+
+| Extension | Content |
+|---|---|
+| `.mmd` | Mermaid |
+| `.dot`, `.gv` | DOT (Graphviz) |
+
+- Everything in the table above applies; if the diagram cannot be drawn, the source and the reason are shown.
+- Front matter between `---` lines at the top of a `.mmd` file: `title` is shown as a heading above the diagram, other settings (`config` and so on) are not applied. The copied Mermaid source does not include the front matter.
+- The preview of a diagram file does not scroll together with the editor.
 
 ## Technical details
 
