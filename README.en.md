@@ -112,15 +112,15 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 | `feditor --wait FILE` | Wait until the file's tab is closed before exiting, for programs that call an editor such as `git commit`: `git config --global core.editor "feditor --wait"`. When no FEditor is running it starts a separate window of its own; closing that file's tab ends the command and the window stays open. **Exit code**: `1` if the file was closed with unsaved changes (you chose "Don't save"), which makes git abort the commit; `0` otherwise (also `0` when you edited and saved) |
 | `feditor skill list` | List the skills bundled with this version (name and a one-line summary). `feditor skill show` without a name does the same |
 | `feditor skill show NAME [FILE]` | Print that skill's `SKILL.md`, or one of the files it ships (for example `feditor skill show feditor-extend references/macros.md`); the `feditor-` prefix may be left out (`terminal`, `extend`). When an agent finds its installed skill older than `feditor --version`, or has none, this gives it the content that matches the installed FEditor |
-| `feditor uninstall KIND NAME` | Remove a macro, preview plugin, syntax file or color scheme from the config folder (confirmed in the window; see "Installing macros, plugins, syntax files and color schemes" below) |
-| `feditor install KIND FILE` | Put a macro, preview plugin, syntax file or color scheme into the config folder (see "Installing macros, plugins, syntax files and color schemes" below) |
+| `feditor uninstall KIND NAME` | Remove a macro, preview plugin, syntax file, color scheme or project command rules from the config folder (confirmed in the window; see "Installing macros, plugins, syntax files, color schemes and project command rules" below) |
+| `feditor install KIND FILE` | Put a macro, preview plugin, syntax file, color scheme or project command rules into the config folder (see "Installing macros, plugins, syntax files, color schemes and project command rules" below) |
 
 **Teaching AI coding agents to use FEditor**: the "Skill" page of the settings panel installs the skills that ship with FEditor into an AI coding agent (the content is built into the program; no network needed). One group per skill:
 
 | Skill | Teaches the agent to |
 |---|---|
 | `feditor-terminal` | Drive terminals with `feditor terminal`: tell it "run codex in terminal 1" and it knows how; it also messages terminals on another machine with `--host` (LAN messages, experimental) |
-| `feditor-extend` | Customize FEditor: write macros, preview plugins, syntax files and color schemes and install them with `feditor install`; also write project command rules and put them in the settings folder once you agree. Ships reference docs and examples |
+| `feditor-extend` | Customize FEditor: write macros, preview plugins, syntax files, color schemes and project command rules and install them with `feditor install`. Ships reference docs and examples |
 
 | Item | Description |
 |---|---|
@@ -131,7 +131,7 @@ B: feditor terminal send -t id:3 "looked, all fine" --paste -e     ← reply by 
 
 After installing, restart the agent (or start a new conversation) so it loads the skill.
 
-### Installing macros, plugins, syntax files and color schemes
+### Installing macros, plugins, syntax files, color schemes and project command rules
 
 `feditor install KIND FILE [--name NAME]` puts a file at a fixed place in the config folder (it is what an AI coding agent uses with the `feditor-extend` skill). FEditor must be running; its window shows a **confirmation dialog** with the kind, the destination and the content, and nothing is written until you press "Install" (the default button is "Cancel"). The command waits for your answer.
 
@@ -141,10 +141,12 @@ After installing, restart the agent (or start a new conversation) so it loads th
 | `preview` | `.js` | `previews/` | Loaded **immediately**, no restart of FEditor needed |
 | `syntax` | `.conf` | `syntax/` | Takes effect **immediately**, files that are already open pick it up, no restart needed (only a file you copy into the folder by hand needs a restart) |
 | `theme` | `.conf` | `themes/` | Shows up **immediately** in the settings panel's scheme list; just pick it |
+| `project` | `.toml` | `project-commands/` | Takes effect **immediately**; the runtime list on the status bar shows the new commands |
 
-- **Removing**: `feditor uninstall KIND NAME` (NAME is the file name without extension; for syntax files the file type name, e.g. `Pascal`, works too) shows a confirmation dialog (default button "Cancel") and only deletes that one file after you press "Remove". You can also press the remove button next to an entry in the settings panel (preview, color scheme, syntax lists), or the trash icon in the macro panel. Removal takes effect **immediately, no restart of FEditor needed**: syntax goes back to its previous coloring, a theme using the removed scheme falls back to the default scheme, a plugin is unloaded.
+- **Removing**: `feditor uninstall KIND NAME` (NAME is the file name without extension; for syntax files the file type name, e.g. `Pascal`, works too) shows a confirmation dialog (default button "Cancel") and only deletes that one file after you press "Remove". You can also press the remove button next to an entry in the settings panel (preview, color scheme, syntax and project command lists), or the trash icon in the macro panel. Removal takes effect **immediately, no restart of FEditor needed**: syntax goes back to its previous coloring, a theme using the removed scheme falls back to the default scheme, a plugin is unloaded, project command rules are no longer used.
+- **Applying the examples**: the "Examples" page of the settings panel lists the examples that ship with FEditor (macros, preview plugins, syntax, color scheme, Go project commands), split into "Will be applied" and "Skipped"; one button installs them all and they take effect immediately. An example is skipped, never overwritten, when you already have a file with that name or one that does the same job (same language, a scheme with the same name, a plugin for the same extension, …).
 - **Safety**: the name may only contain letters, digits, spaces, `-`, `_` and `.`, with no path; the content is checked with FEditor's own parsers and a broken file is not installed; when a file with the same name exists the dialog says it will be overwritten; the size limit is 256 KB.
-- How to write these files: [Macro manual](docs/macros.en.md), [Preview plugins](docs/preview-plugins.en.md), [Customization and the settings file](docs/customization.en.md). For the protocol see [Command line and single-instance communication](docs/cli-ipc.en.md).
+- How to write these files: [Macro manual](docs/macros.en.md), [Preview plugins](docs/preview-plugins.en.md), [Customization and the settings file](docs/customization.en.md), [Project command rule files](docs/project-command-rules.en.md). For the protocol see [Command line and single-instance communication](docs/cli-ipc.en.md).
 
 > Limits: `FEDITOR_TERMINAL` only exists in terminals **opened after** this change (restart an existing shell); environment variables may not survive ssh or WSL; with several FEditor windows (`-n`), only the first one (the one holding the socket) receives commands. For the protocol and transport details see [Command line and single-instance communication](docs/cli-ipc.en.md).
 >

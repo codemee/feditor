@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+- **The settings panel has an "Examples" page** that applies the examples shipped with FEditor (macros, preview plugins, syntax, color scheme, Go project commands) with one button. It first lists which ones will be applied and which are skipped because you already have them; existing files are never overwritten.
+- **Project command rules can be installed with `feditor install project FILE`** and removed with `feditor uninstall project NAME`; both take effect immediately, no restart. The confirmation dialog lists the commands the rules run. Installed rules can also be removed on the "File types" page of the settings panel.
+
 ## [0.37.0] - 2026-12-26
 
 ### Added

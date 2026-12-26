@@ -1,4 +1,4 @@
-//! `feditor install 種類 檔案`：把巨集、預覽外掛、語法檔、配色檔放進設定資料夾裡固定的那個子資料夾。
+//! `feditor install 種類 檔案`：把巨集、預覽外掛、語法檔、配色檔、專案命令規則放進設定資料夾裡固定的那個子資料夾。
 //!
 //! 語法檔裝好之後由呼叫端立刻重新載入自訂語言（`syntax::load_user_languages`），不用重開程式。
 //!
@@ -7,7 +7,7 @@
 //! 安全：
 //! - 檔名只用一段單純的名稱（英數、中日韓文字、空白、`-`、`_`、`.`），副檔名由種類決定；
 //!   路徑分隔、`..`、磁碟機代號、Windows 保留名稱（`CON`、`NUL`…）、太長的名稱都拒絕，最後再比對一次解析出來的位置真的在目標資料夾裡。
-//! - 內容用 FEditor 自己的解析器先檢查過（語法檔、配色檔、預覽外掛的檔頭、巨集的 `@shortcut`），壞掉的不安裝；大小有上限。
+//! - 內容用 FEditor 自己的解析器先檢查過（語法檔、配色檔、專案命令規則、預覽外掛的檔頭、巨集的 `@shortcut`），壞掉的不安裝；大小有上限。
 //! - 目標已經是資料夾或連結（symlink）就不寫；寫的時候先寫暫存檔再改名，不會留下寫到一半的檔案。
 //! - 只會動 `種類對應的資料夾/名稱.副檔名` 這一個檔案，不會動別的。
 
@@ -28,10 +28,18 @@ pub enum Kind {
     Preview,
     Syntax,
     Theme,
+    /// 專案命令的規則檔。
+    Project,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Macro, Kind::Preview, Kind::Syntax, Kind::Theme];
+    pub const ALL: [Kind; 5] = [
+        Kind::Macro,
+        Kind::Preview,
+        Kind::Syntax,
+        Kind::Theme,
+        Kind::Project,
+    ];
 
     /// 在 [`Kind::ALL`] 裡的位置。
     pub fn index(self) -> usize {
@@ -45,6 +53,7 @@ impl Kind {
             Kind::Preview => "preview",
             Kind::Syntax => "syntax",
             Kind::Theme => "theme",
+            Kind::Project => "project",
         }
     }
 
@@ -59,6 +68,7 @@ impl Kind {
         match self {
             Kind::Macro | Kind::Preview => "js",
             Kind::Syntax | Kind::Theme => "conf",
+            Kind::Project => "toml",
         }
     }
 
@@ -69,6 +79,7 @@ impl Kind {
             Kind::Preview => t("預覽外掛"),
             Kind::Syntax => t("語法檔"),
             Kind::Theme => t("配色檔"),
+            Kind::Project => t("專案命令規則"),
         }
     }
 
@@ -79,6 +90,7 @@ impl Kind {
             Kind::Preview => crate::preview::previews_dir(),
             Kind::Syntax => crate::syntax::syntax_dir(),
             Kind::Theme => crate::scheme::themes_dir(),
+            Kind::Project => crate::project_rules::rules_dir(),
         }
     }
 
@@ -89,6 +101,7 @@ impl Kind {
             Kind::Preview => t("外掛已經載入，不用重開 FEditor"),
             Kind::Syntax => t("已經重新載入，開著的檔案也會套用，不用重開 FEditor"),
             Kind::Theme => t("到設定面板的配色清單裡選它，不用重開 FEditor"),
+            Kind::Project => t("規則已經載入，不用重開 FEditor"),
         }
     }
 
@@ -99,6 +112,7 @@ impl Kind {
             Kind::Preview => t("外掛已經卸載，不用重開 FEditor"),
             Kind::Syntax => t("已經重新載入，開著的檔案會改回原本的上色，不用重開 FEditor"),
             Kind::Theme => t("配色已經從清單消失，正在用它的主題會退回預設配色，不用重開 FEditor"),
+            Kind::Project => t("規則已經停用，不用重開 FEditor"),
         }
     }
 }
@@ -236,11 +250,16 @@ fn validate(kind: Kind, file_name: &str, content: &str) -> Result<(), String> {
             };
             crate::scheme::parse_scheme(content, find).map(|_| ())
         }
+        Kind::Project => crate::project_rules::check(content),
     }
 }
 
-/// 對話框裡摘要用的幾行：巨集與外掛是檔頭的 `// @標記`，語法檔與配色檔是 `name`、`extensions`、`mode`、`base`。
+/// 對話框裡摘要用的幾行：巨集與外掛是檔頭的 `// @標記`，語法檔與配色檔是 `name`、`extensions`、`mode`、`base`，
+/// 專案命令規則是它會執行的命令。
 pub fn summary_lines(kind: Kind, content: &str) -> Vec<String> {
+    if kind == Kind::Project {
+        return crate::project_rules::summary(content);
+    }
     let mut out = Vec::new();
     for raw in content.lines() {
         let line = raw.trim();
@@ -263,6 +282,7 @@ pub fn summary_lines(kind: Kind, content: &str) -> Vec<String> {
                     out.push(line.to_owned());
                 }
             }
+            Kind::Project => {}
         }
     }
     out
@@ -394,6 +414,7 @@ mod tests {
     const MACRO: &str = "// @name 加括號\n// @shortcut Alt+9\neditor.wrap(\"(\", \")\");\n";
     const PREVIEW: &str = "// @name 記錄檔\n// @extensions log\n// @output table\nfunction preview(t){return {header:[],rows:[]};}\n";
     const SYNTAX: &str = "name = Lua\nextensions = lua\nline_comment = --\nkeywords = end function\n";
+    const PROJECT: &str = "[tools.go]\nversion_args = [\"version\"]\n\n[[project]]\nlanguages = [\"Go\"]\nmanifest = [\"go.mod\"]\ntool = \"go\"\n\n[[project.command]]\nargs = [\"test\", \"./...\"]\n";
     const THEME: &str = "name = Mine\nmode = dark\nbase = Tokyo Night\neditor_bg = #0D1117\n";
 
     #[test]
@@ -403,6 +424,7 @@ mod tests {
             (Kind::Preview, "preview", "js"),
             (Kind::Syntax, "syntax", "conf"),
             (Kind::Theme, "theme", "conf"),
+            (Kind::Project, "project", "toml"),
         ] {
             assert_eq!((k.word(), k.ext()), (w, e));
             assert_eq!(Kind::parse(w), Some(k));
@@ -449,6 +471,7 @@ mod tests {
             (Kind::Preview, "log.js", PREVIEW),
             (Kind::Syntax, "lua", SYNTAX),
             (Kind::Theme, "mine.conf", THEME),
+            (Kind::Project, "go.toml", PROJECT),
         ] {
             let p = plan(kind, name, content, dir.path()).unwrap();
             assert_eq!(p.path.parent(), Some(dir.path()), "{kind:?}");
@@ -479,6 +502,10 @@ mod tests {
         assert!(plan(Kind::Theme, "x", "name = X\nbogus = #fff\n", dir.path()).is_err(), "不認得的設定");
         assert!(plan(Kind::Theme, "x", "name = X\neditor_bg = red\n", dir.path()).is_err(), "不是顏色");
         assert!(plan(Kind::Theme, "x", "name = X\nbase = 不存在的配色\n", dir.path()).is_err());
+        // 專案命令規則：不是 TOML、不認得的設定、沒有命令
+        assert!(reject(Kind::Project, "[[project]\n").contains("第 1 行"));
+        assert!(reject(Kind::Project, "bogus = 1\n").contains("bogus"));
+        assert!(reject(Kind::Project, "[[project]]\nlanguages = [\"Go\"]\ncommand = []\n").contains("command"));
         // 空的、二進位、太大
         assert!(reject(Kind::Macro, "  \n ").contains("空"));
         assert!(reject(Kind::Macro, "a\0b").contains("文字檔"));
@@ -580,6 +607,10 @@ mod tests {
             summary_lines(Kind::Theme, THEME),
             ["name = Mine", "mode = dark", "base = Tokyo Night"]
         );
+        // 專案命令規則：列出會執行的命令，偵測工具時會自動執行的排最前面
+        let shown = summary_lines(Kind::Project, PROJECT);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].contains("go version") && shown[1].contains("go test ./..."), "{shown:?}");
         // 檔頭之後的 @ 不算
         assert_eq!(summary_lines(Kind::Macro, "code();\n// @name x\n"), Vec::<String>::new());
         let long = (1..=30).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");

@@ -21,6 +21,7 @@ mod elevated_host;
 mod elevate;
 #[cfg(windows)]
 mod remote_pty;
+mod example_pack;
 mod ext_install;
 mod file_assoc;
 mod default_terminal;
@@ -608,7 +609,7 @@ fn tight_buttons(ui: &mut egui::Ui) {
 }
 
 /// 設定面板左側的標籤（順序與 `settings_page` 的頁碼一致）。
-const SETTINGS_TABS: [&str; 10] = [
+const SETTINGS_TABS: [&str; 11] = [
     "介面",
     "編輯區",
     "檔案類型",
@@ -617,6 +618,7 @@ const SETTINGS_TABS: [&str; 10] = [
     "狀態列",
     "區網",
     "Skill",
+    "範例",
     "快捷鍵",
     "關於",
 ];
@@ -626,10 +628,12 @@ const LAN_TAB: usize = 6;
 const LAN_PAGE_MIN_WIDTH: f32 = 500.0;
 /// 「Skill」頁在 [`SETTINGS_TABS`] 裡的索引。
 const SKILL_TAB: usize = 7;
+/// 「範例」頁在 [`SETTINGS_TABS`] 裡的索引。
+const EXAMPLES_TAB: usize = 8;
 /// 「快捷鍵」頁在 [`SETTINGS_TABS`] 裡的索引。
-const SHORTCUTS_TAB: usize = 8;
+const SHORTCUTS_TAB: usize = 9;
 /// 「關於」頁在 [`SETTINGS_TABS`] 裡的索引。
-const ABOUT_TAB: usize = 9;
+const ABOUT_TAB: usize = 10;
 
 /// 巨集說明文件在 GitHub 上的網址（介面是英文就開英文版）。
 fn macro_docs_url(english: bool) -> String {
@@ -1126,6 +1130,8 @@ enum Action {
     SkillUpdateAll,
     /// 移除一個裝進設定資料夾的檔案（種類，主檔名）：先跳確認對話框。
     RemoveExtension(ext_install::Kind, String),
+    /// 套用「範例」頁列出的範例；已經有的略過，不覆蓋。
+    ApplyExamples,
     OpenSyntaxDir,
     /// 開啟專案命令規則的資料夾。
     OpenProjectRulesDir,
@@ -1439,7 +1445,9 @@ struct App {
     /// `feditor install` 的請求：一次只問一個，前一個的對話框關了才輪到下一個。
     pending_installs: std::collections::VecDeque<single_instance::InstallRequest>,
     /// 各類已安裝的檔案（主檔名），依 [`ext_install::Kind::index`]；設定面板打開時、安裝或移除之後重新列出。
-    installed_ext: [Vec<String>; 4],
+    installed_ext: [Vec<String>; ext_install::Kind::ALL.len()],
+    /// 每個範例會套用還是略過（「範例」頁用），和 `installed_ext` 一起更新。
+    examples: Vec<example_pack::Entry>,
     /// 轉交來的、要等檔案關閉才回覆的請求（還沒開檔的）。
     pending_waits: Vec<wait_files::Waiter>,
     /// 開好了、在等檔案都關閉的請求：全部關了就回覆對方（`feditor --wait`），回覆裡帶結束碼（見 `wait_files`）。
@@ -1586,6 +1594,7 @@ impl App {
             startup_goto: Vec::new(),
             pending_installs: std::collections::VecDeque::new(),
             installed_ext: Default::default(),
+            examples: Vec::new(),
             pending_waits: Vec::new(),
             waiters: Vec::new(),
             shell_menu_backend: apply_shell_menu,
@@ -2515,6 +2524,7 @@ impl App {
                 Yes => self.skill_update_all(),
                 No => {
                     self.settings_open = true;
+                    self.refresh_installed();
                     self.settings_tab_request.set(Some(SKILL_TAB));
                 }
                 _ => {}
@@ -3759,6 +3769,7 @@ impl App {
                 self.macro_open = false;
                 self.capturing_shortcut = None;
                 self.settings_open = true;
+                self.refresh_installed();
                 self.settings_tab_request.set(Some(SHORTCUTS_TAB));
             }
             Action::OpenMacroDocs => ctx.open_url(egui::OpenUrl::new_tab(macro_docs_url(
@@ -4160,6 +4171,7 @@ impl App {
             Action::OpenPreviewsDir => self.open_folder(preview::previews_dir()),
             Action::OpenSyntaxDir => self.open_folder(syntax::syntax_dir()),
             Action::OpenProjectRulesDir => self.open_folder(project_rules::rules_dir()),
+            Action::ApplyExamples => self.apply_examples(&|kind| kind.dir(), ctx),
             Action::RemoveExtension(kind, name) => self.begin_remove(kind, &name, None, None),
             Action::OpenLocalFile(path) => {
                 if path.is_dir() {
@@ -5276,10 +5288,16 @@ impl App {
         } else {
             tf!("會新增這個檔案：\n{}", plan.path.display())
         });
+        let stem = plan.path.file_stem().unwrap_or_default().to_string_lossy();
+        if kind == ext_install::Kind::Project && project_rules::is_builtin(&stem) {
+            message.push_str("\n\n");
+            message.push_str(t("這個檔名和內建的規則相同，安裝後會整份取代內建的規則。"));
+        }
         let summary = ext_install::summary_lines(kind, &plan.content);
         if !summary.is_empty() {
             message.push_str("\n\n");
-            message.push_str(&summary.join("\n"));
+            // 專案命令規則可能列出很多命令，太長的截短，對話框才放得下
+            message.push_str(&ext_install::preview_text(&summary.join("\n"), 12, 90));
         }
         message.push_str("\n\n");
         message.push_str(&ext_install::preview_text(&plan.content, 12, 90));
@@ -5340,7 +5358,7 @@ impl App {
         let summary = ext_install::summary_lines(kind, &plan.content);
         if !summary.is_empty() {
             message.push_str("\n\n");
-            message.push_str(&summary.join("\n"));
+            message.push_str(&ext_install::preview_text(&summary.join("\n"), 12, 90));
         }
         message.push_str("\n\n");
         message.push_str(&ext_install::preview_text(&plan.content, 8, 90));
@@ -5422,6 +5440,8 @@ impl App {
                 self.refresh_schemes();
                 self.apply_schemes(ctx);
             }
+            // 專案命令規則：重讀全部規則並丟掉之前的搜尋結果，執行環境清單下一幀就會重找
+            ext_install::Kind::Project => self.load_project_rules(),
         }
         self.refresh_installed();
     }
@@ -5434,6 +5454,72 @@ impl App {
                 .map(|d| ext_install::list(kind, &d))
                 .unwrap_or_default();
         }
+        self.examples = example_pack::check(&|kind| kind.dir());
+    }
+
+    /// 套用範例：把「範例」頁列為會套用的檔案放進設定資料夾，並立刻重新載入那幾類。
+    fn apply_examples(&mut self, dir_of: example_pack::DirOf<'_>, ctx: &egui::Context) {
+        let (done, failed) = example_pack::apply(dir_of);
+        for kind in ext_install::Kind::ALL {
+            if done.iter().any(|(k, _)| *k == kind) {
+                self.after_extension_change(kind, ctx);
+            }
+        }
+        for e in failed {
+            self.push(LogKind::Error, tf!("無法套用範例：{}", e));
+        }
+        if done.is_empty() {
+            // 打開面板之後檔案才出現：重新列出，畫面才會和實際一致
+            self.refresh_installed();
+        } else {
+            let names: Vec<String> = done
+                .iter()
+                .filter_map(|(_, p)| Some(p.file_name()?.to_string_lossy().into_owned()))
+                .collect();
+            self.push(LogKind::Info, tf!("已套用範例：{}", names.join(", ")));
+        }
+    }
+
+    /// 「範例」頁：列出會套用哪些範例、哪些因為已經有了而略過，按一個鈕全部套用。
+    fn examples_page(&self, ui: &mut egui::Ui) -> Option<Action> {
+        let mut action = None;
+        group_title(ui, t("範例"));
+        let (apply, skip): (Vec<_>, Vec<_>) = self.examples.iter().partition(|e| e.skip.is_none());
+        let label = if apply.is_empty() {
+            t("沒有要套用的範例").to_owned()
+        } else {
+            tf!("套用 {} 個範例", apply.len())
+        };
+        if ui
+            .add_enabled(!apply.is_empty(), egui::Button::new(label))
+            .on_hover_text(t("放進設定資料夾，立刻生效；不會覆蓋已經有的檔案"))
+            .clicked()
+        {
+            action = Some(Action::ApplyExamples);
+        }
+        for (title, entries) in [(t("會套用"), apply), (t("略過（已經有了）"), skip)] {
+            if entries.is_empty() {
+                continue;
+            }
+            ui.add_space(8.0);
+            group_title(ui, title);
+            egui::Grid::new(("settings_examples", title))
+                .num_columns(3)
+                .min_col_width(78.0)
+                .spacing([14.0, 6.0])
+                .show(ui, |ui| {
+                    for entry in entries {
+                        let weak = ui.visuals().weak_text_color();
+                        ui.label(entry.example.kind.label());
+                        ui.label(entry.example.file);
+                        let note = entry.skip.as_deref().unwrap_or(entry.example.about());
+                        ui.label(egui::RichText::new(note).color(weak))
+                            .on_hover_text(entry.example.about());
+                        ui.end_row();
+                    }
+                });
+        }
+        action
     }
 
     /// 設定面板裡某一類已安裝的檔案：每個一列，右邊一個移除鈕（按了先跳確認對話框）。要放在 `settings_grid` 裡面。
@@ -6877,12 +6963,15 @@ impl App {
                 form_row(ui, t("專案命令"), |ui| {
                     if ui
                         .button(t("規則資料夾"))
-                        .on_hover_text(t("自訂的專案命令規則（*.toml）放在這裡：宣告哪種語言、找哪個專案設定檔、列出哪些命令。放好後在狀態列的執行環境清單按「重新搜尋」就會生效"))
+                        .on_hover_text(t("自訂的專案命令規則（*.toml）放在這裡：宣告哪種語言、找哪個專案設定檔、列出哪些命令。用 feditor install project 安裝的立刻生效；自己手動放進來的要在狀態列的執行環境清單按「重新搜尋」"))
                         .clicked()
                     {
                         action = Some(Action::OpenProjectRulesDir);
                     }
                 });
+                if let Some(a) = self.installed_rows(ui, ext_install::Kind::Project) {
+                    action = Some(a);
+                }
             });
         }
         if tab == 3 {
@@ -7397,6 +7486,9 @@ impl App {
         }
         if tab == SKILL_TAB {
             action = action.or(self.skill_page(ui));
+        }
+        if tab == EXAMPLES_TAB {
+            action = action.or(self.examples_page(ui));
         }
         if tab == SHORTCUTS_TAB {
             // ── 快捷鍵：內建的與巨集的，只是看，要改巨集的在巨集面板 ──
@@ -12718,6 +12810,56 @@ mod tests {
         app.handle(Action::OpenMacroDocs, &ctx);
         let opened = ctx.output(|o| o.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(u) if u.url.ends_with("docs/macros.md") || u.url.ends_with("docs/macros.en.md"))));
         assert!(opened, "要送出開啟網址的指令");
+    }
+
+    #[test]
+    fn installing_or_removing_project_rules_takes_effect_without_a_restart() {
+        const RULES: &str = "[[project]]\nlanguages = [\"Go\"]\nmanifest = [\"go.mod\"]\ntool = \"go\"\n[[project.command]]\nargs = [\"test\"]\n";
+        let kind = ext_install::Kind::Project;
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(None, Settings::default());
+        app.project_rules_dir = Some(dir.path().to_path_buf());
+        assert!(!app.project_runtime.supports("Go"));
+        let mut answer = |app: &mut App, action: JobAction, answer: modal::Answer| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let job = InstallJob { action, reply: Some(tx), expired: None };
+            app.finish_install(job, answer, &ctx);
+            rx.recv().unwrap()
+        };
+        let plan = || ext_install::plan(kind, "go", RULES, dir.path()).unwrap();
+        // 按取消：沒有寫入
+        assert!(answer(&mut app, JobAction::Install(plan()), modal::Answer::Cancel).is_err());
+        assert!(!app.project_runtime.supports("Go") && !dir.path().join("go.toml").exists());
+        assert!(answer(&mut app, JobAction::Install(plan()), modal::Answer::Yes).is_ok());
+        assert!(app.project_runtime.supports("Go"), "裝好立刻認得 Go");
+        let removal = ext_install::plan_remove(kind, "go", dir.path()).unwrap();
+        assert!(answer(&mut app, JobAction::Remove(removal), modal::Answer::Yes).is_ok());
+        assert!(!app.project_runtime.supports("Go"), "移除之後立刻不認得");
+    }
+
+    #[test]
+    fn the_examples_page_applies_what_it_lists_and_fits_on_the_screen() {
+        let root = tempfile::tempdir().unwrap();
+        let dir_of = |kind: ext_install::Kind| Some(root.path().join(kind.word()));
+        let ctx = egui::Context::default();
+        let mut app = App::new(None, Settings::default());
+        app.project_rules_dir = dir_of(ext_install::Kind::Project);
+        assert_eq!(SETTINGS_TABS[EXAMPLES_TAB], "範例");
+        // 全部會套用、一個會略過（兩段都有，最高）：都放得進一般的畫面
+        app.examples = example_pack::check(&dir_of);
+        let height = |app: &App| settings_panel_height(app, &egui::Context::default(), EXAMPLES_TAB);
+        assert!(height(&app) < 520.0, "{}", height(&app));
+        app.examples[0].skip = Some("已經有 uppercase.js".to_owned());
+        assert!(height(&app) < 520.0, "{}", height(&app));
+
+        app.apply_examples(&dir_of, &ctx);
+        assert!(app.project_runtime.supports("Go"), "套用後立刻生效");
+        assert!(example_pack::check(&dir_of).iter().all(|e| e.skip.is_some()));
+        let applied = |app: &App| app.log.iter().filter(|(_, m)| m.contains("已套用範例")).count();
+        assert_eq!(applied(&app), 1);
+        app.apply_examples(&dir_of, &ctx);
+        assert_eq!(applied(&app), 1, "沒有東西可以套用時不說套用了");
     }
 
     #[test]

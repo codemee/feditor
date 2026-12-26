@@ -4,22 +4,20 @@ A rule file is a `*.toml` file that adds commands to the "Run in terminal" list:
 project file to look for, which commands to list and which tool they need. It has no code. Built in already: Cargo,
 uv, PEP 723 scripts, poetry, programs in a virtual environment, and the `scripts` in `package.json` (npm).
 
-## Installing: there is no `feditor install` kind
+## Installing
 
-`feditor install` and `feditor uninstall` do **not** handle rule files, so nothing asks the user to confirm. A rule
-decides which programs get executed, so do the asking yourself:
+```
+feditor install project go.toml
+feditor uninstall project go
+```
 
-1. Write the file outside the config folder and show the user its content and the destination.
-2. Only after the user agrees, copy it to `project-commands/NAME.toml` in the config folder (create the folder if it
-   is missing). If you may not write there, tell the user to press **Rules folder** on the "File types" page of the
-   settings panel and copy the file in.
-3. Never overwrite a file that is already there without asking about that file specifically.
-4. The user presses **Search again** in the runtime list on the status bar. If that list is not there yet (usual for
-   the first rule of a language), FEditor has to be restarted.
-5. Open a file of that language inside a project and check that the commands are listed. A file with a mistake is
-   skipped; the output panel gives the line and the reason.
+A rule decides which programs get executed, so tell the user what it runs. The confirmation dialog lists every command,
+and what runs automatically to detect a tool (`version_args`). A file with a mistake is refused with the line and the
+reason. The rules take effect immediately, no restart: open a file of that language inside a project and check that the
+commands are listed.
 
-To undo it, delete that one file (ask first) and press **Search again**.
+Rule files the user copies into `project-commands/` by hand are read after **Search again** in the runtime list on the
+status bar, or after a restart if that list is not there yet; mistakes in them go to the output panel.
 
 - A file named like a built-in one (`cargo`, `uv`, `poetry`, `python-venv`, `npm`) **replaces it entirely**, so
   use another name unless that is the goal. If the replacement has a mistake, the built-in one stays in use.

@@ -1,5 +1,6 @@
 # 專案命令規則的範例：Go 模組。
-# 放進設定資料夾下的 project-commands 資料夾，再按狀態列執行環境清單裡的「重新搜尋」。
+# 用 feditor install project go.toml 安裝，立刻生效；自己放進設定資料夾下的 project-commands 資料夾時，
+# 要再按狀態列執行環境清單裡的「重新搜尋」。
 
 [tools.go]
 dirs = ["~/go/bin", "/usr/local/go/bin", "/opt/homebrew/bin"]

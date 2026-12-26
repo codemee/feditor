@@ -258,9 +258,9 @@ pub const USAGE: &str = "\
   各子命令的說明：feditor terminal send --help（new、name、list 一樣）
   要開檔名剛好是 terminal 的檔案時，寫 ./terminal 或 -- terminal。
 
-安裝巨集、預覽外掛、語法檔、配色檔（要在 FEditor 視窗裡確認）：
-  feditor install macro|preview|syntax|theme 檔案 [--name 名稱]   詳見 feditor install --help
-  feditor uninstall macro|preview|syntax|theme 名稱                詳見 feditor uninstall --help
+安裝巨集、預覽外掛、語法檔、配色檔、專案命令規則（要在 FEditor 視窗裡確認）：
+  feditor install macro|preview|syntax|theme|project 檔案 [--name 名稱]   詳見 feditor install --help
+  feditor uninstall macro|preview|syntax|theme|project 名稱                詳見 feditor uninstall --help
 
 給 AI 程式助理用的 skill：
   feditor skill list                     列出這個版本內建的 skill
@@ -315,14 +315,14 @@ FEditor 開著也可以用，移除會馬上生效。
 pub const UNINSTALL_USAGE: &str = "\
 用法：feditor uninstall <種類> <名稱>
 
-移除當初用 feditor install（或自己放進設定資料夾）的巨集、預覽外掛、語法檔、配色檔。執行中的 FEditor 視窗會跳出
-確認對話框（顯示位置與內容），使用者按「移除」才會刪除（預設按鈕是「取消」）；這個指令會等到使用者按了才結束。
+移除當初用 feditor install（或自己放進設定資料夾）的巨集、預覽外掛、語法檔、配色檔、專案命令規則。
+執行中的 FEditor 視窗會跳出確認對話框（顯示位置與內容），使用者按「移除」才會刪除（預設按鈕是「取消」）；這個指令會等到使用者按了才結束。
 需要 FEditor 已經開著。名稱是檔名的主檔名（不含副檔名），不確定就先隨便寫一個，錯誤訊息會列出已安裝的有哪些。
 
-種類：macro、preview、syntax、theme（資料夾與副檔名見 feditor install --help）
+種類：macro、preview、syntax、theme、project（資料夾與副檔名見 feditor install --help）
 
 移除之後都不用重開 FEditor：巨集從面板消失；預覽外掛卸載；語法檔重新載入，開著的檔案改回原本的上色；
-配色從清單消失，正在用它的主題退回預設配色。
+配色從清單消失，正在用它的主題退回預設配色；專案命令規則停用（取代內建規則的檔案移除後，內建的恢復）。
 
 安全：只會刪設定資料夾裡那一個檔案，名稱不能帶路徑，也只刪一般的檔案。
 
@@ -342,6 +342,7 @@ pub const INSTALL_USAGE: &str = "\
   preview   預覽外掛（.js）       → previews 資料夾，裝好立刻載入（不用重開）
   syntax    語法檔（.conf）       → syntax 資料夾，裝好立刻生效（不用重開）
   theme     配色檔（.conf）       → themes 資料夾，裝好立刻出現在設定面板的配色清單（不用重開）
+  project   專案命令規則（.toml） → project-commands 資料夾，裝好立刻生效（不用重開）
 
 選項：
   --name 名稱    安裝後的檔名（不含副檔名）；沒給就用來源檔案的檔名。名稱只能用文字、數字、空白、-、_、.
@@ -355,6 +356,7 @@ pub const INSTALL_USAGE: &str = "\
 例如：
   feditor install macro wrap.js
   feditor install theme midnight.conf --name 午夜
+  feditor install project go.toml
 ";
 
 pub const SKILL_USAGE: &str = "\
@@ -640,7 +642,7 @@ fn parse_uninstall(
         });
     };
     let kind = crate::ext_install::Kind::parse(kind_text).ok_or_else(|| {
-        format!("uninstall 不認得的種類：{kind_text}（可用：macro、preview、syntax、theme）")
+        format!("uninstall 不認得的種類：{kind_text}（可用：macro、preview、syntax、theme、project）")
     })?;
     out.uninstall = Some(UninstallCmd {
         kind,
@@ -777,7 +779,7 @@ fn parse_install(
     };
     let kind_text = kind.to_string_lossy();
     let kind = crate::ext_install::Kind::parse(&kind_text).ok_or_else(|| {
-        format!("install 不認得的種類：{kind_text}（可用：macro、preview、syntax、theme）")
+        format!("install 不認得的種類：{kind_text}（可用：macro、preview、syntax、theme、project）")
     })?;
     out.install = Some(InstallCmd {
         kind,
@@ -1701,7 +1703,7 @@ mod tests {
                 "{args:?}"
             );
         }
-        for (word, kind) in [("preview", Kind::Preview), ("syntax", Kind::Syntax)] {
+        for (word, kind) in [("preview", Kind::Preview), ("syntax", Kind::Syntax), ("project", Kind::Project)] {
             assert_eq!(install(&["install", word, "x"]).unwrap().unwrap().kind, kind);
         }
         // `--` 之後是檔名（檔名可以以 - 開頭）
