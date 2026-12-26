@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "feditor"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "alacritty_terminal",
  "csv",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "feditor-core"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "chardetng",
  "egui-kit-markdown",
@@ -1501,14 +1501,14 @@ dependencies = [
 
 [[package]]
 name = "feditor-script"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "feditor-core",
 ]
 
 [[package]]
 name = "feditor-script-js"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "feditor-core",
  "feditor-script",
