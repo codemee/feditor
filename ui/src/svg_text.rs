@@ -142,7 +142,13 @@ fn stretch(stretch: usvg::FontStretch) -> fontdb::Stretch {
     }
 }
 
+/// 等寬的繁體中文字型（英文半形、中文全形）。
+const CJK_MONOSPACE: [&str; 2] = ["Noto Sans Mono CJK TC", "Source Han Mono TC"];
+
 /// 選定的字型缺字時補哪一個字型：中日韓文字先用繁體中文字型，其餘挑樣式最接近的。
+///
+/// 補的字型如果整段文字都有，usvg 會把整段（包括英文）都換成它。所以等寬文字要先找等寬的中文字型，
+/// 不然一行程式碼只要有中文註解，英文就不再對齊。系統沒有這種字型時（例如 Windows）只能接受。
 fn select_fallback(
     ch: char,
     used: &[fontdb::ID],
@@ -151,7 +157,9 @@ fn select_fallback(
 ) -> Option<fontdb::ID> {
     let base = db.face(*used.first()?)?;
     if is_cjk(ch) {
-        let found = cjk.iter().find_map(|name| {
+        let monospace = CJK_MONOSPACE.iter().filter(|_| base.monospaced).copied();
+        let names = monospace.chain(cjk.iter().map(String::as_str));
+        let found = names.into_iter().find_map(|name| {
             db.query(&fontdb::Query {
                 families: &[fontdb::Family::Name(name)],
                 weight: base.weight,
@@ -375,6 +383,35 @@ mod tests {
             families.iter().any(|(name, _)| expected.contains(name)),
             "{families:?} 不在 {expected:?}"
         );
+    }
+
+    /// 等寬文字混有中文時，英文仍要等寬。沒有等寬中文字型的機器跳過。
+    #[test]
+    fn monospace_text_stays_monospace_next_to_chinese() {
+        let options = build_options();
+        let installed = |name: &str| {
+            let query = fontdb::Query {
+                families: &[fontdb::Family::Name(name)],
+                ..Default::default()
+            };
+            options.fontdb.query(&query).is_some()
+        };
+        if !CJK_MONOSPACE.iter().any(|name| installed(name)) {
+            eprintln!("這台機器沒有等寬的中文字型，跳過");
+            return;
+        }
+        let attributes = r#"font-family="DejaVu Sans Mono, monospace""#;
+        let start_of_chinese = |latin: &str| {
+            let source = svg(attributes, &format!("{latin}中"));
+            let tree = usvg::Tree::from_str(&source, &options).unwrap();
+            let usvg::Node::Text(text) = &tree.root().children()[0] else {
+                panic!("應該是文字");
+            };
+            let glyphs = &text.layouted()[0].positioned_glyphs;
+            glyphs.last().unwrap().outline_transform().tx
+        };
+        let (narrow, wide) = (start_of_chinese("iiii"), start_of_chinese("WWWW"));
+        assert!((narrow - wide).abs() < 0.1, "{narrow} 和 {wide} 應該一樣");
     }
 
     /// 沒有文字的 SVG 不經過這裡，不必為它掃描字型。
