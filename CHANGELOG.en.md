@@ -12,6 +12,7 @@
 - **The install and remove confirmation dialogs show the whole file**, with scrolling when it is long and syntax coloring as in the editor, instead of only the first lines.
 - Dialogs with a very long message scroll, so the buttons always stay inside the window.
 - In tree previews such as JSON, "…and N more" can be clicked to show more.
+- **The Linux builds run on older systems**: they are now built on Ubuntu 22.04 and need only glibc 2.35 or later (for example Ubuntu 22.04, 24.04 or Debian 12). The x64 build used to need glibc 2.43 and did not start on Ubuntu 24.04.
 
 ## [0.37.0] - 2026-12-26
 
