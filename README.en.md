@@ -215,6 +215,7 @@ The **eye** button on the toolbar opens a preview pane to the right of the curre
 | CSV, TSV | A table with draggable column widths |
 | JSON, TOML, YAML | A collapsible tree; on a syntax error, the line and column of the error |
 | SVG | The drawing itself, updated as you edit; scales with the preview font size (Ctrl +/−, Ctrl+wheel), scroll when zoomed in |
+| Diagram files: Mermaid (`.mmd`), DOT (`.dot`, `.gv`) | The whole file drawn as one diagram, updated as you edit; copying, saving and scaling work as for diagrams in Markdown (see below) |
 
 More about the Markdown preview: the **front matter** between `---` lines at the top is drawn as a tinted block with colored bold field names; a code block with a language (` ```rust `, ` ```py `…) is **syntax highlighted** with the editor's color scheme; quotes, tables and inline code each have their own background, and lines and headings have more room.
 
@@ -231,7 +232,7 @@ Links in the preview: URLs, e-mail addresses and the like go to the default brow
 | Up / Down | A small step |
 | Space / Shift+Space | One page down / up |
 
-The preview pane can be dragged anywhere in the layout, and clicking it lets Ctrl +/- adjust its own font size. To preview other file types, write a JavaScript **preview plugin** (see [Preview plugins](docs/preview-plugins.en.md)).
+The preview pane can be dragged anywhere in the layout, and clicking it lets Ctrl +/- adjust its own font size. To preview other file types, write a JavaScript **preview plugin** (see [Preview plugins](docs/preview-plugins.en.md)); `examples/previews/` has ready-made ones, for example JSON Lines (`.jsonl`) as a table.
 
 ## Terminal
 

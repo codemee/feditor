@@ -140,6 +140,7 @@ theme in use falls back to the default scheme, a plugin is unloaded, the macro d
 | [examples/macros/uppercase.js](examples/macros/uppercase.js) | Replace the whole text |
 | [examples/macros/line-numbers.js](examples/macros/line-numbers.js) | Insert at many places (back to front), code-point offsets |
 | [examples/previews/log-table.js](examples/previews/log-table.js) | `@output table` |
+| [examples/previews/jsonl-table.js](examples/previews/jsonl-table.js) | `@output table` with columns collected from the data (JSON Lines) |
 | [examples/previews/ini-tree.js](examples/previews/ini-tree.js) | `@output tree` |
 | [examples/previews/todo-markdown.js](examples/previews/todo-markdown.js) | `@output markdown` |
 | [examples/syntax/php.conf](examples/syntax/php.conf) | A language definition |
