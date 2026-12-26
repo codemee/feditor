@@ -10,15 +10,19 @@
 //!   接手的部分在 `handoff.rs`。任何一步失敗，`conhost.exe` 都會退回自己開傳統的主控台視窗。
 //! - **macOS**：系統沒有「預設終端機」的設定，實際上就是「雙按可執行的檔案用哪個 App 執行」：把 `.command`／`.tool`
 //!   與 Unix 執行檔的「Shell」角色設成 FEditor（iTerm2 的「Make iTerm2 Default Term」也是這樣做）。
-//! - **Linux** 還不支援：各桌面環境的設定不同（`xdg-terminal-exec` 的 `xdg-terminals.list`、KDE 的 `TerminalApplication`…），
-//!   而且要先有「開終端機執行指定的程式」的命令列用法。
+//! - **Linux**：裝一個宣告自己是終端機的 `feditor-terminal.desktop`（執行 `feditor --open-terminal`），再把它排進
+//!   `xdg-terminal-exec` 的 `xdg-terminals.list` 最前面；KDE 用自己的設定（`kdeglobals`），所以另外寫。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// 這個系統支不支援。
 pub fn supported() -> bool {
-    cfg!(any(all(windows, target_arch = "x86_64"), target_os = "macos"))
+    cfg!(any(
+        all(windows, target_arch = "x86_64"),
+        target_os = "macos",
+        target_os = "linux"
+    ))
 }
 
 /// 系統現在的預設終端機是不是 FEditor。
@@ -417,7 +421,11 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+#[path = "default_terminal_linux.rs"]
+mod imp;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod imp {
     pub fn is_default() -> bool {
         false

@@ -71,7 +71,7 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
 }
 
 /// 把路徑寫成 `.desktop` 的 `Exec` 參數：用雙引號包起來，`"` `` ` `` `$` `\` 依規格跳脫（含 key-value 那一層的反斜線加倍），`%` 寫成 `%%`。
-fn exec_quote(path: &str) -> String {
+pub(crate) fn exec_quote(path: &str) -> String {
     let mut out = String::from("\"");
     for c in path.chars() {
         match c {

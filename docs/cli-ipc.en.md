@@ -42,6 +42,7 @@ The mode is decided by the **first argument** (`--instance` and `--port` are the
 | First argument | What it does | Waits for a reply | Content |
 |---|---|---|---|
 | a file path, `-n`, `-w` … | Open files; hand over to a running FEditor | only for `-w` | `open` lines |
+| `-e PROGRAM…`, `--open-terminal` (may follow `-n`, `--cwd`) | Open a terminal tab; hand it to a running FEditor, or start one | only until it is received | `cwd` + `arg` |
 | `terminal send` | Send text and keys to a terminal | yes | `send` plus content |
 | `terminal new` | Open a new terminal, optionally sending content | yes, returns the name | `send` + `new` |
 | `terminal name ID` | Look up a name from an id | yes, returns the name | `send` + `lookup` + `to` |
@@ -67,7 +68,7 @@ The old `--send`, `--new-terminal` and `--name-of` have been removed; typing one
 
 ## 3. The protocol
 
-One text line per item, ended by an empty line. The first line must be `FEDITOR2 <user name>` (open files) or `FEDITOR3 <user name>` (the `send` family); anything else is dropped, so a web page or another user's FEditor cannot be mistaken for a request.
+One text line per item, ended by an empty line. The first line must be `FEDITOR2 <user name>` (open files), `FEDITOR3 <user name>` (the `send` family) or `FEDITOR4 <user name>` (`-e`, `--open-terminal`); anything else is dropped, so a web page or another user's FEditor cannot be mistaken for a request.
 
 | Line sent by the client | Meaning |
 |---|---|
@@ -84,6 +85,8 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 | `list` | Only ask which terminals exist; send nothing |
 | `install⇥kind⇥name` | Start an install request: kind is `macro`, `preview`, `syntax`, `theme` or `project`; name is the file stem (the extension comes from the kind) |
 | `body⇥content` | The file content of an install, concatenated in order (`\\ \n \r \t` escaped; split every 4000 characters) |
+
+`FEDITOR4` has only two kinds of lines: `cwd⇥FOLDER` and `arg⇥PROGRAM OR ARGUMENT` (one per line, escaped as above). It can run any program, so only the local socket understands it and the LAN connection cannot parse it. It has its own first line so that old versions drop it entirely instead of just opening a shell.
 
 | Line sent by the server | Meaning |
 |---|---|

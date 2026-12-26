@@ -113,6 +113,8 @@ pub struct TerminalPane {
     /// 系統交過來的程式（FEditor 是預設終端機時）：不是我們開的，所以不記進工作階段，免得下次啟動又執行一次。
     /// 內容是程式的名稱（`python`），程式沒有設標題時顯示在分頁上。
     adopted: Option<String>,
+    /// 直接執行這個程式，不開 `shell`（`feditor -e`）。這時 `adopted` 也有值：一樣不記進工作階段。
+    command: Option<terminal::ShellCommand>,
 }
 
 /// 管理員終端機的強調色（分頁、框線）：要醒目到不可能沒注意到，所以用橘紅，和一般的選取色分開。
@@ -391,7 +393,28 @@ impl TerminalPane {
             elevated: false,
             elevation: None,
             adopted: None,
+            command: None,
         }
+    }
+
+    /// 直接執行 `words`（`feditor -e` 後面的字）的終端機。
+    fn for_command(dir: Option<std::path::PathBuf>, number: usize, words: &[String]) -> Self {
+        let command = terminal::program_command(words, &|p| {
+            std::path::Path::new(p).is_file() || terminal::exists_in_path(p)
+        });
+        // 整個命令是一個字串時由 shell 執行，名稱取命令的第一個字，不是 `sh`
+        let program = if command.program == words[0] {
+            command.program.clone()
+        } else {
+            terminal::split_command(&words[0]).swap_remove(0)
+        };
+        let name = std::path::Path::new(&program)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned());
+        let mut pane = Self::new(dir, number, format!("\"{program}\""));
+        pane.adopted = Some(name.unwrap_or_default());
+        pane.command = Some(command);
+        pane
     }
 
     /// 接手一個已經在執行的程式 `program`（見 [`Terminal::adopt`]）。
@@ -502,6 +525,8 @@ impl TerminalPane {
             .term
             .as_ref()
             .and_then(Terminal::program_title)
+            // 我們直接執行的程式：名稱比它所在的資料夾有用
+            .or_else(|| self.command.as_ref().and(self.adopted.clone()))
             .or_else(|| self.cwd().map(|dir| folder_label(&dir)))
             .or_else(|| self.adopted.clone().filter(|name| !name.is_empty()));
         match detail {
@@ -1034,7 +1059,6 @@ impl App {
     }
 
     /// 顯示一個已經開好的終端機並把焦點給它（放在哪裡見 [`App::adopt_program`]）。
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     fn add_terminal_tab(&mut self, pane: TerminalPane) {
         let doc = Document::from_terminal(pane);
         let has_terminal = |id: &PaneId| {
@@ -1063,6 +1087,17 @@ impl App {
         }
         self.tabs.push(&mut self.doc, &mut self.editor, doc);
         self.tab_changed();
+    }
+
+    /// `feditor --open-terminal`、`feditor -e 程式`：開一個終端機分頁，放在哪裡和系統交過來的程式一樣。
+    pub(crate) fn run_from_command_line(&mut self, run: crate::cli::RunArgs) {
+        let number = self.free_terminal_number();
+        let pane = if run.command.is_empty() {
+            TerminalPane::new(run.cwd, number, self.settings.terminal_shell.clone())
+        } else {
+            TerminalPane::for_command(run.cwd, number, &run.command)
+        };
+        self.add_terminal_tab(pane);
     }
 
     /// 執行一個檔案（macOS：FEditor 是預設終端機時，在 Finder 雙按 `.command` 或執行檔）：開新終端機，
@@ -1769,21 +1804,24 @@ pub(crate) fn draw_body(
         if pane.elevated {
             step_elevated(pane, &ctx, size, (cw as u16, ch as u16), env);
         } else {
-            match Terminal::spawn_with_env(
-                &ctx,
-                size,
-                (cw as u16, ch as u16),
-                pane.dir.clone(),
-                &pane.shell,
-                env,
-            ) {
+            let (cell, dir) = ((cw as u16, ch as u16), pane.dir.clone());
+            let spawned = match pane.command.clone() {
+                Some(command) => Terminal::spawn_command(&ctx, size, cell, dir, command, env),
+                None => Terminal::spawn_with_env(&ctx, size, cell, dir, &pane.shell, env),
+            };
+            match spawned {
                 Ok(t) => {
                     if !pane.pending_input.is_empty() {
                         t.write(std::mem::take(&mut pane.pending_input));
                     }
                     pane.term = Some(t);
                 }
-                Err(e) => pane.error = Some(tf!("無法開啟 shell：{e}", e = e)),
+                Err(e) => {
+                    pane.error = Some(match &pane.command {
+                        Some(command) => tf!("無法執行 {}：{}", command.program, e),
+                        None => tf!("無法開啟 shell：{e}", e = e),
+                    })
+                }
             }
         }
     }
@@ -3986,6 +4024,30 @@ mod tests {
         assert!(active.title().ends_with("2 · cmd"), "{}", active.title());
         let live = Some((&app.doc, &app.editor));
         assert!(app.tabs.session_records(live).is_empty(), "重開時不能再執行一次");
+    }
+
+    #[test]
+    fn programs_from_the_command_line_run_in_one_pane_and_only_plain_shells_are_remembered() {
+        let mut app = App::new(None, crate::settings::Settings::default());
+        let run = |command: &[&str]| crate::cli::RunArgs {
+            cwd: Some(std::path::PathBuf::from("/somewhere")),
+            command: command.iter().map(|w| (*w).to_owned()).collect(),
+        };
+        app.run_from_command_line(run(&["/usr/bin/vim", "a b"]));
+        {
+            let vim = app.doc.terminal.as_ref().unwrap();
+            assert!(vim.title().ends_with(" · vim") && vim.skip_session());
+            assert_eq!(vim.command.as_ref().unwrap().args, ["a b"], "參數原樣交給程式");
+        }
+        app.run_from_command_line(run(&["definitely-missing --flag"]));
+        let line = app.doc.terminal.as_ref().unwrap();
+        assert!(line.title().ends_with(" · definitely-missing"), "{}", line.title());
+        app.run_from_command_line(run(&[]));
+        let shell = app.doc.terminal.as_ref().unwrap();
+        assert!(shell.command.is_none() && !shell.skip_session());
+        assert_eq!(shell.session_dir().as_deref(), Some(std::path::Path::new("/somewhere")));
+        assert_eq!(app.layout.root.leaves().len(), 2, "都加在同一個終端機窗格");
+        assert_eq!(app.pane_tab_count(app.layout.focus), 3);
     }
 
     #[test]

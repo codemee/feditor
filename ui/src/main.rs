@@ -1544,6 +1544,8 @@ struct App {
     cli_paths: Vec<PathBuf>,
     /// 在 Finder 雙按、等著問使用者要不要執行的檔案。
     pending_runs: std::collections::VecDeque<PathBuf>,
+    /// `feditor --open-terminal`、`feditor -e` 要開的終端機，下一個畫面開。
+    pending_terminals: Vec<cli::RunArgs>,
     /// 讓選到的檔案類別預設用 FEditor 開啟（測試時換成不碰系統的替身）。
     assoc_backend:
         fn(&std::collections::BTreeSet<String>, bool) -> Result<file_assoc::Outcome, String>,
@@ -1675,6 +1677,7 @@ impl App {
             #[cfg(target_os = "macos")]
             cli_paths: Vec::new(),
             pending_runs: Default::default(),
+            pending_terminals: Vec::new(),
             assoc_backend: file_assoc::apply,
             open_default_apps: file_assoc::open_default_apps_page,
             runtime: runtime_env::Resolver::default(),
@@ -7389,6 +7392,10 @@ impl App {
                             t(
                                 "從檔案總管、「執行」等地方啟動的主控台程式（.bat、cmd、python…）改在 FEditor 的終端機分頁裡執行，不再開黑色視窗。需要裝著 Windows Terminal；以系統管理員身分執行的程式仍用原本的視窗。取消勾選就還原",
                             )
+                        } else if cfg!(target_os = "linux") {
+                            t(
+                                "桌面要開終端機、或執行要在終端機裡跑的程式時，開在 FEditor 的終端機分頁。KDE 直接支援，其他桌面需要裝著 xdg-terminal-exec。取消勾選就還原",
+                            )
                         } else {
                             t(
                                 "在 Finder 雙按 .command、.tool 與 Unix 執行檔時，在 FEditor 的終端機執行（會先問要執行還是編輯）。需要用打包好的 FEditor.app。取消勾選就還原",
@@ -9006,6 +9013,11 @@ impl eframe::App for App {
                     sends.push(send);
                     continue;
                 }
+                if let Some(run) = req.run.take() {
+                    self.pending_terminals.push(run);
+                    any = true; // 使用者剛啟動了它：把視窗叫到前面
+                    continue;
+                }
                 if let Some(install) = req.install.take() {
                     self.pending_installs.push_back(install);
                     // 要使用者確認，所以把視窗叫到前面（`terminal` 系列才是不動視窗的）
@@ -9027,6 +9039,9 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
+        }
+        for run in std::mem::take(&mut self.pending_terminals) {
+            self.run_from_command_line(run);
         }
         // 配對：背景配對的結果；接收端有人配對成功、或命令列改了通訊錄，就重讀
         while let Ok(result) = self.lan_pair_rx.try_recv() {
@@ -14636,7 +14651,10 @@ fn main() -> eframe::Result {
         }
     }
     let own_args = std::env::args_os().skip(if for_handoff { usize::MAX } else { 1 });
-    let args = match cli::parse(own_args) {
+    let own_args = cli::implied_args(std::env::args_os().next().as_deref())
+        .into_iter()
+        .chain(own_args);
+    let mut args = match cli::parse(own_args) {
         Ok(a) => a,
         Err(e) => {
             // terminal 子命令的錯誤：不用把整份說明都印出來，指到 terminal 的說明就好
@@ -14831,6 +14849,13 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     macos_open::install();
 
+    if let Some(run) = &mut args.run
+        && let Err(e) = run.resolve_cwd()
+    {
+        cli_print(true, &format!("feditor: {e}\n"));
+        std::process::exit(1);
+    }
+
     // 用命令列的路徑啟動：已經有 FEditor 在執行就交給它開，這個行程直接結束（見 single_instance）
     let paths: Vec<PathBuf> = args.targets.iter().map(|t| t.path.clone()).collect();
     let goto: Vec<cli::Target> = args
@@ -14839,7 +14864,11 @@ fn main() -> eframe::Result {
         .filter(|t| t.line.is_some())
         .cloned()
         .collect();
-    let listener = match single_instance::claim(&args.targets, args.wait, args.new_window) {
+    let claim = match &args.run {
+        Some(run) => single_instance::claim_run(run, args.new_window),
+        None => single_instance::claim(&args.targets, args.wait, args.new_window),
+    };
+    let listener = match claim {
         single_instance::Claim::Forwarded(code) => {
             // `--wait` 時結束碼要傳給呼叫的程式（例如 git）：0 是成功，非 0 是帶著沒存的修改關掉了
             if code != 0 {
@@ -14911,6 +14940,7 @@ fn main() -> eframe::Result {
             }
             app.startup_paths = paths;
             app.startup_goto = goto;
+            app.pending_terminals.extend(args.run);
             app.project_rules_dir = project_rules::rules_dir();
             app.load_project_rules();
             // 只在真正啟動時檢查（測試也會建立 App，不能受這台機器上 skill 的狀態影響）

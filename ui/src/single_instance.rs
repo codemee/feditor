@@ -16,6 +16,7 @@
 //! 用戶端 → send<TAB><終端機名稱，可空>（feditor terminal send：之後接 text<TAB><文字>、key<TAB><按鍵>；文字裡的反斜線、換行、TAB 寫成 \\ \n \r \t）
 //! 用戶端 → to<TAB><目的地的終端機編號>、lookup（只問 to 那個終端機的名稱，回 OK<TAB><名稱>）、list（只問現在有哪些終端機，回 OK<TAB>每行「#編號<TAB>名稱<TAB>資料夾」，行與欄的分隔照上面的跳脫）、paste、delay<TAB><毫秒>、from<TAB><送出者的終端機編號>、new<TAB><名稱><TAB><shell><TAB><資料夾>（send 才有；new 是先開新終端機，三個欄位都可以空）
 //! 用戶端 → （空行，結束）
+//! 用戶端 → FEDITOR4 <使用者名稱>，之後 cwd<TAB><資料夾>、arg<TAB><程式或參數>（一個一行）、空行（feditor -e、--open-terminal）
 //! 伺服器 → OK（send 是處理完才回；開了新終端機時是 OK<TAB><它的名稱>；失敗回 ERR<TAB><原因>）
 //! 伺服器 → DONE<TAB><結束碼>（只有 wait 才有：那些檔案都關閉之後；結束碼見 `wait_files`。舊版只回 DONE，當作 0）
 //! ```
@@ -24,7 +25,7 @@
 //! 所以放掉主角身分，另外啟動一個 FEditor 當視窗，自己再轉交過去等。
 //! 第一行必須是這個固定的開頭加上同一個使用者名稱：別的程式亂送的資料開頭對不上就直接丟掉。
 
-use crate::cli::{NewTerminal, SendArgs, SendItem, Target};
+use crate::cli::{NewTerminal, RunArgs, SendArgs, SendItem, Target};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -117,6 +118,11 @@ const MAGIC: &str = "FEDITOR2";
 /// `terminal` 系列用另一個開頭：不認得它的舊版會把它當成陌生資料直接丟掉（用戶端就知道對方太舊），
 /// 不會像開檔請求那樣不管內容就回 OK。
 const MAGIC_SEND: &str = "FEDITOR3";
+/// 開終端機執行程式（`feditor -e`）再用另一個開頭：舊版會丟掉，用戶端就自己開視窗，不會變成只開了一個 shell。
+/// 這種要求只有本機 socket 認得；區網連線（`lan.rs`）用 [`parse_body`]，解析不出它。
+const MAGIC_RUN: &str = "FEDITOR4";
+/// `feditor -e` 的要求最多這麼長（位元組）：比作業系統的命令列上限大，正常的都放得下。
+const MAX_RUN_BYTES: u64 = 8 * 1024 * 1024;
 
 /// 轉交來的一批要開的檔案，或一個 `terminal` 子命令的要求（送內容、開新終端機、查名稱、列清單）。
 pub struct Request {
@@ -126,6 +132,8 @@ pub struct Request {
     pub send: Option<SendRequest>,
     /// `feditor install …` 的請求（要使用者在視窗裡確認）。
     pub install: Option<InstallRequest>,
+    /// `feditor --open-terminal`、`feditor -e` 的請求：收到就回覆，不等畫面處理。
+    pub run: Option<RunArgs>,
 }
 
 /// `feditor install 種類 檔案`：要安裝的內容。處理完（使用者按了安裝或取消、或檢查沒過）把結果丟進 `reply`。
@@ -463,6 +471,71 @@ fn claim_with(
     Claim::Standalone
 }
 
+/// `feditor --open-terminal`、`feditor -e`：已經有 FEditor 在執行就交給它開分頁，沒有就由這個行程開視窗。
+pub fn claim_run(run: &RunArgs, new_window: bool) -> Claim {
+    claim_run_at(&instance(), run, new_window)
+}
+
+fn claim_run_at(name: &str, run: &RunArgs, new_window: bool) -> Claim {
+    for attempt in 0..10 {
+        if let Some(primary) = become_primary(name) {
+            return Claim::Primary(primary);
+        }
+        if new_window {
+            break;
+        }
+        if forward_run(&endpoint(name).0, run) {
+            return Claim::Forwarded(0);
+        }
+        // 對方可能剛搶到鎖、還沒開始接收
+        if attempt < 9 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Claim::Standalone
+}
+
+/// 把 `run` 交給 `sock` 上的 FEditor；對方確認收到才是 `true`。
+fn forward_run(sock: &Path, run: &RunArgs) -> bool {
+    let Ok(mut stream) = Stream::connect(sock) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    allow_foreground();
+    let mut message = format!("{MAGIC_RUN} {}\n", user_name());
+    if let Some(cwd) = run.cwd.as_ref().and_then(|d| d.to_str()) {
+        message.push_str(&format!("cwd\t{}\n", escape(cwd)));
+    }
+    for word in &run.command {
+        message.push_str(&format!("arg\t{}\n", escape(word)));
+    }
+    message.push('\n');
+    let mut reply = String::new();
+    stream.write_all(message.as_bytes()).is_ok()
+        && BufReader::new(stream).read_line(&mut reply).is_ok()
+        && reply.trim() == "OK"
+}
+
+/// 讀 [`forward_run`] 第一行之後的內容，直到空行；格式不對、太長、沒有結尾空行都是 `None`。
+fn parse_run(reader: &mut impl BufRead) -> Option<RunArgs> {
+    let mut run = RunArgs::default();
+    let mut reader = std::io::Read::take(reader, MAX_RUN_BYTES);
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        let line = line.strip_suffix('\n')?;
+        if line.is_empty() {
+            return Some(run);
+        }
+        match line.split_once('\t')? {
+            ("cwd", dir) => run.cwd = Some(PathBuf::from(unescape(dir))),
+            ("arg", word) => run.command.push(unescape(word)),
+            _ => return None,
+        }
+    }
+}
+
 /// 啟動一個當視窗用的 FEditor，等它開始接收之後把檔案轉交過去並等到關閉。視窗要等一陣子才會開好，所以重試比較久。
 /// 啟動不了或一直連不上就 `Standalone`：這個行程自己當視窗（等不到檔案關閉，但至少能編輯）。
 fn host_then_wait(sock: &Path, targets: &[Target], name: &str, spawn: &dyn Fn(&str) -> bool) -> Claim {
@@ -606,6 +679,20 @@ pub fn serve(
                     return;
                 };
                 let (targets, wait, mut stream) = (parsed.targets, parsed.wait, parsed.stream);
+                if let Some(run) = parsed.run {
+                    let request = Request {
+                        targets: Vec::new(),
+                        done: None,
+                        send: None,
+                        install: None,
+                        run: Some(run),
+                    };
+                    if tx.send(request).is_ok() {
+                        let _ = stream.write_all(b"OK\n");
+                        notify();
+                    }
+                    return;
+                }
                 if let Some(args) = parsed.install {
                     // install：要使用者在視窗裡確認，等很久；對方在等的時候不會有別的輸出
                     let (reply_tx, reply_rx) = mpsc::channel();
@@ -622,6 +709,7 @@ pub fn serve(
                             reply: reply_tx,
                             expired: expired.clone(),
                         }),
+                        run: None,
                     };
                     if tx.send(request).is_err() {
                         return;
@@ -663,6 +751,7 @@ pub fn serve(
                         done,
                         send: None,
                         install: None,
+                        run: None,
                     })
                     .is_err()
                 {
@@ -695,6 +784,7 @@ pub(crate) fn dispatch_send(
         targets: Vec::new(),
         done: None,
         install: None,
+        run: None,
         send: Some(SendRequest {
             terminal: args.terminal,
             terminal_id: args.terminal_id,
@@ -739,6 +829,8 @@ struct Parsed {
     install: Option<InstallArgs>,
     /// `send` 請求的內容。
     send: Option<SendArgs>,
+    /// `feditor -e`、`--open-terminal` 請求的內容。
+    run: Option<RunArgs>,
     stream: Stream,
 }
 
@@ -752,7 +844,18 @@ fn read_request(stream: Stream) -> Option<Parsed> {
     std::io::Read::take(&mut reader, 4096)
         .read_line(&mut first)
         .ok()?;
-    let first = first.trim_end();
+    // 只去掉換行：沒有使用者名稱的環境（容器）裡，這一行本來就以空白結尾
+    let first = first.trim_end_matches(['\r', '\n']);
+    if first == format!("{MAGIC_RUN} {}", user_name()) {
+        return Some(Parsed {
+            targets: Vec::new(),
+            wait: false,
+            install: None,
+            send: None,
+            run: Some(parse_run(&mut reader)?),
+            stream,
+        });
+    }
     if first != format!("{MAGIC} {}", user_name())
         && first != format!("{MAGIC_SEND} {}", user_name())
     {
@@ -769,6 +872,7 @@ fn read_request(stream: Stream) -> Option<Parsed> {
         wait,
         install,
         send,
+        run: None,
         stream,
     })
 }
@@ -985,6 +1089,34 @@ mod tests {
     fn sock(name: &str) -> PathBuf {
         endpoint(name).0
     }
+    #[test]
+    fn a_program_to_run_goes_to_the_running_window_word_for_word() {
+        let name = free_name();
+        let run = RunArgs {
+            cwd: Some(PathBuf::from("/a\tb")),
+            command: ["sh", "-c", "echo 'a\\n'\n\techo 中文", "", &"長".repeat(50_000)]
+                .map(str::to_owned)
+                .to_vec(),
+        };
+        let Claim::Primary(primary) = claim_run_at(name, &run, false) else {
+            panic!("沒有別的視窗：自己開")
+        };
+        let rx = serve(primary, || {});
+        assert!(matches!(claim_run_at(name, &run, false), Claim::Forwarded(0)));
+        let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(got.run, Some(run.clone()));
+        assert!(matches!(claim_run_at(name, &run, true), Claim::Standalone), "-n 不轉交");
+        assert!(rx.try_recv().is_err());
+        // 區網連線用的解析器認不出這種要求
+        let raw = "cwd\t/x\narg\tsh\n\n";
+        assert_eq!(parse_run(&mut raw.as_bytes()).unwrap().command, ["sh"]);
+        let body = parse_body(&mut raw.as_bytes()).unwrap();
+        assert!(body.send.is_none() && body.install.is_none() && body.targets.is_empty());
+        for bad in ["arg\tsh\n", "arg\tsh", "what\tsh\n\n", "sh\n\n"] {
+            assert!(parse_run(&mut bad.as_bytes()).is_none(), "{bad:?}");
+        }
+    }
+
     #[test]
     fn the_first_instance_is_primary_and_later_ones_forward_their_paths() {
         let name = free_name();

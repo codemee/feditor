@@ -42,6 +42,7 @@ sequenceDiagram
 | 第一個參數 | 做什麼 | 要等回覆 | 內容 |
 |---|---|---|---|
 | 檔案路徑、`-n`、`-w`… | 開檔；已有 FEditor 就轉交 | 只有 `-w` | `open` 行 |
+| `-e 程式…`、`--open-terminal`（可以在 `-n`、`--cwd` 之後） | 開終端機分頁；已有 FEditor 就轉交，沒有就啟動 | 只等對方收到 | `cwd`＋`arg` |
 | `terminal send` | 把文字、按鍵送進終端機 | 是 | `send` 加內容 |
 | `terminal new` | 開新終端機，可順便送內容 | 是，回名稱 | `send`＋`new` |
 | `terminal name 編號` | 用編號反查名稱 | 是，回名稱 | `send`＋`lookup`＋`to` |
@@ -67,7 +68,7 @@ macOS 的 Finder 是用 Apple Event 送路徑，程式直接呼叫 `parse_target
 
 ## 3. 協定
 
-一行一筆文字，空行結束。第一行必須是 `FEDITOR2 <使用者名稱>`（開檔）或 `FEDITOR3 <使用者名稱>`（`send` 系列）；對不上就直接丟掉，網頁或別的使用者的 FEditor 亂送的資料不會被當成要求。
+一行一筆文字，空行結束。第一行必須是 `FEDITOR2 <使用者名稱>`（開檔）、`FEDITOR3 <使用者名稱>`（`send` 系列）或 `FEDITOR4 <使用者名稱>`（`-e`、`--open-terminal`）；對不上就直接丟掉，網頁或別的使用者的 FEditor 亂送的資料不會被當成要求。
 
 | 用戶端送的行 | 意思 |
 |---|---|
@@ -84,6 +85,8 @@ macOS 的 Finder 是用 Apple Event 送路徑，程式直接呼叫 `parse_target
 | `list` | 只問現在有哪些終端機，不送內容 |
 | `install⇥種類⇥名稱` | 開始一個 install 要求：種類是 `macro`、`preview`、`syntax`、`theme`、`project`，名稱是檔名的主檔名（副檔名由種類決定） |
 | `body⇥內容` | install 的檔案內容，依序串起來（`\\ \n \r \t` 跳脫；每 4000 字元拆一行） |
+
+`FEDITOR4` 只有兩種行：`cwd⇥資料夾`、`arg⇥程式或參數`（一個一行，跳脫同上）。它能執行任何程式，所以只有本機 socket 認得，區網連線解析不出來；用新的開頭，是為了讓舊版整個丟掉，而不是只開一個 shell。
 
 | 伺服器回的行 | 意思 |
 |---|---|

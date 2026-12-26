@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增
+- **Linux 也可以設為系統的預設終端機**：設定面板「終端機」的「系統終端機」。桌面要開終端機、或執行要在終端機裡跑的程式時，開在 FEditor 的分頁裡。KDE 直接支援，其他桌面需要裝著 `xdg-terminal-exec`。各桌面的差異見[系統的預設終端機](docs/default-terminal.md#3-linux)。
+- **`feditor -e 程式 參數…`** 開一個終端機分頁直接執行程式，`feditor --open-terminal` 開一個 shell，`--cwd` 指定資料夾（三個平台都能用）。已經有 FEditor 就開在那個視窗，沒有就啟動。
+
+### 修正
+- 沒有 `USER` 環境變數的環境（例如容器）裡，`feditor` 指令可以找到執行中的 FEditor 了。
+
 ## [0.38.0] - 2026-12-26
 
 ### 新增

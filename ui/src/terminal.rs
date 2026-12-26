@@ -588,6 +588,27 @@ pub fn resolve_shell(
     }
 }
 
+/// `feditor -e` 後面的字（至少一個）→ 要執行的程式。整個命令寫成一個字串（`-e "vim a.txt"`，有些程式這樣呼叫
+/// 終端機）時和 xterm 一樣：找不到叫這個名字的程式，就交給 shell 解析。`exists` 是有沒有這個程式。
+pub fn program_command(words: &[String], exists: &dyn Fn(&str) -> bool) -> ShellCommand {
+    if let [line] = words
+        && line.trim().contains(char::is_whitespace)
+        && !exists(line)
+    {
+        if cfg!(windows) {
+            return resolve_shell(line, &|_| None, &|_| false);
+        }
+        return ShellCommand {
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), line.clone()],
+        };
+    }
+    ShellCommand {
+        program: words.first().cloned().unwrap_or_default(),
+        args: words.iter().skip(1).cloned().collect(),
+    }
+}
+
 /// 偵測到的一個 shell：顯示名稱，與「指令」（程式加參數，格式同設定裡的 `terminal_shell`）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellOption {
@@ -859,7 +880,15 @@ pub fn prepare_shell(
     custom_shell: &str,
     extra_env: HashMap<String, String>,
 ) -> (ShellCommand, HashMap<String, String>) {
-    let mut shell = resolve_shell(custom_shell, &|k| std::env::var(k).ok(), &exists_in_path);
+    let shell = resolve_shell(custom_shell, &|k| std::env::var(k).ok(), &exists_in_path);
+    prepare_command(shell, extra_env)
+}
+
+/// 同 [`prepare_shell`]，要執行的程式已經決定好了。
+fn prepare_command(
+    mut shell: ShellCommand,
+    extra_env: HashMap<String, String>,
+) -> (ShellCommand, HashMap<String, String>) {
     if ShellKind::of(&shell.program) == ShellKind::PowerShell {
         let extra = powershell_cwd_args(&shell.args);
         shell.args.extend(extra);
@@ -927,15 +956,41 @@ impl Terminal {
         custom_shell: &str,
         extra_env: HashMap<String, String>,
     ) -> std::io::Result<Self> {
-        crate::conpty::ensure_installed(); // Windows：第一次開終端機時才解開隨附的新版 ConPTY
         let (shell, env) = prepare_shell(custom_shell, extra_env);
+        Self::spawn_prepared(ctx, size, cell, dir, shell, env, false)
+    }
+
+    /// 開一個終端機直接執行 `command`（見 [`program_command`]），參數原樣交給它。
+    pub fn spawn_command(
+        ctx: &egui::Context,
+        size: GridSize,
+        cell: (u16, u16),
+        dir: Option<PathBuf>,
+        command: ShellCommand,
+        extra_env: HashMap<String, String>,
+    ) -> std::io::Result<Self> {
+        let (command, env) = prepare_command(command, extra_env);
+        Self::spawn_prepared(ctx, size, cell, dir, command, env, true)
+    }
+
+    /// `escape_args`：Windows 上把每個參數各自加引號（設定裡的 shell 是使用者自己寫好的一行，不能再加）。
+    fn spawn_prepared(
+        ctx: &egui::Context,
+        size: GridSize,
+        cell: (u16, u16),
+        dir: Option<PathBuf>,
+        shell: ShellCommand,
+        env: HashMap<String, String>,
+        #[cfg_attr(not(windows), allow(unused_variables))] escape_args: bool,
+    ) -> std::io::Result<Self> {
+        crate::conpty::ensure_installed(); // Windows：第一次開終端機時才解開隨附的新版 ConPTY
         let options = tty::Options {
             shell: Some(tty::Shell::new(shell.program, shell.args)),
             working_directory: dir.filter(|d| d.is_dir()),
             drain_on_exit: true,
             env,
             #[cfg(target_os = "windows")]
-            escape_args: false,
+            escape_args,
         };
         let window = window_size(size, cell);
         tty::setup_env();
@@ -2321,6 +2376,25 @@ mod tests {
     }
 
     #[test]
+    fn a_program_given_as_one_string_goes_through_the_shell_unless_it_is_a_real_program() {
+        let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let command = |w: &[&str]| program_command(&words(w), &|p| p == "/opt/my app");
+        let is = |program: &str, args: &[&str]| ShellCommand {
+            program: program.to_owned(),
+            args: words(args),
+        };
+        assert_eq!(command(&["vim", "a b", ""]), is("vim", &["a b", ""]));
+        assert_eq!(command(&["htop"]), is("htop", &[]));
+        assert_eq!(command(&["/opt/my app"]), is("/opt/my app", &[]));
+        let whole = command(&["vim \"a b\""]);
+        if cfg!(windows) {
+            assert_eq!(whole, is("vim", &["a b"]));
+        } else {
+            assert_eq!(whole, is("/bin/sh", &["-c", "vim \"a b\""]));
+        }
+    }
+
+    #[test]
     fn default_shell_prefers_the_users_shell_on_unix_and_powershell_on_windows() {
         let env = |k: &str| {
             (k == "SHELL")
@@ -2651,6 +2725,42 @@ mod tests {
     fn a_real_unix_shell_reports_its_folder_after_cd() {
         let target = std::env::current_dir().unwrap();
         assert_shell_reports_cwd_after("sh", &format!("cd '{}'", target.display()), &target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_real_program_gets_its_arguments_untouched_and_starts_in_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let size = GridSize {
+            cols: 80,
+            lines: 24,
+        };
+        let words = ["sh", "-c", "pwd >out; printf '%s|' \"$@\" >>out", "x", "a  \"b\"", "", "$HOME"]
+            .map(str::to_owned);
+        let command = program_command(&words, &|_| true);
+        let start = |command| {
+            Terminal::spawn_command(
+                &ctx,
+                size,
+                (8, 16),
+                Some(dir.path().to_owned()),
+                command,
+                HashMap::new(),
+            )
+        };
+        let t = start(command).expect("開不了程式");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !t.exited() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(t.exited(), "程式結束後要能偵測到，分頁才會關掉");
+        let out = std::fs::read_to_string(dir.path().join("out")).unwrap();
+        let (cwd, args) = out.split_once('\n').unwrap();
+        assert_eq!(std::path::Path::new(cwd), dir.path().canonicalize().unwrap());
+        assert_eq!(args, "a  \"b\"||$HOME|");
+        let missing = program_command(&["/no/such/program".to_owned()], &|_| false);
+        assert!(start(missing).is_err(), "找不到程式要說出來");
     }
 
     #[test]

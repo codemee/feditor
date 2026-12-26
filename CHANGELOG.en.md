@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Added
+- **FEditor can be the system's default terminal on Linux too**: "System terminal" on the settings panel's Terminal page. When the desktop opens a terminal, or runs a program that needs one, it opens in an FEditor tab. Works directly on KDE; other desktops need `xdg-terminal-exec` to be installed. See [The system's default terminal](docs/default-terminal.en.md#3-linux) for how desktops differ.
+- **`feditor -e PROGRAM ARGS…`** opens a terminal tab that runs a program directly, `feditor --open-terminal` opens a shell, and `--cwd` chooses the folder (on all three platforms). They use the FEditor window that is already open, or start FEditor.
+
+### Fixed
+- The `feditor` command now finds the running FEditor in environments without a `USER` variable, such as containers.
+
 ## [0.38.0] - 2026-12-26
 
 ### Added
