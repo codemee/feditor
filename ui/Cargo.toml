@@ -22,6 +22,8 @@ feditor-script-js = { version = "0.37.0", path = "../script-js" }
 fontique = "0.13"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 notify = "8"
+# SVG 預覽的文字（svg_text.rs）；Linux 的系統主題按鈕圖示（system_buttons.rs）也用。版本要和 egui_extras 用的一致
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 rfd = "0.17.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
@@ -50,9 +52,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "NSControl", "NSButton", "NSWindow", "NSToolbar", "NSToolbarItem"] }
 
 [target."cfg(target_os = \"linux\")".dependencies]
-# 視窗陰影（window_shadow.rs）與系統主題的視窗按鈕圖示（system_buttons.rs）
+# 視窗陰影（window_shadow.rs）
 libc = "0.2"
-resvg = { version = "0.50", default-features = false }
 wayland-client = { version = "0.31", features = ["system"] }
 
 [target."cfg(windows)".build-dependencies]

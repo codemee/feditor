@@ -1,0 +1,16 @@
+# TOML 預覽測試
+title = "設定檔 settings"
+released = 2026-12-26
+
+["編輯器"]
+font_size = 14
+"配色" = "深色 dark"
+rulers = [80, 100]
+
+[[plugins]]
+name = "表格 table"
+enabled = true
+
+[[plugins]]
+name = "樹狀 tree"
+enabled = false

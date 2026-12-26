@@ -1127,6 +1127,47 @@ mod tests {
         assert_eq!(show("---\ntitle: x\n"), [code("---\ntitle: x\n")]);
     }
 
+    /// `examples/files/preview/` 每種可預覽的類型都要有測試檔，而且都能預覽、有中文也有英文。
+    #[test]
+    fn there_is_a_sample_file_for_every_previewable_type() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let (plugins, _) = load_plugins(Some(&examples.join("previews")));
+        let mut previewed = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(examples.join("files/preview")).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let renderer = resolve(Some(&path), &plugins)
+                .unwrap_or_else(|| panic!("{} 沒有預覽", path.display()));
+            let rendered = render(&renderer, &text, Some(&path));
+            assert!(
+                !matches!(rendered, Rendered::Error(_)),
+                "{}：{rendered:?}",
+                path.display()
+            );
+            assert!(text.contains(|c| ('一'..='龥').contains(&c)), "{}", path.display());
+            assert!(text.contains(|c: char| c.is_ascii_alphabetic()), "{}", path.display());
+            previewed.insert(renderer.label());
+        }
+        let builtin = [
+            Kind::Markdown,
+            Kind::Csv,
+            Kind::Tsv,
+            Kind::Json,
+            Kind::Toml,
+            Kind::Yaml,
+            Kind::Svg,
+            Kind::Mermaid,
+            Kind::Dot,
+        ];
+        let expected = builtin
+            .iter()
+            .map(|kind| kind.label().to_owned())
+            .chain(plugins.iter().map(|plugin| plugin.name.clone()));
+        for name in expected {
+            assert!(previewed.contains(&name), "「{name}」沒有測試檔");
+        }
+    }
+
     #[test]
     fn the_shipped_example_plugins_load_and_work() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/previews");

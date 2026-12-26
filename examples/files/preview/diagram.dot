@@ -1,0 +1,8 @@
+digraph {
+    rankdir=LR;
+    open [label="開啟檔案\nOpen", shape=box];
+    render [label="畫圖 Render", shape=box, style=filled, fillcolor=lightblue];
+    show [label="顯示 Show"];
+    open -> render [label="解析 parse"];
+    render -> show [label="完成 done"];
+}
