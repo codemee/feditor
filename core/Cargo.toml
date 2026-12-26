@@ -14,7 +14,7 @@ unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
 
 [dev-dependencies]
-egui-kit-markdown = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.3" }
-egui-kit-scheme = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.3" }
-egui-kit-syntax = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.3" }
+egui-kit-markdown = { git = "https://github.com/codemee/egui-kit.git", rev = "912d536de5571d4b68a4350b2d11ecae0d2e9fe2" }
+egui-kit-scheme = { git = "https://github.com/codemee/egui-kit.git", rev = "912d536de5571d4b68a4350b2d11ecae0d2e9fe2" }
+egui-kit-syntax = { git = "https://github.com/codemee/egui-kit.git", rev = "912d536de5571d4b68a4350b2d11ecae0d2e9fe2" }
 tempfile = "3.27.0"

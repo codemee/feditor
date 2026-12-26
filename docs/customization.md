@@ -51,12 +51,12 @@
 
 ## 自訂語法
 
-- **自訂語言**：在設定資料夾下的 `syntax` 資料夾（Windows `%APPDATA%\feditor\syntax\`）放 `*.conf`，一個檔案一種語言；用 `feditor install syntax 檔案` 安裝的**立刻生效**（開著的檔案也會套用），自己手動放進資料夾的要**重新啟動 FEditor** 才會載入；自訂語言優先於內建語言（可以用來改掉內建的關鍵字）。壞掉的檔案會略過，並在輸出面板顯示原因。範例見 `examples/syntax/php.conf`。內容是 `key = value`，`#` 開頭的整行是註解：
+- **自訂語言**：在設定資料夾下的 `syntax` 資料夾（Windows `%APPDATA%\feditor\syntax\`）放 `*.conf`，一個檔案一種語言；用 `feditor install syntax 檔案` 安裝的**立刻生效**（開著的檔案也會套用），自己手動放進資料夾的要**重新啟動 FEditor** 才會載入；自訂語言優先於內建語言（可以用來改掉內建的關鍵字）。壞掉的檔案會略過，並在輸出面板顯示原因。範例見 `examples/syntax/php.conf`。內建語言用的是同一種格式，[每一種都有檔案](https://github.com/codemee/egui-kit/tree/main/crates/syntax/languages)，複製一份來改就能取代內建的。內容是 `key = value`，`#` 開頭的整行是註解：
 
   | 設定 | 說明 |
   |---|---|
   | `name` | 語言名稱（必填） |
-  | `extensions` | 副檔名，逗號或空白分隔；也可以寫完整檔名，例如 `makefile`（必填） |
+  | `extensions` | 副檔名，逗號或空白分隔；也可以寫完整檔名，例如 `makefile`，或用 `*` 結尾比對檔名開頭，例如 `.env.*`（必填） |
   | `line_comment` | 行註解符號，可以多個，例如 `//, #` |
   | `block_comment` | 區塊註解的開頭與結尾，例如 `/*, */` |
   | `quotes` | 字串的引號字元，例如 `", '`（沒寫就是 `"` 與 `'`） |
@@ -64,9 +64,11 @@
   | `capital_types` | `true` 時，大寫開頭的識別字標成型別 |
   | `case_insensitive` | `true` 時，關鍵字不分大小寫（SQL） |
   | `triple_quotes`／`backtick_strings` | 三引號字串（Python）、反引號字串（JavaScript），可跨行 |
+  | `char_literals` | `true` 時，單引號只用在 `'a'`、`'\n'` 這種單一字元，其他的單引號不當成字串（Rust 的生命週期 `'a`） |
   | `interpolation` | 字串內嵌運算式的開頭與結尾，例如 `${, }`（JavaScript）、`#{, }`（Ruby）、`{, }`（Python f-string） |
   | `interpolation_in` | 哪些字串裡有內嵌運算式，逗號分隔：`backtick`（反引號字串）、`double`（雙引號字串）、`fstring`（帶 `f` 或 `$` 前綴的字串，`{{` 視為跳脫）。沒寫就是 `backtick, double` |
   | `indent` | 縮排規則（Enter 自動縮排與排列格式用）：`none`（預設，只沿用上一行的縮排）、`brace`（依 `{ ( [` 與 `} ) ]`）、`python`（行尾 `:` 也開啟一層） |
   | `wrap` | 排列格式時，括號內太長要斷行，下一行怎麼排：`align`（預設，對齊開括號後的第一個參數）、`hang`（開括號後換行，每個參數一行並縮排一層） |
   | `trailing_comma` | `true` 時，`hang` 斷行的最後一個參數後面也加逗號（預設 `false`） |
-  | `mode` | `code`（預設）、`markup`（HTML/XML）、`markdown`、`config`（ini／toml 的 `[區段]` 與「鍵 =」） |
+  | `mode` | `code`（預設）、`markup`（HTML/XML）、`markdown`、`css`（CSS、SCSS、Less）、`config`（ini／toml 的 `[區段]` 與「鍵 =」） |
+  | `embeds` | `mode = markup` 時用：`true` 會把 `<style>`、`<script>` 裡的內容依 CSS、JavaScript、JSON 上色（預設 `false`） |

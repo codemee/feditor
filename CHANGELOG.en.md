@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Improved
+- **Syntax coloring for the built-in languages now uses the same `.conf` format as custom languages**, with [one file per language](https://github.com/codemee/egui-kit/tree/main/crates/syntax/languages) that you can copy and turn into your own version. The coloring itself is unchanged.
+- Custom language files gain `mode = css`, `char_literals` (Rust single quotes) and `embeds` (CSS and JavaScript inside HTML), and `extensions` can match the start of a file name (`.env.*`). See [Customization](docs/customization.en.md#custom-syntax).
+
 ## [0.36.0] - 2026-12-26
 
 ### Improved

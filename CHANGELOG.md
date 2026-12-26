@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 改進
+- **內建語言的語法上色改用和自訂語言相同的 `.conf` 格式**，[每種語言一個檔案](https://github.com/codemee/egui-kit/tree/main/crates/syntax/languages)，可以複製一份改成自己的版本。上色結果不變。
+- 自訂語言檔多了 `mode = css`、`char_literals`（Rust 的單引號）、`embeds`（HTML 內嵌的 CSS、JavaScript），`extensions` 可以寫檔名開頭（`.env.*`）。說明見[自訂與設定檔](docs/customization.md#自訂語法)。
+
 ## [0.36.0] - 2026-12-26
 
 ### 改進

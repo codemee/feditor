@@ -51,12 +51,12 @@ The **interface language** is a three-state button in the settings panel: "Follo
 
 ## Custom syntax
 
-- **Custom languages**: put `*.conf` files in the `syntax` folder under the config directory (Windows `%APPDATA%\feditor\syntax\`), one language per file; a file installed with `feditor install syntax FILE` takes effect **immediately** (files that are already open pick it up), while a file you copy into the folder by hand needs a **restart of FEditor** to be loaded; they take priority over the built-in languages (so you can override a built-in keyword list). Broken files are skipped and the reason is shown in the output panel. See `examples/syntax/php.conf`. The format is `key = value`; whole lines starting with `#` are comments:
+- **Custom languages**: put `*.conf` files in the `syntax` folder under the config directory (Windows `%APPDATA%\feditor\syntax\`), one language per file; a file installed with `feditor install syntax FILE` takes effect **immediately** (files that are already open pick it up), while a file you copy into the folder by hand needs a **restart of FEditor** to be loaded; they take priority over the built-in languages (so you can override a built-in keyword list). Broken files are skipped and the reason is shown in the output panel. See `examples/syntax/php.conf`. The built-in languages use the same format and [each has its own file](https://github.com/codemee/egui-kit/tree/main/crates/syntax/languages); copy one and edit it to replace the built-in version. The format is `key = value`; whole lines starting with `#` are comments:
 
   | Key | Meaning |
   |---|---|
   | `name` | Language name (required) |
-  | `extensions` | File extensions separated by commas or spaces; a full file name such as `makefile` also works (required) |
+  | `extensions` | File extensions separated by commas or spaces; a full file name such as `makefile` also works, and a trailing `*` matches the start of the file name, e.g. `.env.*` (required) |
   | `line_comment` | Line comment markers, possibly several, e.g. `//, #` |
   | `block_comment` | Start and end of a block comment, e.g. `/*, */` |
   | `quotes` | String quote characters, e.g. `", '` (default: `"` and `'`) |
@@ -64,9 +64,11 @@ The **interface language** is a three-state button in the settings panel: "Follo
   | `capital_types` | `true` colors identifiers starting with a capital letter as types |
   | `case_insensitive` | `true` makes keywords case-insensitive (SQL) |
   | `triple_quotes` / `backtick_strings` | Triple-quoted strings (Python) and backtick strings (JavaScript); they can span lines |
+  | `char_literals` | `true` uses single quotes only for single characters such as `'a'` and `'\n'`; other single quotes do not start a string (Rust lifetimes such as `'a`) |
   | `interpolation` | Start and end of an embedded expression in a string, e.g. `${, }` (JavaScript), `#{, }` (Ruby), `{, }` (Python f-string) |
   | `interpolation_in` | Which strings contain embedded expressions, comma-separated: `backtick` (backtick strings), `double` (double-quoted strings), `fstring` (strings with an `f` or `$` prefix; `{{` is an escape). Default: `backtick, double` |
   | `indent` | Indentation rule (used by auto indent on Enter and by Reformat): `none` (default; just copy the previous line's indent), `brace` (by `{ ( [` and `} ) ]`), `python` (a trailing `:` also opens a level) |
   | `wrap` | How the next line lines up when Reformat breaks a long bracket group: `align` (default; line up with the first argument after the opening bracket) or `hang` (break after the opening bracket, one argument per line indented one level) |
   | `trailing_comma` | `true` adds a comma after the last argument when `hang` breaks a group (default `false`) |
-  | `mode` | `code` (default), `markup` (HTML/XML), `markdown`, `config` (`[section]` and `key =` in ini/toml) |
+  | `mode` | `code` (default), `markup` (HTML/XML), `markdown`, `css` (CSS, SCSS, Less), `config` (`[section]` and `key =` in ini/toml) |
+  | `embeds` | For `mode = markup`: `true` colors the contents of `<style>` and `<script>` as CSS, JavaScript or JSON (default `false`) |

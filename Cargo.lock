@@ -1096,8 +1096,8 @@ dependencies = [
 
 [[package]]
 name = "egui-kit-markdown"
-version = "0.2.3"
-source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.3#0645230867f5a033c2d33242b601f5b13fda3238"
+version = "0.2.4"
+source = "git+https://github.com/codemee/egui-kit.git?rev=912d536de5571d4b68a4350b2d11ecae0d2e9fe2#912d536de5571d4b68a4350b2d11ecae0d2e9fe2"
 dependencies = [
  "egui",
  "egui-kit-scheme",
@@ -1119,8 +1119,8 @@ dependencies = [
 
 [[package]]
 name = "egui-kit-scheme"
-version = "0.2.3"
-source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.3#0645230867f5a033c2d33242b601f5b13fda3238"
+version = "0.2.4"
+source = "git+https://github.com/codemee/egui-kit.git?rev=912d536de5571d4b68a4350b2d11ecae0d2e9fe2#912d536de5571d4b68a4350b2d11ecae0d2e9fe2"
 dependencies = [
  "egui",
  "egui-kit-tr",
@@ -1128,16 +1128,16 @@ dependencies = [
 
 [[package]]
 name = "egui-kit-syntax"
-version = "0.2.3"
-source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.3#0645230867f5a033c2d33242b601f5b13fda3238"
+version = "0.2.4"
+source = "git+https://github.com/codemee/egui-kit.git?rev=912d536de5571d4b68a4350b2d11ecae0d2e9fe2#912d536de5571d4b68a4350b2d11ecae0d2e9fe2"
 dependencies = [
  "egui-kit-tr",
 ]
 
 [[package]]
 name = "egui-kit-tr"
-version = "0.2.3"
-source = "git+https://github.com/codemee/egui-kit.git?tag=v0.2.3#0645230867f5a033c2d33242b601f5b13fda3238"
+version = "0.2.4"
+source = "git+https://github.com/codemee/egui-kit.git?rev=912d536de5571d4b68a4350b2d11ecae0d2e9fe2#912d536de5571d4b68a4350b2d11ecae0d2e9fe2"
 
 [[package]]
 name = "egui-wgpu"
