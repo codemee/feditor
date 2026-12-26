@@ -20,6 +20,7 @@
 - **Linux: saving a preview image as SVG or PNG** no longer counts as not responding while the file dialog is open.
 - **Linux, macOS: Chinese text in Mermaid and DOT diagrams no longer turns into boxes.** Diagrams could only fall back to Windows' Microsoft JhengHei for Chinese; they now look for a Traditional Chinese font on the system (such as Noto Sans CJK TC or PingFang). Windows uses the same lookup instead of a fixed font file path, and still prefers Microsoft JhengHei.
 - **The SVG preview now shows text.** Text (`<text>`) in SVGs was missing on every platform, English included. SVGs returned by preview plugins and SVG images in Markdown are fixed as well. If the requested font is not installed, a similar one is used, and Chinese uses the system's Traditional Chinese font.
+- **Markdown preview: images below the first screen no longer disappear.** Images without a width or height are now shown at their own size and only shrink when too wide or tall; small images are no longer enlarged to fill the pane.
 
 ## [0.37.0] - 2026-12-26
 

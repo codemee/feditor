@@ -8,7 +8,7 @@
 
 | 檔案 | 應該看到 |
 |---|---|
-| [markdown.md](markdown.md) | 標題、清單、表格、程式碼、數學式、Mermaid 圖、DOT 圖，以及一張 SVG 圖片 |
+| [markdown.md](markdown.md) | 標題、清單、表格、程式碼、數學式、Mermaid 圖、DOT 圖，以及一大一小兩張 SVG 圖片 |
 | [table.csv](table.csv) | 4 欄 5 列的表格；「備註」欄有逗號、引號和換行的內容仍在同一格 |
 | [table.tsv](table.tsv) | 4 欄 4 列的表格 |
 | [tree.json](tree.json) | 可以摺疊的樹，含巢狀物件、陣列、布林與 null |
