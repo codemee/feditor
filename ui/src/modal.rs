@@ -8,6 +8,8 @@ use egui::text::CCursor;
 use egui::text_selection::CCursorRange;
 use std::ops::Range;
 
+use crate::window_chrome;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Answer {
     Yes,
@@ -155,7 +157,18 @@ pub fn show(ctx: &egui::Context, spec: &Spec, mut input: Option<&mut Input>) -> 
     let has_input = input.is_some();
     let input_id = egui::Id::unique("modal_input");
     let mut keys: Vec<(egui::Key, Answer)> = Vec::new();
-    let response = egui::Modal::new(egui::Id::unique("app_modal")).show(ctx, |ui| {
+    let mut modal = egui::Modal::new(egui::Id::unique("app_modal"));
+    if window_chrome::ROUNDED {
+        // egui 的遮罩是方的，會露出視窗的圓角，改由自己畫
+        let below = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("modal_backdrop"));
+        ctx.layer_painter(below).rect_filled(
+            ctx.content_rect(),
+            window_chrome::window_corners(ctx),
+            egui::Color32::from_black_alpha(100),
+        );
+        modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
+    }
+    let response = modal.show(ctx, |ui| {
         ui.set_width(360.0);
         {
             // 按鈕 hover 時不畫外框，只留底色（與其他地方一致）

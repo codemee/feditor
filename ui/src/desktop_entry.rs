@@ -38,7 +38,7 @@ pub fn supported() -> bool {
 }
 
 /// `$XDG_DATA_HOME`，沒設定就是 `~/.local/share`。
-fn data_home() -> Option<PathBuf> {
+pub fn data_home() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }

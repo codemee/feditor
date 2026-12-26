@@ -62,6 +62,8 @@ mod session;
 mod settings;
 mod shell_integration;
 #[cfg(target_os = "linux")]
+mod system_buttons;
+#[cfg(target_os = "linux")]
 mod system_theme;
 mod shortcuts;
 mod single_instance;
@@ -83,6 +85,8 @@ mod win_frame;
 #[cfg(windows)]
 mod win_icon;
 mod window_chrome;
+#[cfg(target_os = "linux")]
+mod window_shadow;
 
 use document::{Document, SaveDocError};
 use editor::model::EditorState;
@@ -4548,7 +4552,7 @@ impl App {
             let toolbar_rect = ui.max_rect();
             let separator_width = if window_chrome::CUSTOM { 9.0 } else { 0.0 };
             let left_limit = toolbar_rect.right()
-                - window_chrome::RIGHT_WIDTH
+                - window_chrome::right_width()
                 - separator_width
                 - icons::BUTTON_HEIGHT;
             ui.set_clip_rect(full_clip.intersect(egui::Rect::everything_left_of(left_limit)));
@@ -4560,6 +4564,10 @@ impl App {
                 );
                 window_chrome::drag_area(ui, bar);
                 if window_chrome::CUSTOM {
+                    // Linux 的系統設定可能把視窗按鈕放在左邊
+                    if window_chrome::buttons(ui, window_chrome::Side::Left) {
+                        group_separator(ui);
+                    }
                     window_chrome::app_icon(ui);
                 }
                 // macOS：左邊讓給紅黃綠按鈕
@@ -4650,8 +4658,7 @@ impl App {
                 .max_rect(right_rect)
                 .layout(egui::Layout::right_to_left(egui::Align::Center));
             ui.scope_builder(right_builder, |ui| {
-                if window_chrome::CUSTOM {
-                    window_chrome::buttons(ui);
+                if window_chrome::CUSTOM && window_chrome::buttons(ui, window_chrome::Side::Right) {
                     group_separator(ui);
                 }
                 if let Some(a) = self.toolbar_group(ui, Self::TOOLBAR_SETTINGS_GROUP) {
@@ -8572,10 +8579,22 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// 圓角外面要完全透明。
+    #[cfg(target_os = "linux")]
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    #[cfg(target_os = "linux")]
+    fn on_exit(&mut self) {
+        window_shadow::stop();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // 這個畫面要開的網頁連結改用系統的方式開（Windows；原因見 open_url.rs）。離開函式時才處理，所以中途 return 也不會漏
         let _open_urls = open_url::OpenUrlGuard(ctx.clone());
+        window_chrome::window_background(ui); // Linux：圓角底色與陰影
 
         // macOS：紅黃綠按鈕對齊工具列；全螢幕時工具列左邊不用留位置
         #[cfg(target_os = "macos")]
@@ -9023,7 +9042,7 @@ impl eframe::App for App {
 
         // 自繪標題列：視窗按鈕要貼齊視窗的上緣與右緣，滑過去的底色才會填滿整格，
         // 所以工具列上、下、右不留內縮（高度由 BAR_HEIGHT 決定）
-        let mut toolbar_frame = egui::Frame::side_top_panel(ui.style());
+        let mut toolbar_frame = window_chrome::panel_frame(egui::Frame::side_top_panel(ui.style()));
         if window_chrome::EXTENDED {
             // macOS 在上方留一點空，讓工具列上下的空白看起來一樣多，也和紅黃綠按鈕對齊
             toolbar_frame.inner_margin.top = if window_chrome::MAC {
@@ -9045,8 +9064,8 @@ impl eframe::App for App {
                 }
             });
         // 下方的面板（狀態列、輸出面板）左右兩端對齊窗格卡片的外緣，不要比圓角框更寬
-        let bottom_frame = aligned_panel_frame(ui.style());
-        // macOS 圓角視窗會削到狀態列兩端，狀態列再往內縮一點
+        let bottom_frame = window_chrome::panel_frame(aligned_panel_frame(ui.style()));
+        // 圓角視窗（macOS、Linux）會削到狀態列兩端，狀態列再往內縮一點
         let mut status_frame = bottom_frame.clone();
         let corner = window_chrome::bottom_corner_inset(&ctx);
         status_frame.inner_margin.left += corner;
@@ -9054,6 +9073,11 @@ impl eframe::App for App {
         egui::Panel::bottom("status")
             .frame(status_frame)
             .show(ui, |ui| {
+                if window_chrome::ROUNDED {
+                    // 視窗很窄時狀態列會往左超出，不要畫到視窗的圓角外面
+                    let inner = ui.max_rect().x_range();
+                    ui.shrink_clip_rect(egui::Rect::from_x_y_ranges(inner, egui::Rangef::EVERYTHING));
+                }
                 if let Some(a) = self.status_bar(ui) {
                     action = Some(a);
                 }
@@ -9081,7 +9105,7 @@ impl eframe::App for App {
                 });
         }
         // 窗格是有框線的卡片，不需要工具列下面的分隔線；上方也不多留邊，離工具列近一點（左右與下方維持原本的空隙）
-        let central = egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
+        let central = window_chrome::panel_frame(egui::Frame::central_panel(ui.style())).inner_margin(egui::Margin {
             left: CENTRAL_SIDE_MARGIN,
             right: CENTRAL_SIDE_MARGIN,
             top: 0,
@@ -14267,6 +14291,7 @@ fn main() -> eframe::Result {
             .with_icon(icon)
             .with_app_id("feditor") // Linux：對應 .desktop 的 StartupWMClass，工作列才找得到圖示
             .with_decorations(!window_chrome::CUSTOM)
+            .with_transparent(window_chrome::ROUNDED) // 圓角外面要看得到後面的視窗
             .with_fullsize_content_view(window_chrome::MAC)
             .with_titlebar_shown(!window_chrome::MAC)
             .with_title_shown(!window_chrome::MAC)
@@ -14334,6 +14359,17 @@ fn main() -> eframe::Result {
                     text_drop::install(h.hwnd.get(), cc.egui_ctx.clone());
                     // 自繪標題列：視窗邊緣縮放與最大化鈕的貼齊版面選單
                     win_frame::install(h.hwnd.get(), cc.egui_ctx.clone());
+                }
+            }
+            // Wayland：視窗外圍的陰影
+            #[cfg(target_os = "linux")]
+            {
+                use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+                if let (Ok(display), Ok(window)) = (cc.display_handle(), cc.window_handle())
+                    && let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) =
+                        (display.as_raw(), window.as_raw())
+                {
+                    window_shadow::start(display.display, window.surface);
                 }
             }
             app.sync_shell_menu();
