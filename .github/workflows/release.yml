@@ -13,7 +13,7 @@ jobs:
   build:
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # 曾因 apt-get 卡住而空等好幾小時，設上限讓它快點失敗、可以直接重跑該平台
+    # 設上限讓卡住的執行快點失敗、可以直接重跑該平台
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -23,21 +23,10 @@ jobs:
             asset: feditor-windows-x64.exe
           - os: macos-latest
             asset: feditor-macos.dmg
-          - os: ubuntu-latest
-            asset: feditor-linux-x64.tar.gz
-          # 原生 arm64 執行器（公開儲存庫免費），不用交叉編譯
-          - os: ubuntu-24.04-arm
-            asset: feditor-linux-arm64.tar.gz
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Linux 系統套件
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libgl1-mesa-dev libgtk-3-dev libfontconfig1-dev
       - name: 建置
         run: cargo build --release -p feditor
       - name: 打包（Windows）：單一 exe，不壓縮
@@ -49,9 +38,24 @@ jobs:
         run: |
           bash packaging/macos/make-app.sh target/release/feditor "${GITHUB_REF_NAME#v}" dist
           bash packaging/macos/make-dmg.sh dist/FEditor.app ${{ matrix.asset }}
-      - name: 打包（Linux）
-        if: runner.os == 'Linux'
-        run: tar -czf ${{ matrix.asset }} -C target/release feditor -C ../.. README.md README.en.md LICENSE THIRD-PARTY-NOTICES.md
       - uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.asset }}
+
+  # Linux 版在舊版 Ubuntu 的容器裡建置，確認能啟動之後才發布
+  linux:
+    uses: ./.github/workflows/linux.yml
+
+  publish-linux:
+    name: publish (Linux)
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: feditor-linux-*
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: feditor-linux-*.tar.gz

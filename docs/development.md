@@ -41,7 +41,7 @@ cargo fmt --all                                 # 統一排版（提交前執行
 
 ## 發佈
 
-- GitHub Actions 設定在 `.github/workflows/`：推到 `main` 時 CI 在 Windows、macOS、Linux 都跑測試與建置；推送 `vX.Y.Z` 標籤會觸發 Release 工作流程，產生 `feditor-windows-x64.exe`（單一 exe，C 執行階段靜態連結，設定在 `.cargo/config.toml`）、`feditor-macos.dmg`、`feditor-linux-x64.tar.gz`、`feditor-linux-arm64.tar.gz`（用原生 arm64 執行器 `ubuntu-24.04-arm` 建置）。
+- GitHub Actions 設定在 `.github/workflows/`：推到 `main` 時 CI 在 Windows、macOS、Linux 都跑測試與建置；推送 `vX.Y.Z` 標籤會觸發 Release 工作流程，產生 `feditor-windows-x64.exe`（單一 exe，C 執行階段靜態連結，設定在 `.cargo/config.toml`）、`feditor-macos.dmg`、`feditor-linux-x64.tar.gz`、`feditor-linux-arm64.tar.gz`。Linux 版由 `linux.yml` 在 Ubuntu 22.04 的容器裡建置（arm64 用原生執行器 `ubuntu-24.04-arm`），所以 glibc 2.35 以上的系統都能執行；發布前會在 Ubuntu 22.04、24.04、26.04 用 `packaging/linux/smoke-test.sh` 確認視窗開得起來。
 - 發佈新版本：更新 `Cargo.toml` 的版本號（工作區與各 crate 之間的相依版本）、把 CHANGELOG 的「未發布」改成新版本與日期並補上連結、等 CI 通過、打標籤、再為 Release 補上中英文的版本說明。
 - 發版前的檢查（這些都曾經漏過）：
   - **skill 版本**：`skills/*/SKILL.md` 的 `metadata.version` 與內文的版本要跟著升到新版本，否則測試 `every_skill_declares_its_name_and_a_version_never_older_than_the_program` 會失敗。
