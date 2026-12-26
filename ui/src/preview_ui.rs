@@ -361,7 +361,7 @@ fn children(
     let mut shown = 0;
     let total;
     // 使用者按過「還有 N 項」：這一層顯示到第幾項
-    let limit_id = ui.id().with(("preview_tree_limit", salt, path));
+    let limit_id = ui.scope_id().with(("preview_tree_limit", salt, path));
     let limit = ui.data(|d| d.get_temp::<usize>(limit_id)).unwrap_or(TREE_LIMIT);
     match v {
         Value::Object(map) => {

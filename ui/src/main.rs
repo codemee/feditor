@@ -487,15 +487,23 @@ impl InstallJob {
 }
 
 /// 在安裝或移除的對話框裡放上重點（例如專案命令規則會執行的命令）與完整的檔案內容，都可以捲動。
-fn with_file_content(spec: modal::Spec, kind: ext_install::Kind, content: &str) -> modal::Spec {
+/// 檔案內容和編輯區一樣依檔名上色；`colored` 是使用者有沒有開語法上色。
+fn with_file_content(
+    spec: modal::Spec,
+    kind: ext_install::Kind,
+    file_name: &str,
+    content: &str,
+    colored: bool,
+) -> modal::Spec {
     let summary = ext_install::summary_lines(kind, content);
     let spec = if summary.is_empty() {
         spec
     } else {
-        spec.block(None, summary.join("\n"))
+        spec.block(None, &summary.join("\n"), None)
     };
     let title = tf!("檔案內容（{n} 行）", n = content.lines().count());
-    spec.block(Some(title), content)
+    let lang = syntax::language_for_name(file_name).filter(|_| colored);
+    spec.block(Some(title), content, lang)
 }
 
 struct Pending {
@@ -4187,7 +4195,7 @@ impl App {
             Action::OpenProjectRulesDir => self.open_folder(project_rules::rules_dir()),
             Action::ShowExample(example) => {
                 let spec = modal::Spec::new(example.file, example.about());
-                let spec = with_file_content(spec, example.kind, example.content)
+                let spec = with_file_content(spec, example.kind, example.file, example.content, self.settings.view.syntax)
                     .button(t("知道了(&O)"), modal::Answer::Yes);
                 self.modal = Some(Pending::new(spec, Then::Notice));
             }
@@ -5315,7 +5323,8 @@ impl App {
         }
         let spec = modal::Spec::new(tf!("要安裝這個{}嗎？", kind.label()), message)
             .note(t("這是外部程式（例如 AI 程式助理）要求安裝的，請看過內容再按「安裝」。"));
-        let spec = with_file_content(spec, kind, &plan.content)
+        let file_name = plan.path.file_name().unwrap_or_default().to_string_lossy();
+        let spec = with_file_content(spec, kind, &file_name, &plan.content, self.settings.view.syntax)
             .button(t("取消(&C)"), modal::Answer::Cancel)
             .button(if overwrite { t("覆蓋並安裝(&O)") } else { t("安裝(&I)") }, modal::Answer::Yes);
         self.modal = Some(Pending::new(
@@ -5371,7 +5380,8 @@ impl App {
         if reply.is_some() {
             spec = spec.note(t("這是外部程式（例如 AI 程式助理）要求移除的，請確認再按「移除」。"));
         }
-        let spec = with_file_content(spec, kind, &plan.content)
+        let file_name = plan.path.file_name().unwrap_or_default().to_string_lossy();
+        let spec = with_file_content(spec, kind, &file_name, &plan.content, self.settings.view.syntax)
             .button(t("取消(&C)"), modal::Answer::Cancel)
             .button(t("移除(&R)"), modal::Answer::Yes);
         self.modal = Some(Pending::new(

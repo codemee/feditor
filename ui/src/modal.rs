@@ -4,10 +4,11 @@
 //! 使用者按了按鈕就回傳 [`Answer`]。呼叫端把「按下之後要做什麼」自己記著，不會卡住整個程式。
 
 use eframe::egui;
-use egui::text::CCursor;
+use egui::text::{CCursor, LayoutJob, TextFormat};
 use egui::text_selection::CCursorRange;
 use std::ops::Range;
 
+use crate::syntax::{Kind, Language, State, highlight_line};
 use crate::window_chrome;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,12 +22,72 @@ pub enum Answer {
     Cancel,
 }
 
+/// 對話框裡可以捲動的一塊文字。
+#[derive(Clone, Debug)]
+pub struct Block {
+    title: Option<String>,
+    text: String,
+    /// 語法上色：`text` 的位元組範圍與種類，依序、不重疊；沒列到的是一般文字。
+    /// 建立時就算好，不用每個影格重新分詞。
+    colors: Vec<(Range<usize>, Kind)>,
+}
+
+impl Block {
+    /// `lang` 是 `None` 時不上色。
+    fn new(title: Option<String>, text: &str, lang: Option<&Language>) -> Self {
+        let text = text.replace("\r\n", "\n");
+        let mut colors = Vec::new();
+        if let Some(lang) = lang {
+            let mut state = State::Normal;
+            let mut start = 0;
+            for line in text.split_inclusive('\n') {
+                let body = line.trim_end_matches('\n');
+                let (spans, end) = highlight_line(lang, body, state);
+                state = end;
+                // 分詞給的是字元位置，換成整份文字裡的位元組位置
+                let mut bytes: Vec<usize> = body.char_indices().map(|(i, _)| start + i).collect();
+                bytes.push(start + body.len());
+                for (chars, kind) in spans {
+                    colors.push((bytes[chars.start]..bytes[chars.end], kind));
+                }
+                start += line.len();
+            }
+        }
+        Block {
+            title,
+            text,
+            colors,
+        }
+    }
+
+    /// 排版用的內容，顏色和編輯區用同一套配色。
+    fn job(&self, ui: &egui::Ui) -> LayoutJob {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let palette = crate::theme::syntax_colors(ui.ctx(), ui.visuals().dark_mode);
+        let format = |color| TextFormat::simple(font.clone(), color);
+        let plain = if self.colors.is_empty() {
+            ui.visuals().text_color()
+        } else {
+            palette[Kind::Plain as usize]
+        };
+        let mut job = LayoutJob::default();
+        let mut at = 0;
+        for (range, kind) in &self.colors {
+            job.append(&self.text[at..range.start], 0.0, format(plain));
+            job.append(&self.text[range.clone()], 0.0, format(palette[*kind as usize]));
+            at = range.end;
+        }
+        job.append(&self.text[at..], 0.0, format(plain));
+        job
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Spec {
     pub title: String,
     pub message: String,
-    /// 訊息下面可以捲動的文字區：（標題，內容），內容再長也完整顯示。
-    pub blocks: Vec<(Option<String>, String)>,
+    /// 訊息下面可以捲動的文字區，內容再長也完整顯示。
+    pub blocks: Vec<Block>,
     /// 文字區下面、按鈕上面的一段話。
     pub note: Option<String>,
     /// 由左到右的按鈕。第一個是預設按鈕（按 Enter 就是它）。
@@ -58,8 +119,9 @@ impl Spec {
     }
 
     /// 加一塊可以捲動的文字區。最後加的那一塊是主要的，用掉視窗剩下的高度；前面的只有幾行高。
-    pub fn block(mut self, title: Option<String>, text: impl Into<String>) -> Self {
-        self.blocks.push((title, text.into()));
+    /// `lang` 是語法上色用的語言，`None` 不上色。
+    pub fn block(mut self, title: Option<String>, text: &str, lang: Option<&Language>) -> Self {
+        self.blocks.push(Block::new(title, text, lang));
         self
     }
 
@@ -113,7 +175,6 @@ pub fn parse_mnemonic(label: &str) -> (String, Option<(usize, char)>) {
 
 /// 按鈕上顯示的文字：助憶鍵那個字加底線，其餘照一般按鈕文字（顏色交給按鈕決定，hover 時才會跟著變）。
 fn button_text(ui: &egui::Ui, text: &str, mark: Option<usize>) -> egui::text::LayoutJob {
-    use egui::text::{LayoutJob, TextFormat};
     let font_id = egui::TextStyle::Button.resolve(ui.style());
     let plain = TextFormat {
         font_id: font_id.clone(),
@@ -174,12 +235,12 @@ const SIDE_BLOCK_HEIGHT: f32 = 110.0;
 const BLOCK_RESERVED_HEIGHT: f32 = 370.0;
 
 /// 可以捲動的文字區：完整的內容，太長的行折行，捲軸一直看得到，才知道後面還有。
-fn show_blocks(ui: &mut egui::Ui, blocks: &[(Option<String>, String)]) {
+fn show_blocks(ui: &mut egui::Ui, blocks: &[Block]) {
     let room = ui.ctx().content_rect().height() - BLOCK_RESERVED_HEIGHT;
-    for (i, (title, text)) in blocks.iter().enumerate() {
+    for (i, block) in blocks.iter().enumerate() {
         let last = i + 1 == blocks.len();
         ui.add_space(10.0);
-        if let Some(title) = title {
+        if let Some(title) = &block.title {
             ui.label(egui::RichText::new(title).color(ui.visuals().weak_text_color()));
             ui.add_space(2.0);
         }
@@ -206,7 +267,7 @@ fn show_blocks(ui: &mut egui::Ui, blocks: &[(Option<String>, String)]) {
                                 ui.scroll_with_delta(egui::vec2(0.0, delta * page));
                             }
                         }
-                        ui.add(egui::Label::new(egui::RichText::new(text).monospace()).wrap());
+                        ui.add(egui::Label::new(block.job(ui)).wrap());
                     });
             });
     }
@@ -423,8 +484,8 @@ mod tests {
     fn long_text_blocks_stay_inside_the_window_and_keep_the_buttons_visible() {
         let long: String = (1..=5000).map(|n| format!("第 {n} 行 {}\n", "x".repeat(200))).collect();
         let spec = Spec::new("安裝", "會新增這個檔案：\n/a/very/long/path/go.toml")
-            .block(None, long.clone())
-            .block(Some("檔案內容".to_owned()), long)
+            .block(None, &long, None)
+            .block(Some("檔案內容".to_owned()), &long, crate::syntax::language_for_name("a.js"))
             .note("請看過內容再按「安裝」。")
             .button("取消(&C)", Answer::Cancel)
             .button("安裝(&I)", Answer::Yes);
@@ -447,6 +508,41 @@ mod tests {
             let rect = ctx.memory(|m| m.area_rect(egui::Id::unique("app_modal"))).unwrap();
             assert!(screen.contains_rect(rect), "{size:?}：{rect:?}");
         }
+    }
+
+    #[test]
+    fn blocks_are_colored_like_the_editor_and_keep_every_character() {
+        let colored = |file: &str, text: &str| {
+            let lang = crate::syntax::language_for_name(file);
+            assert!(lang.is_some(), "{file}");
+            let block = Block::new(None, text, lang);
+            // 拼回來要和原文一樣（換行統一成 LF），範圍依序不重疊
+            let ctx = egui::Context::default();
+            let mut shown = String::new();
+            let mut output = ctx.run_ui(Default::default(), |ui| shown = block.job(ui).text);
+            output.textures_delta.clear();
+            assert_eq!(shown, text.replace("\r\n", "\n"), "{file}");
+            block
+                .colors
+                .iter()
+                .map(|(r, k)| (block.text[r.clone()].to_owned(), *k))
+                .collect::<Vec<_>>()
+        };
+        // 中文與 CRLF、跨行註解都要對得上位置
+        let js = colored("m.js", "// 註解\r\nconst 名 = \"字串\"; /* 一\r\n二 */ 12\r\n");
+        for want in [
+            ("// 註解", Kind::Comment),
+            ("const", Kind::Keyword),
+            ("\"字串\"", Kind::String),
+            ("二 */", Kind::Comment),
+            ("12", Kind::Number),
+        ] {
+            assert!(js.contains(&(want.0.to_owned(), want.1)), "{want:?}：{js:?}");
+        }
+        // 五種可以安裝的檔案用到的格式都有顏色
+        assert!(!colored("go.toml", "# 註解\ntool = \"go\"\n").is_empty());
+        assert!(!colored("php.conf", "# 註解\nname = PHP\n").is_empty());
+        assert!(Block::new(None, "// a", None).colors.is_empty(), "沒有語言就不上色");
     }
 
     fn save_dialog() -> Spec {
