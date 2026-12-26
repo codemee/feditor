@@ -70,6 +70,7 @@ mod system_theme;
 mod shortcuts;
 mod single_instance;
 mod wait_files;
+mod svg_text;
 mod syntax;
 mod tabs;
 mod terminal;
@@ -14890,6 +14891,7 @@ fn main() -> eframe::Result {
             }
             install_fonts(&cc.egui_ctx, &settings);
             egui_extras::install_image_loaders(&cc.egui_ctx); // 預覽 SVG 與 Markdown 圖片用
+            svg_text::install(&cc.egui_ctx); // SVG 裡的文字，要在上一行之後
             // Linux：winit 查不到系統配色，自己問桌面環境，「跟隨系統」才會對
             #[cfg(target_os = "linux")]
             system_theme::start(&cc.egui_ctx);
