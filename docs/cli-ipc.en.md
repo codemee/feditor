@@ -46,7 +46,7 @@ The mode is decided by the **first argument** (`--instance` and `--port` are the
 | `terminal new` | Open a new terminal, optionally sending content | yes, returns the name | `send` + `new` |
 | `terminal name ID` | Look up a name from an id | yes, returns the name | `send` + `lookup` + `to` |
 | `terminal list` | List all terminals | yes, returns the list | `send` + `list` |
-| `install KIND FILE` | Put a macro, preview plugin, syntax file or color scheme into the config folder | yes, **waits for the user to confirm in the window** (up to 2 minutes) | `install` + `body` |
+| `install KIND FILE` | Put a macro, preview plugin, syntax file, color scheme or project command rules into the config folder | yes, **waits for the user to confirm in the window** (up to 2 minutes) | `install` + `body` |
 
 Parsing lives in `ui/src/cli.rs`; it touches neither the screen nor the network, so it is unit-testable.
 
@@ -82,7 +82,7 @@ One text line per item, ended by an empty line. The first line must be `FEDITOR2
 | `new⇥name⇥shell⇥dir` | Open a new terminal first (all three fields may be empty) |
 | `lookup` | Only look up the name of the terminal in `to`; send nothing |
 | `list` | Only ask which terminals exist; send nothing |
-| `install⇥kind⇥name` | Start an install request: kind is `macro`, `preview`, `syntax` or `theme`; name is the file stem (the extension comes from the kind) |
+| `install⇥kind⇥name` | Start an install request: kind is `macro`, `preview`, `syntax`, `theme` or `project`; name is the file stem (the extension comes from the kind) |
 | `body⇥content` | The file content of an install, concatenated in order (`\\ \n \r \t` escaped; split every 4000 characters) |
 
 | Line sent by the server | Meaning |
@@ -201,12 +201,12 @@ Take `feditor terminal send --from -t Review "hello" -e`:
 Unlike the `terminal` subcommands, `feditor install` **changes the user's config folder**, so:
 
 - **The client reads the file; the server never reads a path**: the command-line process reads the source file (UTF-8, at most 256 KB) and sends its content; FEditor does not read any file named by the peer.
-- **The UI thread checks first, then asks**: the file name must be a plain name (no path, no `..`, no reserved names) and the destination is fixed by the kind (`macros/`, `previews/`, `syntax/`, `themes/`); the content is checked with FEditor's own parsers, and a broken file is answered with `ERR` without bothering the user.
+- **The UI thread checks first, then asks**: the file name must be a plain name (no path, no `..`, no reserved names) and the destination is fixed by the kind (`macros/`, `previews/`, `syntax/`, `themes/`, `project-commands/`); the content is checked with FEditor's own parsers, and a broken file is answered with `ERR` without bothering the user. Project command rules decide which programs run, so the dialog also lists all their commands and what runs automatically to detect a tool.
 - **The dialog's default button is Cancel**: the window is raised, and the user may be pressing Enter at that moment, which must not install anything. Content identical to what is installed is not asked about; the answer is `OK` right away.
 - **A long wait**: the reply waits up to 120 seconds (`INSTALL_WAIT_SECS`) and the client waits 10 seconds longer; one request is asked at a time, the next after the previous dialog is closed. If the window closes while waiting, the client immediately gets "closed, nothing installed".
 - **A malformed request is dropped entirely**: an unknown kind, `body` before `install`, content over the limit, or a line longer than 32 KB that got truncated (no trailing newline) gets no reply and never reaches the UI.
 
-**uninstall** takes the same road: `uninstall⇥kind⇥name` (no `body`; sending one drops the whole request). The UI thread only looks for that file inside the config folder (same name rules, regular files with the kind's extension only) and answers `ERR` if it is missing; otherwise it shows a confirmation dialog (default "Cancel", with the path and the head of the content), deletes that one file only if the user agrees, and immediately reloads that kind (syntax reload, color schemes rescanned and applied, plugins reloaded, macros rescanned). The remove buttons in the settings panel use the same dialog, just with no command waiting for a reply.
+**uninstall** takes the same road: `uninstall⇥kind⇥name` (no `body`; sending one drops the whole request). The UI thread only looks for that file inside the config folder (same name rules, regular files with the kind's extension only) and answers `ERR` if it is missing; otherwise it shows a confirmation dialog (default "Cancel", with the path and the whole content), deletes that one file only if the user agrees, and immediately reloads that kind (syntax reload, color schemes rescanned and applied, plugins reloaded, macros rescanned, project command rules reread). The remove buttons in the settings panel use the same dialog, just with no command waiting for a reply.
 
 **Why the environment variable holds the id, not the name**: the name can be changed by double-clicking the tab, but a shell's environment variable cannot. With the id, the name is always looked up in FEditor at the time (the `--from` prefix, `terminal name`, `terminal list`), so it is right after a rename too.
 

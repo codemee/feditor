@@ -8,7 +8,7 @@ metadata:
 # Extending FEditor
 
 FEditor is extended by **plain text files** that live in its config folder. There is nothing to compile and no
-API key. Pick the mechanism, write one file, install it (with `feditor install`, except for project command rules),
+API key. Pick the mechanism, write one file, install it with `feditor install`,
 tell the user how to use it.
 
 This skill is version 0.37.0 (`metadata.version` above). If `feditor --version` is **newer** than that, or something
@@ -23,7 +23,7 @@ installed FEditor (`feditor skill show feditor-extend references/macros.md` prin
 | to preview a file type FEditor cannot show (log → table, INI → tree, …) | **Preview plugin** `*.js` (`preview`) | [references/preview-plugins.md](references/preview-plugins.md) |
 | syntax coloring / comment toggling / auto-indent for another language | **Syntax file** `*.conf` (`syntax`) | [references/syntax.md](references/syntax.md) |
 | their own colors | **Color scheme** `*.conf` (`theme`) | [references/themes.md](references/themes.md) |
-| build / run / test commands for another kind of project (Go, Make, …) in the "Run in terminal" list, or to change or turn off the built-in ones | **Project command rules** `*.toml` (**no install kind**, see section 2) | [references/project-commands.md](references/project-commands.md) |
+| build / run / test commands for another kind of project (Go, Make, …) in the "Run in terminal" list, or to change or turn off the built-in ones | **Project command rules** `*.toml` (`project`) | [references/project-commands.md](references/project-commands.md) |
 
 If two fit (for example "show a CSV nicely"), prefer the one that needs no code: CSV/TSV, JSON, TOML, YAML,
 Markdown and SVG already have built-in previews, so do not write a plugin for them.
@@ -41,6 +41,7 @@ feditor install macro   wrap.js
 feditor install preview log-table.js
 feditor install syntax  lua.conf
 feditor install theme   midnight.conf --name Midnight
+feditor install project go.toml
 ```
 
 What happens:
@@ -48,15 +49,16 @@ What happens:
 - FEditor must already be running (the command talks to the open window; add `--instance NAME` if the user runs a
   named instance, or inherit `FEDITOR_INSTANCE` from a FEditor terminal). If it is not running, open it through an
   available authorized app-launch tool or ask the user to open it before retrying.
-- The window shows a **confirmation dialog** with the kind, the destination, the header and the first lines of the
-  file; the default button is **Cancel**. The command **waits** (up to 2 minutes) until the user answers, so tell the
+- The window shows a **confirmation dialog** with the kind, the destination, the header and the whole file
+  (scrollable); the default button is **Cancel**. The command **waits** (up to 2 minutes) until the user answers, so tell the
   user to look at the FEditor window. Exit status is 0 only when the file was installed.
 - If the user cancels, do not retry; ask what they want changed.
-- FEditor checks the file first with its own parsers (syntax and theme files, a preview plugin's header, a macro's
-  `@shortcut`) and refuses broken ones; the error says why, so fix the file and run the command again.
+- FEditor checks the file first with its own parsers (syntax and theme files, project command rules, a preview plugin's
+  header, a macro's `@shortcut`) and refuses broken ones; the error says why, so fix the file and run the command again.
 - For JavaScript, installation checks the header/shortcut, not execution of the script. A successful install does
   not validate a macro's behavior or a preview function's JavaScript syntax and return value.
-- The destination is fixed by the kind (`macros/`, `previews/`, `syntax/`, `themes/` in the config folder) and the
+- The destination is fixed by the kind (`macros/`, `previews/`, `syntax/`, `themes/`, `project-commands/` in the
+  config folder) and the
   file name is `--name` (or the source file's name) plus the right extension. The name may only contain letters,
   digits, spaces, `-`, `_` and `.`; no paths. Size limit 256 KB, UTF-8 text.
 - Names are limited to 64 characters; no leading/trailing dot or space, consecutive dots, or Windows reserved names
@@ -75,9 +77,11 @@ Config folder, if you need to tell the user where things live:
 Do not write into these folders yourself; `feditor install` is the supported way and the user's confirmation is part
 of it.
 
-**The one exception is project command rules**: `feditor install` has no kind for them. Show the user the file and the
-destination (`project-commands/` in the config folder), and copy it there only after they agree, because a rule decides
-which programs are executed. Steps: [references/project-commands.md](references/project-commands.md).
+Project command rules decide which programs get executed, so for them the dialog also lists every command and what runs
+automatically to detect a tool. Tell the user what the rules run before you ask them to confirm.
+
+The user can also add the bundled examples (the files in the Examples table below) without you: settings panel,
+"Examples" page. It lists what will be added and skips anything the user already has.
 
 ## 3. Hard limits to design around
 
@@ -100,7 +104,7 @@ which programs are executed. Steps: [references/project-commands.md](references/
 | Preview plugin | **Immediately** after `feditor install preview` (no restart) | A broken plugin shows the reason inside the preview pane; a bad header goes to the output panel |
 | Syntax file | **Immediately** after `feditor install syntax` (files that are already open pick it up); no restart needed. A file copied into `syntax/` by hand is only loaded after **restarting** FEditor | Output panel |
 | Color scheme | **Immediately** after `feditor install theme` (no restart) | Pick it in the dark/light scheme list; output panel for errors |
-| Project command rules | After pressing **Search again** in the runtime list on the status bar; **restart** FEditor if that list is not there yet | The runtime list, with a file of that project open; output panel for errors |
+| Project command rules | **Immediately** after `feditor install project` (no restart). A file copied into `project-commands/` by hand needs **Search again** in the runtime list on the status bar, or a **restart** if that list is not there yet | The runtime list, with a file of that project open; output panel for errors |
 
 The CLI installs extensions but cannot execute a macro or inspect a preview. If authorized UI tools are available,
 use them to verify a small sample; otherwise give the user the exact action and expected result. Distinguish
@@ -111,8 +115,7 @@ installation success from observed behavior, and do not claim behavior you have 
 1. Use the user's input and expected result, preferably with a sample line; ask only for missing details that matter.
 2. Start from the closest file in the Examples table below and change it; they are known to load.
 3. Write the file in a scratch location with a descriptive name (for example `wrap-quotes.js`).
-4. Run `feditor install KIND FILE`, and tell the user to confirm in the FEditor window (project command rules: ask,
-   then copy the file, see section 2).
+4. Run `feditor install KIND FILE`, and tell the user to confirm in the FEditor window.
 5. Give the user the step from section 4, plus how to undo (macros: Ctrl+Z once; to remove an installed file use
    `feditor uninstall KIND NAME`, see below).
 6. If it misbehaves, inspect the preview error or output-panel message and fix the reported cause.
@@ -124,14 +127,14 @@ feditor uninstall macro   wrap
 feditor uninstall preview log-table
 feditor uninstall syntax  lua
 feditor uninstall theme   Midnight
+feditor uninstall project go
 ```
-
-Project command rules are not covered: delete the file from `project-commands/` after the user agrees.
 
 `NAME` is the file name without its extension (for syntax, the language name shown in the file-type list also works). Like install, the FEditor window shows a confirmation dialog (default
 **Cancel**) and the command waits for the answer; only that one file in the kind's fixed folder can be deleted, and
 a missing file is an error. Removal takes effect immediately, no restart: syntax falls back to its previous coloring, a
-theme in use falls back to the default scheme, a plugin is unloaded, the macro disappears from the macro panel.
+theme in use falls back to the default scheme, a plugin is unloaded, the macro disappears from the macro panel, project command rules are no longer
+used (a built-in rule file that was replaced comes back).
 
 ## Examples
 

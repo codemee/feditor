@@ -8,13 +8,22 @@ The [project commands](project-commands.en.md) in the "Run in terminal" list are
 
 ## Where they go
 
-Put them in the `project-commands` folder inside the settings folder. One `*.toml` file can hold several rules ("Rules folder" on the "File types" page of the settings panel opens it):
+Install them with `feditor install project` (FEditor must be running; once you confirm in its window they take effect **immediately**, no restart):
+
+```
+feditor install project go.toml
+feditor uninstall project go
+```
+
+The confirmation dialog lists the commands the rules run and what runs automatically to detect a tool. A file with a mistake is not installed, and you are told the line and the reason.
+
+The files live in the `project-commands` folder inside the settings folder; you can also put them there yourself. One `*.toml` file can hold several rules ("Rules folder" on the "File types" page of the settings panel opens it):
 
 - Windows: `%APPDATA%\feditor\project-commands\`
 - macOS: `~/Library/Application Support/feditor/project-commands/`
 - Linux: `~/.config/feditor/project-commands/`
 
-After adding or changing a file, press "Search again" in the runtime list on the status bar. If that list is not there yet (for example the first time you add a language), restart FEditor. A file with a mistake is skipped and the output panel says why.
+After adding or changing a file by hand, press "Search again" in the runtime list on the status bar. If that list is not there yet (for example the first time you add a language), restart FEditor. A file with a mistake is skipped and the output panel says why.
 
 - A file with the same name as a built-in one (`cargo`, `uv`, `poetry`, `python-venv`, `npm`) **replaces it entirely**; if the replacement has a mistake, the built-in one stays in use.
 - To just turn a built-in file off, add a file with its name containing only `enabled = false`.

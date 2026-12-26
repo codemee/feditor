@@ -312,6 +312,67 @@ fn parse(text: &str) -> Result<RuleFile, String> {
     Ok(file)
 }
 
+/// 安裝前檢查一份規則檔的內容；有錯時回傳原因。
+pub fn check(text: &str) -> Result<(), String> {
+    parse(text).map(|_| ())
+}
+
+/// 有沒有叫這個名稱的內建規則（使用者的同名檔案會整份取代它）。
+pub fn is_builtin(stem: &str) -> bool {
+    BUILTIN.iter().any(|(s, _)| s.eq_ignore_ascii_case(stem))
+}
+
+/// 規則檔會執行什麼，一行一個，安裝前給使用者看：先是偵測工具時**自動**執行的，再來是列進清單的命令。
+pub fn summary(text: &str) -> Vec<String> {
+    let Ok(file) = parse(text) else {
+        return Vec::new();
+    };
+    if !file.enabled {
+        return vec!["enabled = false".to_owned()];
+    }
+    let line = |program: &str, args: &[String]| {
+        let words: Vec<&str> = std::iter::once(program)
+            .chain(args.iter().map(String::as_str))
+            .collect();
+        printable(&words.join(" "))
+    };
+    let mut out = Vec::new();
+    for (name, tool) in &file.tools {
+        if let Some(args) = &tool.version_args {
+            out.push(tf!("偵測工具時自動執行：{}", line(name, args)));
+        }
+    }
+    for project in &file.project {
+        let languages = printable(&project.languages.join(", "));
+        for command in &project.command {
+            let program = command.program.as_ref().or(project.tool.as_ref());
+            let program = program.map(String::as_str).unwrap_or_default();
+            let shown = tf!("{}：{}", languages, line(program, &command.args));
+            if !out.contains(&shown) {
+                out.push(shown);
+            }
+        }
+    }
+    out
+}
+
+/// 兩份規則檔是不是管同一種專案：有一段規則的語言和設定檔都重疊。看不懂的檔案不算。
+pub fn overlaps(a: &str, b: &str) -> bool {
+    let (Ok(a), Ok(b)) = (parse(a), parse(b)) else {
+        return false;
+    };
+    let shares = |x: &[String], y: &[String]| {
+        x.iter().any(|i| y.iter().any(|j| i.eq_ignore_ascii_case(j)))
+    };
+    a.project.iter().any(|p| {
+        b.project.iter().any(|q| {
+            shares(&p.languages, &q.languages)
+                && (shares(&p.manifest, &q.manifest)
+                    || p.manifest.is_empty() && q.manifest.is_empty())
+        })
+    })
+}
+
 // ───────────────────────────── 規則集 ─────────────────────────────
 
 /// 命令需要的命令列工具與它的安裝提示。

@@ -8,13 +8,22 @@
 
 ## 放在哪裡
 
-放進設定資料夾下的 `project-commands` 資料夾，一個 `*.toml` 檔可以寫好幾段規則（設定面板「檔案類型」頁的「規則資料夾」會直接開啟它）：
+用 `feditor install project` 安裝（FEditor 要先開著，在視窗裡確認後**立刻生效**，不用重開）：
+
+```
+feditor install project go.toml
+feditor uninstall project go
+```
+
+確認對話框會列出這份規則會執行哪些命令，以及偵測工具時會自動執行什麼；有錯的檔案不會安裝，並告訴你哪一行、什麼原因。
+
+檔案放在設定資料夾下的 `project-commands` 資料夾，也可以自己放進去。一個 `*.toml` 檔可以寫好幾段規則（設定面板「檔案類型」頁的「規則資料夾」會直接開啟它）：
 
 - Windows：`%APPDATA%\feditor\project-commands\`
 - macOS：`~/Library/Application Support/feditor/project-commands/`
 - Linux：`~/.config/feditor/project-commands/`
 
-放好或改過之後，在狀態列的執行環境清單按「重新搜尋」就會生效；清單還沒出現時（例如第一次加新的語言）重新啟動 FEditor。檔案有錯會略過，輸出面板會寫原因。
+自己放進去或改過之後，在狀態列的執行環境清單按「重新搜尋」就會生效；清單還沒出現時（例如第一次加新的語言）重新啟動 FEditor。檔案有錯會略過，輸出面板會寫原因。
 
 - 檔名和內建的一樣（`cargo`、`uv`、`poetry`、`python-venv`、`npm`）時，**整份取代**內建的規則；取代的檔案有錯時內建的照用。
 - 只想關掉內建的規則：放一份同名的檔案，內容只寫 `enabled = false`。
