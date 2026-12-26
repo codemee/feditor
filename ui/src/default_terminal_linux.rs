@@ -142,6 +142,11 @@ impl System {
         self.data.join("applications").join(ENTRY)
     }
 
+    /// 舊版 `xdg-terminal-exec`（Ubuntu 24.04 的是 2023 年版）只在這裡找，不看 `applications`；新版不看這裡。
+    fn old_entry(&self) -> PathBuf {
+        self.data.join("xdg-terminals").join(ENTRY)
+    }
+
     fn kdeglobals(&self) -> PathBuf {
         self.config.join("kdeglobals")
     }
@@ -216,6 +221,7 @@ impl System {
             command = Self::command(exe)?,
             path = exe.to_string_lossy().replace('\\', "\\\\"),
         );
+        write(&self.old_entry(), &text)?;
         write(&self.entry(), &text)
     }
 
@@ -266,7 +272,7 @@ impl System {
         if kde.is_ok() {
             results.push(write(&self.backup, "")); // 還原失敗時留著，可以再試
         }
-        results.extend([kde, write(&self.entry(), "")]);
+        results.extend([kde, write(&self.old_entry(), ""), write(&self.entry(), "")]);
         results.into_iter().collect()
     }
 
@@ -362,6 +368,8 @@ mod tests {
         s.refresh(Path::new("/new/feditor")).unwrap();
         let text = std::fs::read_to_string(s.entry()).unwrap();
         assert!(text.contains("\"/new/feditor\"") && !text.contains("/opt/"));
+        let old = dir.path().join("data/xdg-terminals/feditor-terminal.desktop");
+        assert_eq!(std::fs::read_to_string(old).unwrap(), text, "舊版 xdg-terminal-exec 找的位置");
         s.unregister().unwrap();
         assert!(!s.is_default() && files(dir.path()).is_empty());
         s.refresh(Path::new("/new/feditor")).unwrap();

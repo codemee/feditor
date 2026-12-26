@@ -98,6 +98,7 @@ feditor --open-terminal [--cwd=資料夾] [-e 程式 參數…]
 | 位置 | 內容 |
 |---|---|
 | `~/.local/share/applications/feditor-terminal.desktop` | 宣告自己是終端機（`TerminalEmulator`、`X-TerminalArgExec=-e`）。每次啟動更新成目前的位置；`TryExec` 讓 FEditor 被刪掉之後，`xdg-terminal-exec` 自動改用下一個終端機 |
+| `~/.local/share/xdg-terminals/feditor-terminal.desktop` | 內容同上。舊版 `xdg-terminal-exec`（Ubuntu 24.04 套件庫的是 2023 年版）只在這裡找 |
 | `~/.config/xdg-terminals.list` | 把上面那個檔案排在第一行，原本的留在後面 |
 | `~/.config/<桌面>-xdg-terminals.list` | 同上，已經有這個檔案才改（它會蓋過通用的那份） |
 | `~/.config/kdeglobals` 的 `[General]` | 只有在 KDE 才寫：`TerminalApplication`、`TerminalService` |

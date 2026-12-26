@@ -98,6 +98,7 @@ If FEditor is already running, it opens the tab; otherwise this process opens th
 | Location | Contents |
 |---|---|
 | `~/.local/share/applications/feditor-terminal.desktop` | Declares a terminal (`TerminalEmulator`, `X-TerminalArgExec=-e`). Updated to the current location at every start; thanks to `TryExec`, `xdg-terminal-exec` moves on to the next terminal if FEditor is deleted |
+| `~/.local/share/xdg-terminals/feditor-terminal.desktop` | The same content. Old versions of `xdg-terminal-exec` (the Ubuntu 24.04 repository has one from 2023) look only here |
 | `~/.config/xdg-terminals.list` | Puts the file above on the first line; existing entries stay behind it |
 | `~/.config/<desktop>-xdg-terminals.list` | The same, only if the file already exists (it overrides the general one) |
 | `[General]` in `~/.config/kdeglobals` | Only on KDE: `TerminalApplication` and `TerminalService` |
