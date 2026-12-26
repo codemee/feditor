@@ -235,8 +235,9 @@ pub fn build_fonts_with(family: Option<&str>, terminal: Option<&str>) -> egui::F
 fn build_editor_fonts(family: Option<&str>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
 
-    // 中文字形：優先用微軟正黑體；找不到時 egui 會改用系統的字型後備機制
-    if let Some(bytes) = cjk_font_bytes() {
+    // 中文字形：Windows 優先用微軟正黑體。找不到時，以及其他系統，由 egui 的系統字型後備機制補：
+    // 它會依系統語言挑字型，在這裡指定反而會改變原本的外觀與行高
+    if let Some(bytes) = cfg!(windows).then(preferred_cjk_font).flatten() {
         fonts
             .font_data
             .insert("cjk".into(), Arc::new(egui::FontData::from_static(bytes)));
@@ -305,55 +306,71 @@ fn build_editor_fonts(family: Option<&str>) -> egui::FontDefinitions {
     fonts
 }
 
-/// 微軟正黑體的檔案內容。整個程式只讀一次、不釋放，讓字型設定重建時不必重複複製這份大檔案。
-fn cjk_font_bytes() -> Option<&'static [u8]> {
+/// 指名的繁體中文黑體，依序找，用系統上第一個有的。先列系統內建的，外觀才會固定；
+/// 只問系統的話，macOS 可能給簡體的 Heiti SC，Linux 可能給明體。
+#[cfg(windows)]
+const CJK_FAMILIES: &[&str] = &["Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC"];
+#[cfg(target_os = "macos")]
+const CJK_FAMILIES: &[&str] = &["PingFang TC", "Heiti TC"];
+#[cfg(not(any(windows, target_os = "macos")))]
+const CJK_FAMILIES: &[&str] = &[
+    "Noto Sans CJK TC",
+    "Noto Sans TC",
+    "Source Han Sans TC",
+    "Source Han Sans TW",
+];
+
+/// [`CJK_FAMILIES`] 裡找到的字型，內容只含那一款。整個程式只找一次、不釋放，
+/// 讓字型設定重建時不必重複複製這份大檔案。
+fn preferred_cjk_font() -> Option<&'static [u8]> {
     static BYTES: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
-        std::fs::read(r"C:\Windows\Fonts\msjh.ttc")
-            .ok()
-            .map(|bytes| &*Box::leak(bytes.into_boxed_slice()))
+        let (mut collection, mut cache) = new_collection();
+        CJK_FAMILIES.iter().find_map(|name| {
+            let id = collection.family_id(name)?;
+            cjk_face(&mut collection, &mut cache, id)
+        })
     })
 }
 
-/// 圖表（Mermaid、DOT）用的中文後備字型。整個程式只找一次、不釋放。
+/// 圖表（Mermaid、DOT）用的中文後備字型；沒有指名的字型時，用系統建議的繁體中文字型。
 ///
 /// 介面文字缺字時 egui 會自己向系統要字型，圖表沒有這個機制：畫圖的字型資料庫裡只有編輯區字型和這一個，
-/// 給不出來的話中文就全部變成方框。Windows 用微軟正黑體，其他系統（或沒有正黑體時）向系統查詢繁體中文字型。
+/// 給不出來的話中文就全部變成方框。
 pub(crate) fn diagram_cjk_font() -> Option<&'static [u8]> {
     static BYTES: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
-    *BYTES.get_or_init(|| {
-        cjk_font_bytes().or_else(|| system_cjk_font().map(|bytes| &*Box::leak(bytes.into())))
-    })
+    *BYTES.get_or_init(|| preferred_cjk_font().or_else(system_cjk_font))
 }
 
-/// 向系統查詢繁體中文字型，回傳只含那一款字型的檔案內容。
-fn system_cjk_font() -> Option<Vec<u8>> {
+/// 系統替繁體中文（沒有的話，不分地區的漢字）建議的字型。
+fn system_cjk_font() -> Option<&'static [u8]> {
     use fontique::{FallbackKey, Language, Script};
-    // 先指名繁體的黑體。只問系統的話，macOS 可能給簡體的 Heiti SC，Linux 可能給明體
-    const PREFERRED: [&str; 6] = [
-        "PingFang TC",
-        "Heiti TC",
-        "Noto Sans CJK TC",
-        "Noto Sans TC",
-        "Source Han Sans TC",
-        "Source Han Sans TW",
-    ];
     let (mut collection, mut cache) = new_collection();
-    let mut ids: Vec<_> = PREFERRED
-        .iter()
-        .filter_map(|name| collection.family_id(name))
-        .collect();
     let han = Script::from_bytes(*b"Hani");
     let taiwan = Language::parse("zh-TW").ok();
+    let mut ids = Vec::new();
     for locale in [taiwan.as_ref(), None] {
         ids.extend(collection.fallback_families(FallbackKey::new(han, locale)));
     }
-    ids.into_iter().find_map(|id| {
-        let font = load_face(&collection.family(id)?, &mut cache)?;
-        // 新版 macOS 的蘋方用的是這裡畫不出來的字形格式，要確認真的有外框
-        has_outlines(&font.bytes, font.index, "中文圖體")
-            .then(|| single_face(&font.bytes, font.index))?
-    })
+    ids.into_iter()
+        .find_map(|id| cjk_face(&mut collection, &mut cache, id))
+}
+
+/// 載入這個家族的一般粗細，取出單獨一款；畫不出中文的回傳 `None`。
+fn cjk_face(
+    collection: &mut Collection,
+    cache: &mut SourceCache,
+    id: fontique::FamilyId,
+) -> Option<&'static [u8]> {
+    let family = collection.family(id)?;
+    let face = regular_face(&family)?;
+    let blob = face.load(Some(cache))?;
+    let (bytes, index) = (blob.as_ref(), face.index());
+    // 新版 macOS 的蘋方用的是這裡畫不出來的字形格式，要確認真的有外框
+    if !has_outlines(bytes, index, "中文圖體") {
+        return None;
+    }
+    single_face(bytes, index).map(|bytes| &*Box::leak(bytes.into_boxed_slice()))
 }
 
 /// 這個字型是不是每個字都有外框可畫。
@@ -484,17 +501,17 @@ mod tests {
     /// Linux 機器上沒有中文字型（例如精簡的容器、CI）就跳過；macOS 一定有，不能跳過。
     #[test]
     fn diagram_font_is_one_face_that_draws_chinese() {
-        let Some(bytes) = system_cjk_font() else {
+        let Some(bytes) = diagram_cjk_font() else {
             assert!(!cfg!(target_os = "macos"), "macOS 應該找得到中文字型");
             eprintln!("這台機器沒有中文字型，跳過");
             return;
         };
         assert!(!bytes.starts_with(b"ttcf"), "應該只有一款字型");
-        assert!(has_outlines(&bytes, 0, "中文圖體"));
+        assert!(has_outlines(bytes, 0, "中文圖體"));
         // 有 Noto Sans CJK 的機器（Ubuntu 預設）要拿到繁體的那一款，不是第一款的日文
-        if load_family(Some("Noto Sans CJK TC")).is_some() && !cfg!(target_os = "macos") {
+        if load_family(Some("Noto Sans CJK TC")).is_some() && cfg!(target_os = "linux") {
             use skrifa::{FontRef, MetadataProvider, string::StringId};
-            let font = FontRef::new(&bytes).unwrap();
+            let font = FontRef::new(bytes).unwrap();
             let name: String = font
                 .localized_strings(StringId::FAMILY_NAME)
                 .english_or_first()
@@ -502,6 +519,32 @@ mod tests {
                 .chars()
                 .collect();
             assert_eq!(name, "Noto Sans CJK TC");
+        }
+    }
+
+    /// 向系統查到的要和 Windows 內建的微軟正黑體一模一樣：每個資料表都相同，字形、基準線與行高就不會變。
+    #[cfg(windows)]
+    #[test]
+    fn windows_uses_the_regular_face_of_microsoft_jhenghei() {
+        use skrifa::{FontRef, raw::TableProvider as _};
+        let Ok(file) = std::fs::read(r"C:\Windows\Fonts\msjh.ttc") else {
+            return; // 這台機器沒有微軟正黑體
+        };
+        let expected = FontRef::from_index(&file, 0).unwrap();
+        let found = FontRef::new(preferred_cjk_font().expect("應該查得到微軟正黑體")).unwrap();
+        let tags = |font: &FontRef| {
+            let records = font.table_directory().table_records();
+            records.iter().map(|r| r.tag()).collect::<Vec<_>>()
+        };
+        assert_eq!(tags(&found), tags(&expected));
+        for tag in tags(&expected) {
+            let table = |font: &FontRef| font.data_for_tag(tag).map(|d| d.as_bytes().to_vec());
+            assert!(table(&found) == table(&expected), "{tag} 不一樣");
+        }
+        // 介面與等寬字型鏈都要用它
+        let fonts = build_fonts(None);
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            assert!(fonts.families[&family].contains(&"cjk".to_string()));
         }
     }
 
