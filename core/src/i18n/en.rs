@@ -364,8 +364,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Line {}: interpolation needs two items, “start, end”, for example {}",
     ),
     (
-        "第 {} 行：mode 只能是 code、markup、markdown、config",
-        "Line {}: mode must be code, markup, markdown, or config",
+        "第 {} 行：mode 只能是 code、markup、markdown、css、config",
+        "Line {}: mode must be code, markup, markdown, css, or config",
     ),
     ("缺少 extensions", "Missing extensions"),
     (
