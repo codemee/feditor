@@ -358,7 +358,7 @@ mod tests {
     /// 中文要畫得出來，用的是系統的繁體中文字型。Linux 沒裝中文字型（CI）就跳過。
     #[test]
     fn chinese_text_is_drawn_with_the_traditional_font() {
-        if fonts::system_cjk_font().is_none() {
+        if fonts::diagram_cjk_font().is_none() {
             assert!(!cfg!(any(windows, target_os = "macos")), "應該有中文字型");
             eprintln!("這台機器沒有中文字型，跳過");
             return;

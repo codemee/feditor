@@ -18,7 +18,7 @@
 - **Linux: "FEditor is not responding" no longer appears while a file dialog is open**, whether you are opening files, saving as, choosing a folder or running a macro from a file. While you choose, the FEditor window is dimmed and says it is waiting for you; it returns to normal when you are done.
 - **Waiting for your answer to a macro's `editor.alert` or `editor.confirm` no longer counts as not responding**, nor towards the 5-second time limit (which used to abort the macro). The dialogs now use FEditor's own style and have a "Stop macro" button; Linux no longer needs zenity for them.
 - **Linux: saving a preview image as SVG or PNG** no longer counts as not responding while the file dialog is open.
-- **Linux, macOS: Chinese text in Mermaid and DOT diagrams no longer turns into boxes.** Diagrams could only fall back to Windows' Microsoft JhengHei for Chinese; they now look for a Traditional Chinese font on the system (such as Noto Sans CJK TC or PingFang).
+- **Linux, macOS: Chinese text in Mermaid and DOT diagrams no longer turns into boxes.** Diagrams could only fall back to Windows' Microsoft JhengHei for Chinese; they now look for a Traditional Chinese font on the system (such as Noto Sans CJK TC or PingFang). Windows uses the same lookup instead of a fixed font file path, and still prefers Microsoft JhengHei.
 - **The SVG preview now shows text.** Text (`<text>`) in SVGs was missing on every platform, English included. SVGs returned by preview plugins and SVG images in Markdown are fixed as well. If the requested font is not installed, a similar one is used, and Chinese uses the system's Traditional Chinese font.
 
 ## [0.37.0] - 2026-12-26
