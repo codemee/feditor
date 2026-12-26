@@ -9,7 +9,7 @@ shot=$2
 dir=$(mktemp -d)
 tar -xzf "$tarball" -C "$dir"
 
-ldd --version | head -n 1
+ldd --version | sed -n 1p  # 不用 head：它提早結束時 ldd 會收到 SIGPIPE，pipefail 讓整個測試偶爾失敗
 # glibc 太舊時，這裡就會因為找不到 GLIBC_2.xx 而失敗
 "$dir/feditor" --version
 
