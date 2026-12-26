@@ -5,10 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-egui-kit-scheme = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.5" }
-egui-kit-syntax = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.5" }
-egui-kit-tr = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.5" }
-egui-kit-markdown = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.5" }
+egui-kit-scheme = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.6" }
+egui-kit-syntax = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.6" }
+egui-kit-tr = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.6" }
+egui-kit-markdown = { git = "https://github.com/codemee/egui-kit.git", tag = "v0.2.6" }
 alacritty_terminal = "0.26.0"
 polling = "3"
 csv = "1.4.0"

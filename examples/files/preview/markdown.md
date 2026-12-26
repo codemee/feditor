@@ -47,4 +47,8 @@ digraph { rankdir=LR; a [label="開始 Start"]; b [label="結束 End"]; a -> b [
 
 ## SVG 圖片
 
-<img src="text.svg" alt="含有文字的 SVG" width="340">
+![含有文字的 SVG](text.svg)
+
+指定寬度的 `<img>`：
+
+<img src="text.svg" alt="縮小的 SVG" width="200">
