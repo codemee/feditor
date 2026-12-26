@@ -180,7 +180,14 @@ The buttons of **confirmation dialogs** (unsaved changes, rename, delete, instal
   ![The toolbar in a narrow window](docs/images/titlebar-narrow.png)
 
 - The taskbar and Alt+Tab still show "file name - FEditor"; the version number is on the "About" page of the settings panel.
-- macOS keeps the system red/yellow/green buttons, with the toolbar on a transparent title bar and room left for the buttons; see [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md). Linux, like Windows, drops the system title bar and lets the toolbar double as one: three buttons (minimize, maximize, close) on the right, and the edges and corners of the window can be dragged to resize. For the Windows details see [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md).
+- macOS keeps the system red/yellow/green buttons, with the toolbar on a transparent title bar and room left for the buttons; see [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md).
+- On Linux the toolbar doubles as the title bar as on Windows, and the window looks like other GNOME programs:
+  - The window has rounded corners and a shadow; corners are square when maximized (no shadow on X11).
+  - Minimize, maximize and close are round buttons with icons from the system theme. Their position and order follow the GNOME setting; restart FEditor after changing it.
+
+  ![The window on Linux](docs/images/linux-window.png)
+
+- For the technical details see [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md) and [Linux: rounded window and window buttons](docs/linux-window.en.md).
 
 The left of the status bar shows the file path; the right shows this file's format settings: **language** (syntax highlighting), **encoding** (with BOM), **line ending**, and **reload** (re-read the file with a chosen encoding when auto-detection got it wrong), plus the caret position "Line X, Col Y" (whether a full-width character counts as 1 or 2 columns is a setting). Above the status bar is the **output panel** for messages about opened files, warnings, errors and macro output; it is collapsed to one line by default and pops open temporarily when an error appears.
 
@@ -387,6 +394,7 @@ The full API and the header markers are in [Macros](docs/macros.en.md); examples
 - [Command line and single-instance communication](docs/cli-ipc.en.md): the protocol behind the `feditor terminal` subcommands, terminal ids, and alternative transports.
 - [Design proposal: messaging a FEditor on another machine in the LAN](docs/lan-messaging.en.md): extending `feditor terminal send` to the LAN: feasibility, security requirements, pairing and encryption, phases (not implemented).
 - [macOS: the toolbar doubles as the title bar](docs/macos-titlebar.en.md): transparent title bar, aligning the traffic lights and full screen handling, written so it can be applied to other eframe apps.
+- [Linux: rounded window and window buttons](docs/linux-window.en.md): rounded corners, the shadow, and button icons and placement that follow the system.
 - [Custom title bar and Windows 11 Snap Layouts](docs/windows-titlebar.en.md): folding the title bar into the toolbar, resizing from the window edges, and what it took to make the Snap Layouts flyout appear.
 - [Troubleshooting log: the window shakes while dragging its edge](docs/troubleshooting-resize-jitter.en.md): backend comparisons and validation of DX12/DirectComposition, replacing OpenGL and removing the one-pixel maximization exception.
 - [Voice input](docs/voice-input.en.md): how voice input tools such as Quick Write find FEditor's text inputs, what each part does and what to watch for.

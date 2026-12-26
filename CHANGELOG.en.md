@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-26
+
+### Improved
+- **On Linux the window now has rounded corners and a shadow**, like other GNOME programs; corners are square when maximized, and there is no shadow on X11. Minimize, maximize and close are round buttons with icons from the system theme, placed and ordered as set in GNOME.
+
 ## [0.35.0] - 2026-12-25
 
 ### Added

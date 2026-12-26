@@ -10,9 +10,9 @@ Windows 版把系統標題列拿掉，改由**主工具列兼任標題列**。�
 |---|---|---|
 | Windows | 自繪（本文件） | 自己攔 `WM_NCHITTEST`（`ui/src/win_frame.rs`） |
 | macOS | 系統標題列透明、工具列疊在上面（見 [macos-titlebar.md](macos-titlebar.md)） | 系統處理 |
-| Linux | 自繪（同 Windows，沒有貼齊版面選單） | 視窗四周與四角的隱形區域，按下去送 `BeginResize` 給視窗管理員（`window_chrome::resize_edges`） |
+| Linux | 自繪（版面同 Windows，外觀見 [linux-window.md](linux-window.md)；沒有貼齊版面選單） | 視窗四周與四角的隱形區域，按下去送 `BeginResize` 給視窗管理員（`window_chrome::resize_edges`） |
 
-Linux 也自繪（macOS 用另一種做法，不自繪）：沒有系統標題列就沒有系統的縮放邊框，所以 `resize_edges` 在視窗四周放 5 像素寬的隱形區域、四角 10×10，按下去請視窗管理員開始縮放，並畫一圈 1 像素邊框；最大化與全螢幕時不啟用。Wayland 沒有系統陰影與圓角。開關是 `ui/src/window_chrome.rs` 的 `CUSTOM`。
+Linux 也自繪（macOS 用另一種做法，不自繪）：沒有系統標題列就沒有系統的縮放邊框，所以 `resize_edges` 在視窗四周放 5 像素寬的隱形區域、四角 10×10，按下去請視窗管理員開始縮放，並畫一圈 1 像素邊框；最大化與全螢幕時不啟用。圓角、陰影與圓形按鈕見 [Linux：圓角視窗與視窗按鈕](linux-window.md)。開關是 `ui/src/window_chrome.rs` 的 `CUSTOM`。
 
 ## 版面
 

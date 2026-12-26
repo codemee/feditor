@@ -169,7 +169,14 @@ B：feditor terminal send -t id:3 "看完了，沒問題" --paste -e     ← 用
   ![窄視窗的工具列](docs/images/titlebar-narrow.png)
 
 - 工作列與 Alt+Tab 仍顯示「檔名 - FEditor」；版本號在設定面板的「關於」頁。
-- macOS 保留系統的紅黃綠按鈕，工具列疊在透明的標題列上，左邊空出按鈕的位置，見 [macOS：工具列兼任標題列](docs/macos-titlebar.md)；Linux 和 Windows 一樣拿掉系統標題列，由工具列兼任：右邊有最小化、最大化、關閉三顆鈕，視窗四周與四角可以拖曳縮放。Windows 的技術細節見[自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)。
+- macOS 保留系統的紅黃綠按鈕，工具列疊在透明的標題列上，左邊空出按鈕的位置，見 [macOS：工具列兼任標題列](docs/macos-titlebar.md)。
+- Linux 和 Windows 一樣由工具列兼任標題列，外觀則和 GNOME 的程式一致：
+  - 視窗是圓角、有陰影，最大化時是方角（X11 沒有陰影）。
+  - 最小化、最大化、關閉是圓形按鈕，圖示取自系統主題，位置與順序依 GNOME 的設定；改了設定要重新開啟 FEditor。
+
+  ![Linux 的視窗](docs/images/linux-window.png)
+
+- 技術細節見[自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)與 [Linux：圓角視窗與視窗按鈕](docs/linux-window.md)。
 
 狀態列左側是檔案路徑，右側是這個檔案的格式設定：**語言**（語法上色）、**編碼**（含 BOM）、**換行**、**重新載入**（自動偵測編碼錯誤時，改以指定編碼重新讀取），以及游標位置「行 X，欄 Y」（欄號裡全形字算 1 欄或 2 欄，可在設定面板選）。狀態列上方是**輸出面板**，放開檔訊息、警告、錯誤與巨集的輸出，預設收合成一條，出現錯誤時會暫時彈開。
 
@@ -376,6 +383,7 @@ Markdown 裡的 ` ```mermaid ` 程式碼區塊會畫成**流程圖、循序圖�
 - [命令列與單一執行個體的通訊](docs/cli-ipc.md)：`feditor terminal` 各子命令的協定、終端機編號，以及傳輸層的替代方案。
 - [設計提案：區網內送訊息給別台機器的 FEditor](docs/lan-messaging.md)：把 `feditor terminal send` 延伸到區網的可行性、安全要求、配對與加密、分階段做法（尚未實作）。
 - [macOS：工具列兼任標題列](docs/macos-titlebar.md)：透明標題列、紅黃綠按鈕對齊與全螢幕處理，可照著套用到其他 eframe 應用程式。
+- [Linux：圓角視窗與視窗按鈕](docs/linux-window.md)：圓角、陰影，以及依系統設定的按鈕圖示與位置。
 - [自繪標題列與 Windows 11 貼齊版面](docs/windows-titlebar.md)：標題列併進工具列、視窗邊緣縮放，以及讓貼齊版面選單出現的做法。
 - [排錯紀錄：拖曳視窗邊緣時畫面抖動](docs/troubleshooting-resize-jitter.md)：各後端的實驗結果，以及改用 DX12／DirectComposition、移除 OpenGL 與最大化 1 像素例外的驗證。
 - [語音輸入](docs/voice-input.md)：Quick Write 等語音輸入工具怎麼找到 FEditor 的輸入框、各處的做法與注意事項。
