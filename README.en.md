@@ -213,13 +213,15 @@ The left of the status bar shows the file path; the right shows this file's form
 
 The **eye** button on the toolbar opens a preview pane to the right of the current pane, showing a preview of the **document that currently has the focus**, updated as you type, and also when another program changes the file (the editor reloads it automatically). There is only one preview pane in the whole program, shared by all documents. **The preview of Markdown scrolls together with the editor**: scroll one side and the other follows to the matching passage (it can be turned off on the "Preview" page of the settings).
 
+The kind of preview is decided first by the file type chosen under "Language" in the status bar, so a new, unsaved document set to Markdown can be previewed as you edit. With "Auto" the file extension decides, and the content is examined only when there is no extension. "設定檔" (config files) and "HTML/XML" cover several formats; when the extension does not tell them apart, the content decides between TOML and YAML, and whether it is an SVG.
+
 | File | What the preview looks like |
 |---|---|
 | Markdown (`.md`) | Headings, bold / italic, links, lists, quotes, code blocks, tables (with column alignment), local images; of the HTML only `<kbd>`, `<picture>` / `<img>` (picking the image for the light or dark theme) and `<br>` are understood |
 | CSV, TSV | A table with draggable column widths |
 | JSON, TOML, YAML | A collapsible tree; on a syntax error, the line and column of the error |
 | SVG | The drawing itself, updated as you edit; scales with the preview font size (Ctrl +/−, Ctrl+wheel), scroll when zoomed in |
-| Diagram files: Mermaid (`.mmd`), DOT (`.dot`, `.gv`) | The whole file drawn as one diagram, updated as you edit; copying, saving and scaling work as for diagrams in Markdown (see below) |
+| Diagram files: Mermaid (`.mmd`, `.mermaid`), DOT (`.dot`, `.gv`) | The whole file drawn as one diagram, updated as you edit; copying, saving and scaling work as for diagrams in Markdown (see below) |
 
 More about the Markdown preview: the **front matter** between `---` lines at the top is drawn as a tinted block with colored bold field names; a code block with a language (` ```rust `, ` ```py `…) is **syntax highlighted** with the editor's color scheme; quotes, tables and inline code each have their own background, and lines and headings have more room.
 
@@ -227,7 +229,7 @@ A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diag
 
 - **Math**: `$E = mc^2$` (inline, baseline aligned with the text beside it) and `$$…$$` (display, centered) in Markdown are drawn as typeset LaTeX formulas, also in headings, quotes and tables; the color and size follow the preview, and **Copy** / **Save** buttons appear over a formula: copy its LaTeX source, image or SVG, or save it as an SVG / PNG file. A mistake shows the source and the reason. See [Math preview](docs/math-preview.en.md).
 
-Links in the preview: URLs, e-mail addresses and the like go to the default browser; a link to a **local file** (a relative path is relative to the document's folder) opens in a new editor tab, or switches to it if it is already open. While the preview pane has input focus (click it), you can browse the Markdown preview with the keyboard:
+Links in the preview: URLs, e-mail addresses and the like go to the default browser; a link to a **local file** (a relative path is relative to the document's folder) opens in a new editor tab, or switches to it if it is already open; an `ssh://` link first shows the host, user and port, and runs `ssh` in a new terminal tab only after you press "Connect" (the `ssh` command must be installed). While the preview pane has input focus (click it), you can browse the Markdown preview with the keyboard:
 
 | Key | Action |
 |---|---|
@@ -284,7 +286,7 @@ The `>_` toolbar button (Ctrl+Shift+`) adds a terminal running the system's defa
 - **Line operations**: Alt+Up / Down move a line, Shift+Alt+Up / Down duplicate it, Ctrl+Shift+K deletes it, Ctrl+/ toggles a comment, Ctrl+] / Ctrl+[ indent and unindent.
 - **Drag and drop text**: press on selected text and drag to move it to where you release (a line marks the drop position and a translucent copy of the text follows the pointer; hold Ctrl, Cmd on macOS, when releasing to copy instead; Esc cancels). A move is a single undo step. **Windows**: you can also drag text in from a browser or another program, into the editor (inserted where you release) or into a terminal (pasted).
 - **Multiple carets and rectangular selection**: Ctrl+click adds a caret, Ctrl+D selects the next occurrence of the same text, Alt+drag selects a rectangle, Esc returns to a single caret.
-- **Word wrap**, **syntax highlighting** (Rust, C/C++, Java/C#, JavaScript/TypeScript, Python, Go, Shell, SQL, CSS, Lua, JSON, TOML/INI/YAML/.env, HTML/XML, Markdown and more; pick the language by hand in the status bar, or define your own), **line numbers** and **showing whitespace** can all be toggled in the settings panel.
+- **Word wrap**, **syntax highlighting** (Rust, C/C++, Java/C#, JavaScript/TypeScript, Python, Go, Shell, SQL, CSS, Lua, JSON, TOML/INI/YAML/.env, HTML/XML, Markdown, Mermaid, DOT and more; pick the language by hand in the status bar, or define your own), **line numbers** and **showing whitespace** can all be toggled in the settings panel.
 - **Undo** works in units of "one operation": continuous typing and continuous deletion count as one step each; a single replace, replace all, and a whole macro are one step each.
 - **IME**: composition text is drawn at the caret with an underline and does not pollute the undo history; the candidate window sits at the composition.
 - **File format**: the encoding is detected automatically (BOM → UTF-8 → Big5, etc.), the original line ending (CRLF / LF / CR) is remembered and restored on save; saving writes a temporary file and renames it, a character the target encoding cannot represent makes the save **fail** instead of being silently replaced, and overwriting is refused when the file had bytes that could not be decoded.

@@ -139,7 +139,7 @@ impl PreviewPane {
 /// 更新預覽之後的狀態。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// 這個檔案沒有可用的預覽（沒存過檔、或副檔名沒有對應的渲染器）。
+    /// 這個檔案沒有可用的預覽（選的檔案類型、或自動時的副檔名，沒有對應的渲染器）。
     NoRenderer,
     /// 還沒有任何結果（第一次轉換中）。
     Working,
@@ -270,8 +270,16 @@ impl App {
             Some(p) => p.source = source,
             None => return Status::NoRenderer,
         }
-        let Some((path, revision, load_id, len)) = self.source_doc(source).map(|d| {
+        let Some((renderer, path, revision, load_id, len)) = self.source_doc(source).map(|d| {
+            let head = d.buffer.len_chars().min(preview::HEAD_CHARS);
             (
+                preview::resolve(
+                    d.lang,
+                    crate::document_lang(d),
+                    d.path.as_deref(),
+                    &d.buffer.slice(0..head),
+                    &self.preview_plugins,
+                ),
                 d.path.clone(),
                 d.buffer.revision(),
                 d.load_id,
@@ -280,7 +288,7 @@ impl App {
         }) else {
             return Status::NoRenderer;
         };
-        let Some(renderer) = preview::resolve(path.as_deref(), &self.preview_plugins) else {
+        let Some(renderer) = renderer else {
             return Status::NoRenderer;
         };
         let key = Key {
@@ -458,7 +466,7 @@ impl App {
                 Status::NoRenderer => {
                     ui.label(
                         egui::RichText::new(t(
-                            "這個檔案沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG、Mermaid、DOT（檔案要有副檔名），也可以在預覽資料夾放外掛",
+                            "這份文件沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG、Mermaid、DOT（依狀態列選的語言，選「自動」時看副檔名），也可以在預覽資料夾放外掛",
                         ))
                         .weak(),
                     );
@@ -522,6 +530,12 @@ impl App {
                     }
                     if let Some(p) = self.previews.get_mut(&id) {
                         p.sync = sync;
+                    }
+                    // 點了 ssh:// 連結：不交給瀏覽器，下一個畫面問要不要連線（`App::ask_next_ssh`）
+                    let ssh = crate::open_url::take_ssh_urls(ui.ctx());
+                    if !ssh.is_empty() {
+                        self.queue_ssh(ssh);
+                        ui.ctx().request_repaint();
                     }
                     // 點了指向本機檔案的連結：在編輯器開啟（其他連結已經交給瀏覽器了）
                     if let Some(url) = crate::preview_ui::take_clicked_link(ui.ctx()) {

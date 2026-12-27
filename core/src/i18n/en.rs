@@ -790,8 +790,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("使用者：{}", "User: {}"),
     ("連接埠：{}", "Port: {}"),
     (
-        "這是網頁或其他程式要求的連線，請確認是你認得的主機。",
-        "A web page or another program asked for this connection. Make sure you recognize the host.",
+        "連結可能來自別人寫的文件、網頁或其他程式，請確認是你認得的主機。",
+        "The link may come from a document someone else wrote, a web page or another program. Make sure you recognize the host.",
     ),
     ("連線(&N)", "Co&nnect"),
     ("無法開啟這個 ssh 網址", "Cannot open this ssh link"),
@@ -1477,8 +1477,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ),
     ("正在產生預覽…", "Rendering the preview…"),
     (
-        "這個檔案沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG、Mermaid、DOT（檔案要有副檔名），也可以在預覽資料夾放外掛",
-        "This file has no preview: Markdown, CSV, TSV, JSON, TOML, YAML, SVG, Mermaid, and DOT are built in (the file needs an extension), and you can add plugins in the preview folder",
+        "這份文件沒有預覽：內建支援 Markdown、CSV、TSV、JSON、TOML、YAML、SVG、Mermaid、DOT（依狀態列選的語言，選「自動」時看副檔名），也可以在預覽資料夾放外掛",
+        "This document has no preview: Markdown, CSV, TSV, JSON, TOML, YAML, SVG, Mermaid, and DOT are built in (chosen by the language in the status bar, or by the file extension when it is set to Auto), and you can add plugins in the preview folder",
     ),
     (
         "窗格太窄，放不下預覽",
