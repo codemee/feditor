@@ -14372,6 +14372,61 @@ mod tests {
         assert!(list.contains("審查") && list.contains("伺服器"), "{list}");
     }
 
+    /// 管理員終端機不收外面送來的東西：不然一般權限的程式就能以系統管理員身分執行指令。
+    #[test]
+    fn nothing_can_be_sent_into_an_administrator_terminal() {
+        use crate::cli::SendItem::{Key, Text};
+        let mut app = App::new(None, Settings::default());
+        app.new_terminal();
+        app.doc.terminal.as_mut().unwrap().set_custom_name("一般");
+        let normal = app.doc.terminal.as_ref().unwrap().uid();
+        app.new_terminal();
+        let admin = app.doc.terminal.as_mut().unwrap();
+        admin.set_custom_name("管理員");
+        admin.set_elevated();
+        let admin = admin.uid();
+        let request = |name: Option<&str>, id: Option<u64>, from: Option<u64>, remote: bool| {
+            let (reply, _rx) = std::sync::mpsc::channel();
+            single_instance::SendRequest {
+                terminal: name.map(str::to_owned),
+                terminal_id: id,
+                items: vec![Text("whoami".into()), Key("Enter".into())],
+                paste: false,
+                delay_ms: None,
+                new_terminal: None,
+                from_uid: from,
+                lookup: false,
+                list: false,
+                remote: remote.then(|| "機器B@192.168.1.5".to_owned()),
+                reply,
+            }
+        };
+        let pending = |app: &mut App, uid: u64| -> String {
+            app.all_terminals_mut()
+                .into_iter()
+                .find(|t| t.uid() == uid)
+                .unwrap()
+                .pending_text()
+        };
+        // 用名稱、用編號、沒指定（作用中的就是它）、帶寄件人，以及區網的另一台機器
+        for r in [
+            request(Some("管理員"), None, None, false),
+            request(None, Some(admin), None, false),
+            request(None, None, None, false),
+            request(None, Some(admin), Some(normal), false),
+            request(Some("管理員"), None, None, true),
+            request(None, Some(admin), Some(3), true),
+        ] {
+            let err = app.handle_send(&r).unwrap_err();
+            assert!(err.contains("系統管理員"), "{err}");
+        }
+        assert_eq!(pending(&mut app, admin), "", "一個字都不能進去");
+        // 其他終端機照常；從管理員終端機送出去也可以
+        assert!(app.handle_send(&request(Some("一般"), None, None, false)).is_ok());
+        assert!(app.handle_send(&request(Some("一般"), None, Some(admin), false)).is_ok());
+        assert!(pending(&mut app, normal).starts_with("whoami\r"));
+    }
+
     /// 沒人用的埠（先綁一個臨時埠再放掉）：平行跑的測試之間不會搶到同一個。
     fn free_test_port() -> u16 {
         std::net::TcpListener::bind(("0.0.0.0", 0))

@@ -87,6 +87,7 @@ The event loop only understands `EventedPty`. `alacritty_terminal` keeps the par
 | Another program pretending to be the helper | The first message must carry the one-time code; FEditor compares it in constant time (it does not get faster or slower depending on which byte differs) and refuses a mismatch |
 | An unattended administrator process | The shell lives in a Job object set to "kill everything when the Job closes"; when the helper exits or the connection drops, the shell and the programs it started end with it |
 | Silent privilege escalation | Every administrator terminal shows UAC once, and opens only after the user presses "Yes" |
+| Normal-privilege programs running commands in it with `feditor terminal send` | Anything sent to an administrator terminal is refused, including from paired machines in the LAN (`TerminalPane::send_input_delayed`) |
 | Garbage data | Frame length is capped; unknown types and malformed data drop the connection without guessing |
 | An elevated terminal forgotten in the background | The tab carries a shield, an accent-colored label and an accent-colored frame around the whole pane, and its name gets "(Admin)" |
 
@@ -94,6 +95,7 @@ The event loop only understands `EventedPty`. `alacritty_terminal` keeps the par
 
 - **Other programs of the same user**: the one-time code is in the socket's file name, which other programs of the same account can see. They could connect before the real helper and **impersonate** it, making the administrator terminal show content they forged; this does not give them administrator rights (the real helper accepts no commands). Possible hardening: put the socket in a folder only the user can enter, and confirm with `SIO_AF_UNIX_GETPEERPID` that the connecting process is the one just started.
 - **Programs that can inject into FEditor**: a program that can drive FEditor can send input to the administrator terminal. This is the price of operating an administrator shell from a normal-privilege window.
+- **Running all of FEditor as administrator** (`--instance admin`): its terminals all have administrator rights but were not opened this way, so `feditor terminal send` is not refused.
 - **UAC asking for another administrator's name and password**: the helper then runs as a different user and cannot reach the original user's temp folder, so a timeout or connection error is shown. Not tested.
 
 ## 5. Limits

@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Security
+- **Windows: `feditor terminal send` can no longer type into a terminal running as administrator.** It reports an error, both on this machine and from another machine in the LAN. Until now a normal-privilege program could use it to run commands there. `terminal list` still lists it.
+
 ### Improved
 - **The preview now goes by the file type you choose**: pick a type such as Markdown or JSON under "Language" in the status bar, and a new document that has not been saved can be previewed as you edit, as can a file with the wrong extension. With "Auto" the extension still decides; for unsaved documents the type is detected from the content (JSON, for example). Choosing a type that has no preview (plain text included) shows no preview.
 - **CSV, TSV, Mermaid and DOT are in the "Language" list**: choose one to preview a new document. Mermaid and DOT are syntax highlighted too.
