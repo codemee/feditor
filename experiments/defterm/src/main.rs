@@ -142,6 +142,16 @@ fn main() {
             GetTokenInformation(t, TokenElevationType, Some(&mut e as *mut _ as _), 4, &mut n).unwrap();
             log(&format!("{} elevation_type={e}", a[2]));
         },
+        // 直接問 COM：這個程序建不建得出 OpenConsole 的交接類別
+        Some("create") => unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let id = GUID::from_u128(u128::from_str_radix(&a[3].replace('-', ""), 16).unwrap());
+            let r: Result<IUnknown> = CoCreateInstance(&id, None, CLSCTX_LOCAL_SERVER);
+            // IConsoleHandoff：要有介面轉接元件才拿得到
+            const ICONSOLE: GUID = GUID::from_u128(0xE686C757_9A35_4A1C_B3CE_0BCC8B5C69F4);
+            let q = r.as_ref().map(|u| { let mut p = std::ptr::null_mut(); u.query(&ICONSOLE, &mut p) });
+            log(&format!("{} create={:?} IConsoleHandoff={q:?}", a[2], r.as_ref().map(|_| "ok").map_err(|e| e.code())));
+        },
         _ => {}
     }
 }

@@ -28,6 +28,35 @@ function Try-It($title,[switch]$medium,[switch]$runas,[scriptblock]$before,$wait
 }
 
 if($part -eq 'inner'){ . "$here\inner.ps1"; exit 0 }
+function Machine-OpenConsole {   # 把 Windows Terminal 附的交接元件複製一份，登記給整台電腦
+  $w=(Get-AppxPackage Microsoft.WindowsTerminal).InstallLocation; $M='C:\Program Files\DeftermProbe'
+  New-Item $M -ItemType Directory -Force | Out-Null; Copy-Item "$w\OpenConsole.exe","$w\OpenConsoleProxy.dll" $M
+  $x=[xml](Get-Content "$w\AppxManifest.xml" -Raw)
+  $k="HKLM:\Software\Classes\CLSID\$OC\LocalServer32"; New-Item $k -Force | Out-Null; Set-ItemProperty $k '(default)' "`"$M\OpenConsole.exe`""
+  foreach($s in $x.GetElementsByTagName('com:ProxyStub')){ $k="HKLM:\Software\Classes\CLSID\{$($s.Id)}\InprocServer32"; New-Item $k -Force | Out-Null; Set-ItemProperty $k '(default)' "$M\OpenConsoleProxy.dll"; Set-ItemProperty $k ThreadingModel Both; "  proxy $($s.Id)" }
+  foreach($s in $x.GetElementsByTagName('com:Interface')){ $k="HKLM:\Software\Classes\Interface\{$($s.Id)}\ProxyStubClsid32"; New-Item $k -Force | Out-Null; Set-ItemProperty $k '(default)' "{$($s.ProxyStubClsid)}"; "  interface $($s.Id) -> $($s.ProxyStubClsid)" }
+}
+function Ask($who){ Start-Process $P "create `"$who`" 2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69"; Start-Sleep 4 }
+function Inner($what){
+  Copy-Item "$here\run.ps1","$here\inner.ps1","$here\ask.ps1" $D -Force
+  $q=Start-Process powershell "-NoProfile -ExecutionPolicy Bypass -File $D\run.ps1 -part $what" -Credential $cred -WorkingDirectory $D -LoadUserProfile -PassThru -RedirectStandardOutput "$D\inner.txt" -RedirectStandardError "$D\inner.err"
+  $null=$q.WaitForExit(100000); Get-Content "$D\inner.txt"; Get-Content "$D\inner.err" | select -First 12
+}
+if($part -eq 'ask'){ . "$here\ask.ps1"; exit 0 }
+if($part -eq 'why'){
+  $sec=ConvertTo-SecureString ('P!'+[guid]::NewGuid().ToString('N')) -AsPlainText -Force
+  New-LocalUser probeadmin -Password $sec | Out-Null; Add-LocalGroupMember Administrators probeadmin
+  $cred=New-Object pscredential '.\probeadmin',$sec
+  Say 'before: runner'; Ask 'runner'; Get-Content "$D\log.txt"; Remove-Item "$D\log.txt"
+  Say 'before: split-token admin'; Inner ask
+  Say 'register a machine-wide copy of OpenConsole + proxy'; Machine-OpenConsole
+  Remove-Item "$D\log.txt" -ea 0; Say 'after: runner'; Ask 'runner'; Get-Content "$D\log.txt"; Remove-Item "$D\log.txt"
+  Say 'after: split-token admin'; Inner ask
+  RegClass HKLM $C2; Choose $OC "{$C2}"
+  Try-It 'W1 runner, ELEVATED program, everything in HKLM' -wait 7
+  Try-It 'W2 runner, ELEVATED program, bridged to MEDIUM' -wait 7 -before { & $P medium "$P bridge" }
+  Say 'split-token admin, everything in HKLM'; Inner inner
+  exit 0 }
 if($part -eq 'split'){
   & $P who runner; Start-Sleep 2; Get-Content "$D\log.txt"
   $pw='P!'+[guid]::NewGuid().ToString('N'); $sec=ConvertTo-SecureString $pw -AsPlainText -Force
