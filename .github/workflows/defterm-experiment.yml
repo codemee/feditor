@@ -1,0 +1,19 @@
+# 暫時的實驗：預設終端機的缺口評估，只在這個分支執行，不合併
+name: defterm experiment
+on:
+  push:
+    branches: [claude/project-thread-8sfktm]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: experiments/defterm/run.ps1
