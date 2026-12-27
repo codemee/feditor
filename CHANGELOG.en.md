@@ -6,6 +6,7 @@
 
 ### Improved
 - **The preview now goes by the file type you choose**: pick a type such as Markdown or JSON under "Language" in the status bar, and a new document that has not been saved can be previewed as you edit, as can a file with the wrong extension. With "Auto" the extension still decides; for unsaved documents the type is detected from the content (JSON, for example). Choosing a type that has no preview (plain text included) shows no preview.
+- **CSV, TSV, Mermaid and DOT are in the "Language" list**: choose one to preview a new document. Mermaid and DOT are syntax highlighted too.
 
 ## [0.39.0] - 2026-12-27
 

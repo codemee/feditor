@@ -213,7 +213,7 @@ The left of the status bar shows the file path; the right shows this file's form
 
 The **eye** button on the toolbar opens a preview pane to the right of the current pane, showing a preview of the **document that currently has the focus**, updated as you type, and also when another program changes the file (the editor reloads it automatically). There is only one preview pane in the whole program, shared by all documents. **The preview of Markdown scrolls together with the editor**: scroll one side and the other follows to the matching passage (it can be turned off on the "Preview" page of the settings).
 
-The kind of preview is decided first by the file type chosen under "Language" in the status bar, so a new, unsaved document set to Markdown can be previewed as you edit. With "Auto" the file extension decides, and the content is examined only when there is no extension. CSV, TSV, Mermaid and DOT are not in the language list and need the extension. "設定檔" (config files) and "HTML/XML" cover several formats; when the extension does not tell them apart, the content decides between TOML and YAML, and whether it is an SVG.
+The kind of preview is decided first by the file type chosen under "Language" in the status bar, so a new, unsaved document set to Markdown can be previewed as you edit. With "Auto" the file extension decides, and the content is examined only when there is no extension. "設定檔" (config files) and "HTML/XML" cover several formats; when the extension does not tell them apart, the content decides between TOML and YAML, and whether it is an SVG.
 
 | File | What the preview looks like |
 |---|---|
@@ -221,7 +221,7 @@ The kind of preview is decided first by the file type chosen under "Language" in
 | CSV, TSV | A table with draggable column widths |
 | JSON, TOML, YAML | A collapsible tree; on a syntax error, the line and column of the error |
 | SVG | The drawing itself, updated as you edit; scales with the preview font size (Ctrl +/−, Ctrl+wheel), scroll when zoomed in |
-| Diagram files: Mermaid (`.mmd`), DOT (`.dot`, `.gv`) | The whole file drawn as one diagram, updated as you edit; copying, saving and scaling work as for diagrams in Markdown (see below) |
+| Diagram files: Mermaid (`.mmd`, `.mermaid`), DOT (`.dot`, `.gv`) | The whole file drawn as one diagram, updated as you edit; copying, saving and scaling work as for diagrams in Markdown (see below) |
 
 More about the Markdown preview: the **front matter** between `---` lines at the top is drawn as a tinted block with colored bold field names; a code block with a language (` ```rust `, ` ```py `…) is **syntax highlighted** with the editor's color scheme; quotes, tables and inline code each have their own background, and lines and headings have more room.
 

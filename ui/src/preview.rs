@@ -423,7 +423,7 @@ impl Kind {
             "toml" => Kind::Toml,
             "yaml" | "yml" => Kind::Yaml,
             "svg" => Kind::Svg,
-            "mmd" => Kind::Mermaid,
+            "mmd" | "mermaid" => Kind::Mermaid,
             "dot" | "gv" => Kind::Dot,
             _ => return None,
         })
@@ -1218,6 +1218,10 @@ mod tests {
         for path in [None, Some("noext"), Some("a.txt"), Some("a.csv")] {
             assert_eq!(builtin(of("md"), path, ""), some("Markdown"), "{path:?}");
             assert_eq!(builtin(of("json"), path, ""), some("JSON"), "{path:?}");
+        }
+        for (ext, name) in [("csv", "CSV"), ("tsv", "TSV"), ("mmd", "Mermaid"), ("dot", "DOT")] {
+            assert_eq!(builtin(of(ext), None, ""), some(name));
+            assert_eq!(builtin(of(ext), Some("a.md"), ""), some(name));
         }
         // 選了沒有預覽的類型或純文字：不退回副檔名
         assert_eq!(builtin(of("py"), Some("a.md"), ""), None);
