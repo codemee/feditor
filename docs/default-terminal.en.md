@@ -88,9 +88,9 @@ Programs that ask for the Terminal app by name (`open -a Terminal`) are not affe
 
 `Info.plist` declares support for `ssh` with the rank (`LSHandlerRank`) `None`; otherwise macOS would hand `ssh://` to FEditor once it had been started, even with the switch off. Turning the switch on makes FEditor its handler through Launch Services; backup and restore work together with the file types. A default terminal set by an older version did not cover `ssh://`, so the first start after upgrading adds it. This happens only once, and only if the handler was the system's Terminal (or not set); another app you chose is left alone.
 
-Clicking a link first shows the host, user and port. Only after you press "Connect" does FEditor open a terminal tab and run `ssh -p PORT -- USER@HOST` in the shell. Running it in a shell keeps the reason visible when the connection fails.
+Clicking a link first shows the host, user and port. Only after you press "Connect" does FEditor open a terminal tab and run `ssh -p PORT -- USER@HOST` in the shell. Running it in a shell keeps the reason visible when the connection fails. `ssh://` links in the Markdown preview go through the same steps and checks, on all three platforms and without this switch.
 
-Web pages can send such links too, so their content is treated as untrusted input:
+Web pages can send such links too, and a previewed document may be someone else's, so their content is treated as untrusted input:
 
 | What it does | What it prevents |
 |---|---|

@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`ssh://` links in the preview no longer go to the browser**, which cannot open them: FEditor shows the host, user and port, and runs `ssh` in a new terminal tab after you press "Connect". This works on Windows, macOS and Linux, and FEditor does not have to be the default terminal.
+
 ## [0.39.0] - 2026-12-27
 
 ### Added
