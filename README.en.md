@@ -213,6 +213,8 @@ The left of the status bar shows the file path; the right shows this file's form
 
 The **eye** button on the toolbar opens a preview pane to the right of the current pane, showing a preview of the **document that currently has the focus**, updated as you type, and also when another program changes the file (the editor reloads it automatically). There is only one preview pane in the whole program, shared by all documents. **The preview of Markdown scrolls together with the editor**: scroll one side and the other follows to the matching passage (it can be turned off on the "Preview" page of the settings).
 
+The kind of preview is decided first by the file type chosen under "Language" in the status bar, so a new, unsaved document set to Markdown can be previewed as you edit. With "Auto" the file extension decides, and the content is examined only when there is no extension. CSV, TSV, Mermaid and DOT are not in the language list and need the extension. "設定檔" (config files) and "HTML/XML" cover several formats; when the extension does not tell them apart, the content decides between TOML and YAML, and whether it is an SVG.
+
 | File | What the preview looks like |
 |---|---|
 | Markdown (`.md`) | Headings, bold / italic, links, lists, quotes, code blocks, tables (with column alignment), local images; of the HTML only `<kbd>`, `<picture>` / `<img>` (picking the image for the light or dark theme) and `<br>` are understood |

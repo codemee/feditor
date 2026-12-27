@@ -10910,6 +10910,35 @@ mod tests {
         assert_eq!(app.layout.pane_count(), 2);
     }
     #[test]
+    fn an_unsaved_document_is_previewed_as_the_chosen_file_type() {
+        let (mut app, _dir) = app_for_preview();
+        app.new_document();
+        app.doc.buffer.insert(0, "# 標題");
+        app.doc.sync();
+        app.toggle_preview();
+        let pv = app.preview_id().unwrap();
+        let ctx = egui::Context::default();
+        assert_eq!(app.update_preview(pv, &ctx), preview_pane::Status::NoRenderer);
+        // 選了 Markdown：馬上有預覽，繼續打字也跟著更新
+        app.doc.lang = syntax::LangChoice::Named("Markdown");
+        let headings = |r: &preview::Rendered| match r {
+            preview::Rendered::Markdown(b, _) => {
+                b.iter().filter(|b| matches!(b, preview::Block::Heading(..))).count()
+            }
+            _ => 0,
+        };
+        wait_for_preview(&mut app, pv, |r| headings(r) == 1);
+        let at = app.doc.buffer.len_chars();
+        app.doc.buffer.insert(at, "\n\n## 小標題");
+        app.doc.sync();
+        wait_for_preview(&mut app, pv, |r| headings(r) == 2);
+        // 改選別的類型：同樣的內容換成那個類型的預覽
+        app.doc.lang = syntax::LangChoice::Named("JSON");
+        wait_for_preview(&mut app, pv, |r| matches!(r, preview::Rendered::Error(_)));
+        app.doc.lang = syntax::LangChoice::Plain;
+        assert_eq!(app.update_preview(pv, &ctx), preview_pane::Status::NoRenderer);
+    }
+    #[test]
     fn a_preview_pane_renders_in_the_background_follows_edits_and_the_active_tab() {
         let (mut app, dir) = app_for_preview();
         app.open_path(&dir.path().join("a.md"));
