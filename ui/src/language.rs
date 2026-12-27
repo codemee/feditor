@@ -24,6 +24,8 @@ pub fn comment_prefix(path: Option<&Path>) -> &'static str {
         | "yml" | "yaml" | "toml" | "conf" | "ini" | "cfg" | "properties" | "mk" | "cmake"
         | "gitignore" | "dockerfile" | "tf" | "nim" | "cr" | "ex" | "exs" | "jl" => "#",
         "sql" | "lua" | "hs" | "elm" | "ada" => "--",
+        "mmd" | "mermaid" => "%%",
+        "dot" | "gv" => "//",
         "vim" => "\"",
         "bat" | "cmd" => "REM",
         "tex" | "m" | "erl" => "%",
