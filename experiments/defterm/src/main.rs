@@ -1,3 +1,4 @@
+#![windows_subsystem = "windows"]
 // 實驗用：假的預設終端機。記下是誰、以什麼權限收到了交過來的程式。
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::windows::io::*;
@@ -5,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::*;
+use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::*;
 use windows::core::*;
@@ -120,18 +122,18 @@ fn main() {
             }
             log("bridge: nothing arrived");
         }
-        // medium <explorer pid> <命令列>：用檔案總管的權限啟動，等於使用者平常雙按
+        // medium <命令列>：拿掉管理員身分、降到一般權限再啟動，等於使用者平常雙按
         Some("medium") => unsafe {
-            let p = OpenProcess(PROCESS_QUERY_INFORMATION, false, a[2].parse().unwrap()).unwrap();
-            println!("explorer il={}", il(p));
-            let mut t = HANDLE::default(); OpenProcessToken(p, TOKEN_DUPLICATE, &mut t).unwrap();
-            let mut d = HANDLE::default(); DuplicateTokenEx(t, TOKEN_ALL_ACCESS, None, SecurityImpersonation, TokenPrimary, &mut d).unwrap();
-            let mut c: Vec<u16> = a[3].encode_utf16().chain(Some(0)).collect();
-            let mut desk: Vec<u16> = "winsta0\\default\0".encode_utf16().collect();
-            let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, lpDesktop: PWSTR(desk.as_mut_ptr()), ..Default::default() };
+            let mut t = HANDLE::default(); OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut t).unwrap();
+            let mut d = HANDLE::default(); CreateRestrictedToken(t, LUA_TOKEN, None, None, None, &mut d).unwrap();
+            let mut sid = PSID::default(); ConvertStringSidToSidW(w!("S-1-16-8192"), &mut sid).unwrap();
+            let l = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0x20 } };
+            SetTokenInformation(d, TokenIntegrityLevel, &l as *const _ as _, size_of_val(&l) as u32 + GetLengthSid(sid)).unwrap();
+            let mut c: Vec<u16> = a[2].encode_utf16().chain(Some(0)).collect();
+            let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
             let mut pi = PROCESS_INFORMATION::default();
-            CreateProcessWithTokenW(d, LOGON_WITH_PROFILE, None, Some(PWSTR(c.as_mut_ptr())), CREATE_NEW_CONSOLE, None, w!("C:\\defterm"), &si, &mut pi).unwrap();
-            println!("started {} il={}", pi.dwProcessId, il(pi.hProcess));
+            match CreateProcessAsUserW(Some(d), None, Some(PWSTR(c.as_mut_ptr())), None, None, false, CREATE_NEW_CONSOLE, None, w!("C:\\defterm"), &si, &mut pi) {
+                Ok(()) => log(&format!("started medium program, il={}", il(pi.hProcess))), Err(e) => log(&format!("medium start failed {e}")) }
         },
         _ => {}
     }

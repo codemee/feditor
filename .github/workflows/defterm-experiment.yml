@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
+        part: [handoff, package]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -18,9 +19,9 @@ jobs:
       - run: cargo build --release
         working-directory: experiments/defterm
       - shell: powershell
-        run: experiments/defterm/run.ps1
+        run: experiments/defterm/run.ps1 -part ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shots-${{ matrix.os }}
+          name: shots-${{ matrix.os }}-${{ matrix.part }}
           path: C:\defterm\*.png
