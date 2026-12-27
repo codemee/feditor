@@ -80,6 +80,9 @@ Confirm both ids belong to that instance before using them. An instance name sel
 Text and keys are sent in command-line order, so **`-e` goes AFTER the text**: with `-e` first, Enter is sent
 before the message and the message is left typed but not submitted.
 
+Terminals running as administrator (Windows) are listed but refuse `send` with an error. Do not look for a way
+around it: ask the user to type there.
+
 An exit status of 0 means FEditor accepted the input, **not** that the shell command completed or the other agent
 finished its task. This CLI has no command to read terminal scrollback or return the invoked command's exit code.
 Verify results through an available authorized observation tool, an output artifact, or a reply; otherwise report
@@ -131,7 +134,7 @@ Use `feditor terminal name 7` to find out who `#7` is now, and `feditor terminal
   text, so use it only on a trusted network. Never send secrets over it unless the user knows the network is trusted (Tailscale is encrypted itself).
 - **Machines must be paired first.** An unpaired machine cannot send, even if it knows the address. Pairing is done once per pair of
   machines, and afterwards **both** can send to each other.
-- A paired machine can type into **any** terminal on the other machine, which is the same as running commands there. Send only what the user asked you to send.
+- A paired machine can type into **any** terminal on the other machine (except administrator terminals), which is the same as running commands there. Send only what the user asked you to send.
 - The address is **not stored**: give `--host ADDRESS` every time (an IP address or a host name the machine can resolve; add `:PORT` if the other FEditor does not use the default 49800).
 
 ### Pairing (once)

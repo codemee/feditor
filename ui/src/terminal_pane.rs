@@ -349,12 +349,20 @@ impl TerminalPane {
     }
 
     /// 同 [`Self::send_input`]，`delay` 是貼上和後面的按鍵之間要等多久（`--delay`），`None` 是依文字長度自動決定。
+    /// 管理員終端機一律拒絕：任何一般權限的程式都能執行 `feditor`（配對過的別台機器也能送進來），
+    /// 收下就等於讓它們以系統管理員身分執行指令。本機與區網、用名稱或編號指定，最後都經過這裡。
     pub fn send_input_delayed(
         &mut self,
         items: &[crate::cli::SendItem],
         paste: bool,
         delay: Option<std::time::Duration>,
     ) -> Result<(), String> {
+        if self.elevated {
+            return Err(format!(
+                "「{}」是以系統管理員身分執行的終端機，為了安全不接受 feditor terminal send，請直接在裡面輸入",
+                self.name()
+            ));
+        }
         let mode = self.term.as_ref().map_or(TermMode::NONE, |t| t.mode());
         let chunks = terminal::send_chunks(items, paste, mode)?;
         match &self.term {

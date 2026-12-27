@@ -187,6 +187,7 @@ Take `feditor terminal send --from -t Review "hello" -e`:
 - The duplicate-name check happens before opening: `-t NAME` would be ambiguous afterwards.
 - With no folder given, the **client process's current folder** is used (relative paths too), not FEditor's.
 - The new terminal opens in a new pane and takes the focus, so `focus_pane(previous pane)` is called right after: the sender's input focus is not stolen. The window's Focus / Minimized commands are not sent either, the same as `terminal send`.
+- When the target is an administrator terminal, the reply is `ERR` and nothing is sent (see [The administrator terminal](elevated-terminal.en.md#4-security-model)).
 - When no pane has room, the reply is `ERR`, rather than only a warning on screen as when acting on the UI.
 
 ## 5. Identifying a terminal

@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Security
+- **Windows: `feditor terminal send` can no longer type into a terminal running as administrator.** It reports an error, both on this machine and from another machine in the LAN. Until now a normal-privilege program could use it to run commands there. `terminal list` still lists it.
+
 ## [0.39.0] - 2026-12-27
 
 ### Added

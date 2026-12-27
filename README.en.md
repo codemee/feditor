@@ -256,6 +256,7 @@ The `>_` toolbar button (Ctrl+Shift+`) adds a terminal running the system's defa
   | Pressing "No", or waiting too long | The terminal area shows the reason; it gives up after 2 minutes |
   | Closing | Press the tab's ×, or type `exit` inside; the administrator processes end with it |
   | `feditor file` inside it | The file is opened by the normal-privilege FEditor, so files only an administrator can read or write fail to open. To edit such files, open a separate FEditor as administrator with `feditor --instance admin` |
+  | `feditor terminal send` | Refused with an error, so that normal-privilege programs cannot use it to run commands as administrator |
   | Limits | Windows only; it may fail to connect when UAC asks for another administrator's name and password (not tested) |
 
   Design, and what was and was not done about security: [The administrator terminal](docs/elevated-terminal.en.md).
