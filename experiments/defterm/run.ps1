@@ -47,15 +47,14 @@ if($part -eq 'why'){
   $sec=ConvertTo-SecureString ('P!'+[guid]::NewGuid().ToString('N')) -AsPlainText -Force
   New-LocalUser probeadmin -Password $sec | Out-Null; Add-LocalGroupMember Administrators probeadmin
   $cred=New-Object pscredential '.\probeadmin',$sec
+  Choose $OC $WT; Try-It 'V1 before: Windows Terminal selected' -wait 1
   Say 'before: runner'; Ask 'runner'; Get-Content "$D\log.txt"; Remove-Item "$D\log.txt"
-  Say 'before: split-token admin'; Inner ask
   Say 'register a machine-wide copy of OpenConsole + proxy'; Machine-OpenConsole
   Remove-Item "$D\log.txt" -ea 0; Say 'after: runner'; Ask 'runner'; Get-Content "$D\log.txt"; Remove-Item "$D\log.txt"
-  Say 'after: split-token admin'; Inner ask
+  Try-It 'V2 after machine-wide copy: Windows Terminal selected' -wait 1
   RegClass HKLM $C2; Choose $OC "{$C2}"
   Try-It 'W1 runner, ELEVATED program, everything in HKLM' -wait 7
   Try-It 'W2 runner, ELEVATED program, bridged to MEDIUM' -wait 7 -before { & $P medium "$P bridge" }
-  Say 'split-token admin, everything in HKLM'; Inner inner
   exit 0 }
 if($part -eq 'split'){
   & $P who runner; Start-Sleep 2; Get-Content "$D\log.txt"
