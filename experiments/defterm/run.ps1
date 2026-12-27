@@ -8,7 +8,7 @@ $C1='D1935937-0244-4C06-A6F6-B9BF94000001'; $C2='D1935937-0244-4C06-A6F6-B9BF940
 $OC='{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}'; $WT='{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'
 $S='HKCU:\Console\%%Startup'
 function Choose($con,$term){ New-Item $S -Force | Out-Null; Set-ItemProperty $S DelegationConsole $con; Set-ItemProperty $S DelegationTerminal $term }
-function Class($hive,$id){ $k="${hive}:\Software\Classes\CLSID\{$id}\LocalServer32"; New-Item $k -Force | Out-Null; Set-ItemProperty $k '(default)' "`"$P`" serve $id" }
+function RegClass($hive,$id){ $k="${hive}:\Software\Classes\CLSID\{$id}\LocalServer32"; New-Item $k -Force | Out-Null; Set-ItemProperty $k '(default)' "`"$P`" serve $id" }
 function Unclass($hive,$id){ Remove-Item "${hive}:\Software\Classes\CLSID\{$id}" -Recurse -Force -ea 0 }
 $names='cmd','OpenConsole','WindowsTerminal','conhost','probe'
 function Try-It($title,[switch]$medium,[scriptblock]$before,$wait=9){
@@ -25,13 +25,13 @@ function Try-It($title,[switch]$medium,[scriptblock]$before,$wait=9){
 }
 function Shot($name){ Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0,0,0,0,$m.Size); $m.Save("$D\$name.png") }
 
-Class HKCU $C1; Choose $OC "{$C1}"
+RegClass HKCU $C1; Choose $OC "{$C1}"
 Try-It 'T0 control: MEDIUM program, class in HKCU' -medium
 Try-It 'T2 ELEVATED program, class in HKCU only'
 Choose $OC $WT
 Try-It 'T1 ELEVATED program, Windows Terminal selected' -wait 1
 Try-It 'T1m MEDIUM program, Windows Terminal selected' -medium -wait 1
-Unclass HKCU $C1; Class HKLM $C1; Choose $OC "{$C1}"
+Unclass HKCU $C1; RegClass HKLM $C1; Choose $OC "{$C1}"
 Try-It 'T3 ELEVATED program, class in HKLM'
 Try-It 'T4 ELEVATED program, class in HKLM, MEDIUM server already running' -before { & $P medium $ex "$P serve $C1" }
 Try-It 'T5 ELEVATED program, class in HKLM, bridged into MEDIUM process' -before { & $P medium $ex "$P bridge" }
