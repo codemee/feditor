@@ -4,7 +4,55 @@
 use feditor_core::Buffer;
 use std::path::Path;
 
+// 下面同名的函式（`all_languages`、`language_for`…）會蓋過這裡匯入的，多認得 [`EXTRA_FILES`] 的語言
 pub use egui_kit_syntax::*;
+
+/// FEditor 自己多加的語言：有預覽、但 `egui-kit-syntax` 沒有的檔案類型。格式和使用者自訂的語言檔一樣。
+const EXTRA_FILES: &[&str] = &[
+    include_str!("../languages/csv.conf"),
+    include_str!("../languages/tsv.conf"),
+    include_str!("../languages/mermaid.conf"),
+    include_str!("../languages/dot.conf"),
+];
+
+static EXTRA: std::sync::LazyLock<Vec<(Vec<String>, Language)>> = std::sync::LazyLock::new(|| {
+    EXTRA_FILES
+        .iter()
+        .map(|text| parse_language(text).unwrap_or_else(|e| panic!("內建語言檔有誤：{e}\n{text}")))
+        .collect()
+});
+
+/// 所有可以選的語言：使用者自訂的、共用的，最後是 FEditor 多加的；名稱重複的只列第一個。
+pub fn all_languages() -> Vec<&'static Language> {
+    let mut out = egui_kit_syntax::all_languages();
+    for (_, l) in EXTRA.iter() {
+        if !out.iter().any(|o| o.name == l.name) {
+            out.push(l);
+        }
+    }
+    out
+}
+
+/// 依名稱找語言（名稱以 [`all_languages`] 為準）。
+pub fn language_named(name: &str) -> Option<&'static Language> {
+    all_languages().into_iter().find(|l| l.name == name)
+}
+
+/// 依副檔名選語言；不認得的回傳 `None`（不上色）。使用者自訂的語言優先。
+pub fn language_for(path: Option<&Path>) -> Option<&'static Language> {
+    language_for_name(&path?.file_name()?.to_string_lossy())
+}
+
+/// 依檔名（不含資料夾）選語言。使用者自訂的優先。
+pub fn language_for_name(name: &str) -> Option<&'static Language> {
+    egui_kit_syntax::language_for_name(name).or_else(|| {
+        let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+        EXTRA
+            .iter()
+            .find(|(exts, _)| exts.contains(&ext))
+            .map(|(_, l)| l)
+    })
+}
 
 /// 自訂語言檔的資料夾：設定資料夾下的 `syntax`。
 pub fn syntax_dir() -> Option<std::path::PathBuf> {
@@ -82,6 +130,24 @@ impl StateCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previewable_types_missing_from_the_shared_list_can_be_chosen() {
+        for (file, name) in [
+            ("a.CSV", "CSV"),
+            ("a.tsv", "TSV"),
+            ("a.mmd", "Mermaid"),
+            ("a.dot", "DOT"),
+            ("a.gv", "DOT"),
+        ] {
+            assert_eq!(language_for_name(file).map(|l| l.name), Some(name), "{file}");
+            assert_eq!(language_named(name).map(|l| l.name), Some(name));
+            assert_eq!(all_languages().iter().filter(|l| l.name == name).count(), 1);
+        }
+        assert!(language_for_name("a.txt").is_none() && language_for_name("csv").is_none());
+        // 原本就有的不受影響
+        assert_eq!(language_for_name("a.rs").map(|l| l.name), Some("Rust"));
+    }
 
     #[test]
     fn language_choice_overrides_path_and_content() {

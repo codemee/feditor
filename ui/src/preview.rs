@@ -16,6 +16,7 @@
 //! `@output` 是 `markdown`（回傳字串）、`table`（`{ header, rows }`）、`tree`（任何 JSON 值）、
 //! `svg`（回傳字串）或 `text`（回傳字串）。
 
+use crate::syntax::{self, LangChoice};
 use feditor_core::i18n::t;
 use feditor_core::tf;
 use serde_json::Value;
@@ -422,7 +423,7 @@ impl Kind {
             "toml" => Kind::Toml,
             "yaml" | "yml" => Kind::Yaml,
             "svg" => Kind::Svg,
-            "mmd" => Kind::Mermaid,
+            "mmd" | "mermaid" => Kind::Mermaid,
             "dot" | "gv" => Kind::Dot,
             _ => return None,
         })
@@ -468,13 +469,121 @@ impl Renderer {
     }
 }
 
-/// 依副檔名找出預覽用的渲染器：使用者的外掛優先（同一個副檔名取檔名排序在前的），沒有才用內建的。
-pub fn resolve(path: Option<&Path>, plugins: &[Arc<Plugin>]) -> Option<Renderer> {
-    let ext = path?.extension()?.to_string_lossy().to_ascii_lowercase();
-    if let Some(p) = plugins.iter().find(|p| p.extensions.contains(&ext)) {
+/// 判斷內容是哪一種格式時，最多看開頭幾個字元。
+pub const HEAD_CHARS: usize = 4000;
+
+/// 找出一份文件用哪個渲染器預覽：先看使用者選的檔案類型，選「自動」才看副檔名。
+///
+/// `lang` 是文件目前生效的語言（見 `document_lang`），`head` 是內容的開頭（最多 [`HEAD_CHARS`] 個字元）。
+/// - 指定了類型：以它為準。副檔名本來就屬於這個類型時用副檔名（`.yaml` 和 `.toml` 是同一個類型，
+///   副檔名分得比較細），否則由類型決定；這個類型沒有預覽（包括純文字）就是沒有，不會退回副檔名。
+/// - 自動：看副檔名；沒有副檔名（還沒存檔）才用從內容猜出來的語言。
+pub fn resolve(
+    choice: LangChoice,
+    lang: Option<&str>,
+    path: Option<&Path>,
+    head: &str,
+    plugins: &[Arc<Plugin>],
+) -> Option<Renderer> {
+    let ext = path
+        .and_then(Path::extension)
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match (choice, ext) {
+        (LangChoice::Plain, _) => None,
+        (LangChoice::Auto, Some(ext)) => for_extension(&ext, plugins),
+        (LangChoice::Auto, None) => for_language(lang?, head, plugins),
+        (LangChoice::Named(name), ext) => ext
+            .filter(|_| syntax::language_for(path).is_some_and(|l| l.name == name))
+            .and_then(|ext| for_extension(&ext, plugins))
+            .or_else(|| for_language(name, head, plugins)),
+    }
+}
+
+/// 某個副檔名（小寫）的渲染器：使用者的外掛優先（同一個副檔名取檔名排序在前的），沒有才用內建的。
+fn for_extension(ext: &str, plugins: &[Arc<Plugin>]) -> Option<Renderer> {
+    if let Some(p) = plugins
+        .iter()
+        .find(|p| p.extensions.iter().any(|e| e == ext))
+    {
         return Some(Renderer::Plugin(p.clone()));
     }
-    Kind::from_extension(&ext).map(Renderer::Builtin)
+    Kind::from_extension(ext).map(Renderer::Builtin)
+}
+
+/// 某個檔案類型的渲染器。一個類型包含好幾種格式時（TOML 與 YAML、HTML 與 SVG）看內容決定是哪一種。
+fn for_language(name: &str, head: &str, plugins: &[Arc<Plugin>]) -> Option<Renderer> {
+    let is_type = |ext: &str| {
+        syntax::language_for_name(&format!("x.{ext}")).is_some_and(|l| l.name == name)
+    };
+    let typical = if is_type("md") {
+        Some("md")
+    } else if is_type("json") {
+        Some("json")
+    } else if is_type("svg") && looks_like_svg(head) {
+        Some("svg")
+    } else if is_type("toml") && !(is_type("yaml") && looks_like_yaml(head)) {
+        Some("toml")
+    } else if is_type("yaml") {
+        Some("yaml")
+    } else {
+        None
+    };
+    if let Some(ext) = typical {
+        return for_extension(ext, plugins);
+    }
+    // 其他類型（包括使用者自訂的語言）：有外掛或內建預覽處理屬於這個類型的副檔名就用它。
+    // SVG 是圖，內容不是 SVG 時不能拿來畫，所以不在這裡
+    plugins
+        .iter()
+        .flat_map(|p| p.extensions.iter().map(String::as_str))
+        .filter(|ext| *ext != "svg")
+        .chain(["csv", "tsv", "mmd", "dot"])
+        .find(|ext| is_type(ext))
+        .and_then(|ext| for_extension(ext, plugins))
+}
+
+/// 第一個標籤（跳過 XML 宣告、DOCTYPE 與註解）是不是 `<svg`。
+fn looks_like_svg(head: &str) -> bool {
+    let mut rest = head.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        let end = if rest.starts_with("<!--") {
+            "-->"
+        } else if rest.starts_with("<?") {
+            "?>"
+        } else if rest.starts_with("<!") {
+            ">"
+        } else {
+            return rest
+                .strip_prefix("<svg")
+                .is_some_and(|r| r.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/'));
+        };
+        match rest.split_once(end) {
+            Some((_, after)) => rest = after.trim_start(),
+            None => return false,
+        }
+    }
+}
+
+/// 設定檔的內容像 YAML 還是 TOML：看第一個有內容的行。只看寫法、不解析，打字中途格式還不完整時也不會變來變去。
+fn looks_like_yaml(head: &str) -> bool {
+    let line = head
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'));
+    let Some(line) = line else {
+        return false;
+    };
+    if line.starts_with("---") || line.starts_with("%YAML") || line == "-" || line.starts_with("- ")
+    {
+        return true;
+    }
+    // `鍵: 值` 是 YAML，`鍵 = 值` 是 TOML：看哪個符號先出現
+    match (line.find(':'), line.find('=')) {
+        (Some(colon), Some(equals)) => colon < equals,
+        (Some(_), None) => !line.starts_with('['),
+        _ => false,
+    }
 }
 
 /// 檔案太大不預覽時顯示的訊息。
@@ -520,6 +629,11 @@ pub fn render(renderer: &Renderer, text: &str, path: Option<&Path>) -> Rendered 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 檔案類型是「自動」、內容是空的時候的渲染器。
+    fn by_path(path: Option<&Path>, plugins: &[Arc<Plugin>]) -> Option<Renderer> {
+        resolve(LangChoice::Auto, None, path, "", plugins)
+    }
 
     fn plain(spans: &[Span]) -> String {
         spans.iter().map(|s| s.text.as_str()).collect()
@@ -1066,7 +1180,7 @@ mod tests {
             .unwrap(),
         );
         let plugins = vec![log, md_plugin];
-        let label = |p: &str| resolve(Some(Path::new(p)), &plugins).map(|r| r.label());
+        let label = |p: &str| by_path(Some(Path::new(p)), &plugins).map(|r| r.label());
         assert_eq!(label("a.LOG").as_deref(), Some("記錄表"));
         assert_eq!(
             label("README.md").as_deref(),
@@ -1080,14 +1194,56 @@ mod tests {
         assert_eq!(label("x.dot").as_deref(), Some("DOT"));
         assert_eq!(label("x.GV").as_deref(), Some("DOT"));
         assert_eq!(label("x.txt"), None);
-        assert!(resolve(None, &plugins).is_none(), "沒存過檔的文件沒有預覽");
-        assert!(resolve(Some(Path::new("noext")), &plugins).is_none());
-        let md = resolve(Some(Path::new("a.md")), &[]).unwrap();
+        assert!(by_path(None, &plugins).is_none(), "沒存過檔、也猜不出類型的文件沒有預覽");
+        assert!(by_path(Some(Path::new("noext")), &plugins).is_none());
+        let md = by_path(Some(Path::new("a.md")), &[]).unwrap();
         assert_eq!(md.label(), "Markdown");
         assert_ne!(
             md.signature(),
-            resolve(Some(Path::new("a.csv")), &[]).unwrap().signature()
+            by_path(Some(Path::new("a.csv")), &[]).unwrap().signature()
         );
+    }
+
+    #[test]
+    fn the_chosen_file_type_wins_over_the_extension() {
+        let label = |choice, path: Option<&str>, head: &str, plugins: &[Arc<Plugin>]| {
+            resolve(choice, None, path.map(Path::new), head, plugins).map(|r| r.label())
+        };
+        let of = |ext: &str| {
+            LangChoice::Named(syntax::language_for_name(&format!("x.{ext}")).unwrap().name)
+        };
+        let builtin = |choice, path, head| label(choice, path, head, &[]);
+        let some = |s: &str| Some(s.to_owned());
+        // 還沒存檔、沒有副檔名、副檔名不對：都以選的類型為準
+        for path in [None, Some("noext"), Some("a.txt"), Some("a.csv")] {
+            assert_eq!(builtin(of("md"), path, ""), some("Markdown"), "{path:?}");
+            assert_eq!(builtin(of("json"), path, ""), some("JSON"), "{path:?}");
+        }
+        for (ext, name) in [("csv", "CSV"), ("tsv", "TSV"), ("mmd", "Mermaid"), ("dot", "DOT")] {
+            assert_eq!(builtin(of(ext), None, ""), some(name));
+            assert_eq!(builtin(of(ext), Some("a.md"), ""), some(name));
+        }
+        // 選了沒有預覽的類型或純文字：不退回副檔名
+        assert_eq!(builtin(of("py"), Some("a.md"), ""), None);
+        assert_eq!(builtin(LangChoice::Plain, Some("a.md"), ""), None);
+        // 一個類型有好幾種格式：副檔名分得出來就用副檔名，否則看內容
+        assert_eq!(builtin(of("toml"), Some("a.yaml"), "a = 1"), some("YAML"));
+        assert_eq!(builtin(of("toml"), None, "# 註解\n[a]\nb = 1"), some("TOML"));
+        assert_eq!(builtin(of("toml"), None, "url = \"http://x\""), some("TOML"));
+        assert_eq!(builtin(of("toml"), None, "# 註解\na: 1"), some("YAML"));
+        assert_eq!(builtin(of("toml"), None, "- a\n- b"), some("YAML"));
+        assert_eq!(builtin(of("toml"), None, "cmd: a=b"), some("YAML"));
+        let svg = "<?xml version=\"1.0\"?>\n<!-- <p> -->\n<svg width=\"1\"/>";
+        assert_eq!(builtin(of("html"), None, svg), some("SVG"));
+        assert_eq!(builtin(of("html"), None, "<p><svg/></p>"), None);
+        // 使用者的外掛一樣優先於內建的，也能處理沒有內建預覽的類型
+        let plugin = |exts: &str| {
+            let source = format!("// @name 外掛\n// @extensions {exts}\n// @output text\n");
+            vec![Arc::new(parse_plugin("p.js", &source).unwrap())]
+        };
+        assert_eq!(label(of("md"), None, "", &plugin("md")), some("外掛"));
+        assert_eq!(label(of("py"), None, "", &plugin("py")), some("外掛"));
+        assert_eq!(label(of("md"), Some("a.log"), "", &plugin("log")), some("Markdown"));
     }
 
     #[test]
@@ -1136,7 +1292,7 @@ mod tests {
         for entry in std::fs::read_dir(examples.join("files/preview")).unwrap() {
             let path = entry.unwrap().path();
             let text = std::fs::read_to_string(&path).unwrap();
-            let renderer = resolve(Some(&path), &plugins)
+            let renderer = by_path(Some(&path), &plugins)
                 .unwrap_or_else(|| panic!("{} 沒有預覽", path.display()));
             let rendered = render(&renderer, &text, Some(&path));
             assert!(
@@ -1245,10 +1401,10 @@ mod tests {
         assert_eq!(header, ["行", "toString"]);
         assert!(truncated && rows.len() == MAX_ROWS);
         // 副檔名對得上
-        assert!(resolve(Some(Path::new("a.jsonl")), &plugins).is_some());
-        assert!(resolve(Some(Path::new("a.ndjson")), &plugins).is_some());
-        assert!(resolve(Some(Path::new("a.cfg")), &plugins).is_some());
-        assert!(resolve(Some(Path::new("t.todo")), &plugins).is_some());
+        assert!(by_path(Some(Path::new("a.jsonl")), &plugins).is_some());
+        assert!(by_path(Some(Path::new("a.ndjson")), &plugins).is_some());
+        assert!(by_path(Some(Path::new("a.cfg")), &plugins).is_some());
+        assert!(by_path(Some(Path::new("t.todo")), &plugins).is_some());
     }
 
     #[test]

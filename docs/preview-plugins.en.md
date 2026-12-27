@@ -19,6 +19,7 @@ The preview pane supports Markdown, CSV / TSV, JSON / TOML / YAML, SVG, and Merm
     | `text` | a string | monospaced text |
 
   - When a plugin handles an extension, it takes priority over the built-in preview (so you can even replace the built-in Markdown preview). Plugin errors (no `preview` function, an exception, a timeout, a wrong return shape, ...) are shown in the preview pane; a plugin with a bad header is skipped and the reason is shown in the output panel.
+  - When the user picks a file type under "Language" in the status bar, that type decides: a plugin is used if its `@extensions` include an extension belonging to the type, so unsaved documents can be previewed by plugins too (`info` is empty then).
   - For now a plugin can only choose among these output forms, and calling external programs is not supported.
 
 ## Example: JSON Lines as a table
