@@ -135,6 +135,13 @@ fn main() {
             match CreateProcessAsUserW(Some(d), None, Some(PWSTR(c.as_mut_ptr())), None, None, false, CREATE_NEW_CONSOLE, None, w!("C:\\defterm"), &si, &mut pi) {
                 Ok(()) => log(&format!("started medium program, il={}", il(pi.hProcess))), Err(e) => log(&format!("medium start failed {e}")) }
         },
+        // 這個程序的權杖是不是 UAC 拆出來的（1＝沒有拆，2＝提升後的那一半，3＝一般的那一半）
+        Some("who") => unsafe {
+            let mut t = HANDLE::default(); OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).unwrap();
+            let (mut e, mut n) = (0u32, 0);
+            GetTokenInformation(t, TokenElevationType, Some(&mut e as *mut _ as _), 4, &mut n).unwrap();
+            log(&format!("{} elevation_type={e}", a[2]));
+        },
         _ => {}
     }
 }

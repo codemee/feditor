@@ -3,7 +3,7 @@ $ErrorActionPreference='Continue'
 function Say($t){ Write-Output "`n=== $t" }
 $here=$PSScriptRoot; $D='C:\defterm'
 New-Item $D -ItemType Directory -Force | Out-Null; icacls $D /grant 'Everyone:(OI)(CI)F' | Out-Null
-$P="$D\probe.exe"; Copy-Item "$here\target\release\probe.exe" $P
+$P="$D\probe.exe"; Copy-Item "$here\target\release\probe.exe" $P -ea 0
 $C1='D1935937-0244-4C06-A6F6-B9BF94000001'; $C2='D1935937-0244-4C06-A6F6-B9BF94000002'
 $OC='{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}'; $WT='{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'
 $S='HKCU:\Console\%%Startup'
@@ -12,21 +12,33 @@ function RegClass($hive,$id){ $k="${hive}:\Software\Classes\CLSID\{$id}\LocalSer
 function Unclass($hive,$id){ Remove-Item "${hive}:\Software\Classes\CLSID\{$id}" -Recurse -Force -ea 0 }
 function Shot($name){ Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($m); $g.CopyFromScreen(0,0,0,0,$m.Size); $m.Save("$D\$name.png") }
 $names='cmd','OpenConsole','WindowsTerminal','conhost','probe'
-function Try-It($title,[switch]$medium,[scriptblock]$before,$wait=9){
+function Try-It($title,[switch]$medium,[switch]$runas,[scriptblock]$before,$wait=9){
   Say $title; Remove-Item "$D\log.txt","$D\bridge.*" -ea 0
   $old=(Get-Process $names -ea 0).Id
   if($before){ & $before; Start-Sleep 1 }
-  if($medium){ & $P medium 'cmd.exe /k rem probe' } else { Start-Process cmd.exe '/k rem probe' }
+  if($runas){ Start-Process cmd.exe '/k rem probe' -Verb RunAs } elseif($medium){ & $P medium 'cmd.exe /k rem probe' } else { Start-Process cmd.exe '/k rem probe' }
   Start-Sleep 3
   Get-Process $names -ea 0 | ? { $_.Id -notin $old } | % { "  new process: $($_.Name) $($_.Id) window='$($_.MainWindowTitle)'" }
   Get-Process WindowsTerminal -ea 0 | % { "  terminal process: $($_.Id) window='$($_.MainWindowTitle)' new=$($_.Id -notin $old)" }
-  $script:n++; Shot "try$script:n"
+  $script:cnt++; Shot "try$script:cnt"
   Start-Sleep $wait
   if(Test-Path "$D\log.txt"){ Get-Content "$D\log.txt" } else { '  (probe never called)' }
   Get-Process $names -ea 0 | ? { $_.Id -notin $old } | Stop-Process -Force -ea 0
   Start-Sleep 1
 }
 
+if($part -eq 'inner'){ . "$here\inner.ps1"; exit 0 }
+if($part -eq 'split'){
+  & $P who runner; Start-Sleep 2; Get-Content "$D\log.txt"
+  $pw='P!'+[guid]::NewGuid().ToString('N'); $sec=ConvertTo-SecureString $pw -AsPlainText -Force
+  New-LocalUser probeadmin -Password $sec | Out-Null; Add-LocalGroupMember Administrators probeadmin
+  Copy-Item "$here\run.ps1","$here\inner.ps1" $D
+  RegClass HKLM $C2   # 對照組：這個類別登記在整台電腦
+  $cred=New-Object pscredential ".\probeadmin",$sec
+  $p2=Start-Process powershell "-NoProfile -ExecutionPolicy Bypass -File $D\run.ps1 -part inner" -Credential $cred -WorkingDirectory $D -LoadUserProfile -PassThru -RedirectStandardOutput "$D\inner.txt" -RedirectStandardError "$D\inner.err"
+  $null=$p2.WaitForExit(150000)
+  Get-Content "$D\inner.txt"; Get-Content "$D\inner.err" | select -First 20
+  exit 0 }
 if($part -eq 'handoff'){
 RegClass HKCU $C1; Choose $OC "{$C1}"
 Try-It 'T0 control: MEDIUM program, class in HKCU' -medium
@@ -59,11 +71,6 @@ $as=[System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTa
 $lt=[System.Collections.Generic.IReadOnlyList[Windows.ApplicationModel.AppExtensions.AppExtension]]
 foreach($n in 'com.microsoft.windows.console.host','com.microsoft.windows.terminal.host'){ $t=$as.MakeGenericMethod($lt).Invoke($null,@([Windows.ApplicationModel.AppExtensions.AppExtensionCatalog]::Open($n).FindAllAsync())); $null=$t.Wait(8000); $t.Result | % { "$n : $($_.Package.Id.FamilyName) '$($_.DisplayName)'" } }
 
-Choose $OC "{$C2}"
-Try-It 'T7m MEDIUM program, packaged class' -medium
-Try-It 'T7 ELEVATED program, packaged class (files in a user-writable folder)'
-Try-It 'T7b ELEVATED program, packaged class, bridged into MEDIUM process' -before { & $P medium "$P bridge" }
-
 Say 'Settings list'
 Choose $OC $WT
 Start-Process 'ms-settings:developers'; Start-Sleep 9
@@ -73,6 +80,12 @@ Shot settings1
 $win=$A::RootElement.FindAll($T::Children,$all) | ? { $_.Current.Name -match 'Settings' } | select -First 1
 if($win){ $e=$win.FindAll($T::Descendants,$all); $e | ? { $_.Current.Name } | % { "$($_.Current.ControlType.ProgrammaticName) | $($_.Current.Name)" } | select -Unique -First 90
  foreach($c in ($e | ? { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.ComboBox' })){ "combo: $($c.Current.Name)"; try{ $c.SetFocus(); $c.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 2; Shot "combo-$($c.Current.Name -replace '\W','')"; $c.FindAll($T::Descendants,$all) | % { "   item: $($_.Current.Name)" }; $c.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() }catch{ "   $_" } } } else { 'no settings window'; $A::RootElement.FindAll($T::Children,$all) | % { $_.Current.Name } }
+$c=$win.FindAll($T::Descendants,$all) | ? { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.ComboBox' } | select -First 1
+$c.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
+$i=$c.FindAll($T::Descendants,$all) | ? { $_.Current.Name -eq 'Defterm Probe' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.ListItem' } | select -First 1
+$i.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep 2
+'- after picking it in Settings:'; reg query 'HKCU\Console\%%Startup'; Shot picked
+Try-It 'T8 ELEVATED program after picking the package in Settings'
 Remove-AppxPackage (Get-AppxPackage DeftermProbe).PackageFullName
 
 Say 'package: unsigned, -AllowUnsigned'

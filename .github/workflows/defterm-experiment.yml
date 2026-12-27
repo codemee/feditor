@@ -10,8 +10,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm]
-        part: [handoff, package]
+        include:
+          - { os: windows-2025, part: split }
+          - { os: windows-11-arm, part: split }
+          - { os: windows-2025, part: package }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
