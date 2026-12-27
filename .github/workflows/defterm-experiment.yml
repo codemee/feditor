@@ -15,5 +15,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: cargo build --release
+        working-directory: experiments/defterm
       - shell: powershell
         run: experiments/defterm/run.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: C:\defterm\*.png
