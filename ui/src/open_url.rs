@@ -30,6 +30,28 @@ pub fn take_urls(ctx: &egui::Context, mut open: impl FnMut(&str)) {
     });
 }
 
+/// 取走這個畫面裡要開的 `ssh:` 連結，由 FEditor 自己問過再連線：瀏覽器開不了這種連結。
+/// 格式不對的也取走（之後會說明原因），不交給瀏覽器。
+pub fn take_ssh_urls(ctx: &egui::Context) -> Vec<String> {
+    let mut urls = Vec::new();
+    ctx.output_mut(|o| {
+        o.commands.retain(|c| match c {
+            egui::OutputCommand::OpenUrl(u) if is_ssh(&u.url) => {
+                urls.push(u.url.trim().to_owned());
+                false
+            }
+            _ => true,
+        });
+    });
+    urls
+}
+
+fn is_ssh(url: &str) -> bool {
+    url.trim_start()
+        .get(..4)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("ssh:"))
+}
+
 /// 用 `ShellExecute` 開網址；回傳有沒有成功交給系統（大於 32 才算）。
 #[cfg(windows)]
 pub fn shell_open(url: &str) -> bool {

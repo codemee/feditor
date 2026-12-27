@@ -1125,11 +1125,10 @@ impl App {
 
     /// 連到 `ssh://` 網址的主機：開新終端機，從家目錄執行 `ssh`。在 shell 裡執行，不直接執行 `ssh`：
     /// 連不上時看得到原因（直接執行的話程式一結束分頁就關了），也用得到使用者在 shell 設定裡的環境變數。
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub(crate) fn connect_ssh(&mut self, target: &crate::ssh_url::Target) {
         let shell = self.settings.terminal_shell.clone();
         let line = terminal::shell_kind(&shell).command_line("ssh", &target.args(), None, false, "");
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = crate::agent_skill::home_dir();
         let mut pane = TerminalPane::new(home, self.free_terminal_number(), shell);
         pane.queue_input(&format!("{line}\r"));
         self.add_terminal_tab(pane);

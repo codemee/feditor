@@ -1,14 +1,13 @@
-//! `ssh://` 網址（macOS：FEditor 是預設終端機時，系統把點選的 `ssh://` 連結交過來，見 `macos_open.rs`）。
+//! `ssh://` 網址，有兩個來源：預覽裡點的連結（見 `open_url::take_ssh_urls`），以及 macOS 上 FEditor 是預設終端機時
+//! 系統交過來的連結（見 `macos_open.rs`）。
 //!
-//! 網址可能來自任何網頁，所以**當成惡意輸入處理**：
+//! 網址可能來自任何網頁或文件，所以**當成惡意輸入處理**：
 //! - 主機與使用者名稱只收下面列的字元，其餘整個網址都不接受（不嘗試「修正」）。shell 的特殊字元、空白、換行、
 //!   控制字元都進不來；這不只保護我們打進 shell 的那一行，使用者的 `~/.ssh/config` 有 `ProxyCommand %h`
 //!   這類設定時，ssh 自己也會把主機名稱交給 shell（CVE-2023-51385）。
 //! - 不能以 `-` 開頭，否則會被 ssh 當成選項（`-oProxyCommand=…` 可以執行任意程式）。
 //! - 只取使用者、主機、連接埠。密碼、路徑等其他部分不用，也不會傳給 ssh。
 //! - 連線之前一律先問（`App::ask_next_ssh`）。
-
-#![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 
 /// 要連線的對象，內容都已經檢查過。
 #[derive(Clone, Debug, PartialEq, Eq)]

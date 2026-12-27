@@ -439,7 +439,7 @@ enum Then {
     InstallExtension(Box<InstallJob>),
     /// 在 Finder 雙按的檔案：是＝在終端機執行，否＝開來編輯。
     RunFile(PathBuf),
-    /// 別的程式要求開啟的 `ssh://` 網址：使用者按了「連線」才連。
+    /// 在預覽裡點的、或別的程式要求開啟的 `ssh://` 網址：使用者按了「連線」才連。
     ConnectSsh(ssh_url::Target),
     /// 巨集（`App::macro_run`）的 `alert`／`confirm`。
     MacroDialog,
@@ -1548,7 +1548,7 @@ struct App {
     cli_paths: Vec<PathBuf>,
     /// 在 Finder 雙按、等著問使用者要不要執行的檔案。
     pending_runs: std::collections::VecDeque<PathBuf>,
-    /// 系統交過來、等著問使用者要不要連線的 `ssh://` 網址（還沒檢查過）。
+    /// 在預覽裡點的或系統交過來、等著問使用者要不要連線的 `ssh://` 網址（還沒檢查過）。
     pending_ssh: std::collections::VecDeque<String>,
     /// `feditor --open-terminal`、`feditor -e` 要開的終端機，下一個畫面開。
     pending_terminals: Vec<cli::RunArgs>,
@@ -3038,9 +3038,18 @@ impl App {
         self.modal = Some(Pending::new(spec, Then::RunFile(path)));
     }
 
-    /// 點了 `ssh://` 連結（FEditor 是預設終端機時）：問過才連線，一次問一個。網頁也能送來這種網址，
-    /// 所以和執行檔案不同，**一律要問**，不受「執行前先詢問」影響；格式不對的只說明，不連線。
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    /// 排進等著問的 `ssh://` 網址；同一個已經在等就不重複排。
+    fn queue_ssh(&mut self, urls: Vec<String>) {
+        for url in urls {
+            if !self.pending_ssh.contains(&url) {
+                self.pending_ssh.push_back(url);
+            }
+        }
+    }
+
+    /// 點了 `ssh://` 連結（在預覽裡，或 macOS 上 FEditor 是預設終端機時）：問過才連線，一次問一個。
+    /// 網頁也能送來這種網址，預覽的文件也不一定是自己寫的，所以和執行檔案不同，**一律要問**，
+    /// 不受「執行前先詢問」影響；格式不對的只說明，不連線。
     fn ask_next_ssh(&mut self) {
         if self.modal.is_some() {
             return;
@@ -3066,7 +3075,7 @@ impl App {
             message.push_str(&format!("\n{}", tf!("連接埠：{}", port)));
         }
         message.push_str("\n\n");
-        message.push_str(t("這是網頁或其他程式要求的連線，請確認是你認得的主機。"));
+        message.push_str(t("連結可能來自別人寫的文件、網頁或其他程式，請確認是你認得的主機。"));
         let spec = modal::Spec::new(t("要用 SSH 連線嗎？"), message)
             .button(t("連線(&N)"), modal::Answer::Yes)
             .button(t("取消(&C)"), modal::Answer::Cancel);
@@ -9058,20 +9067,14 @@ impl eframe::App for App {
         {
             let urls = macos_open::take_urls();
             if !urls.is_empty() {
-                for url in urls {
-                    if !self.pending_ssh.contains(&url) {
-                        self.pending_ssh.push_back(url);
-                    }
-                }
+                self.queue_ssh(urls);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
         #[cfg(target_os = "macos")]
-        {
-            self.ask_next_run();
-            self.ask_next_ssh();
-        }
+        self.ask_next_run();
+        self.ask_next_ssh();
         // Windows：系統交給預設終端機的主控台程式，各開一個分頁，並把視窗叫到前面（使用者剛啟動了它）
         #[cfg(windows)]
         if self.adopt_waiting_programs(&ctx) {
@@ -11663,6 +11666,88 @@ mod tests {
         assert!(typed.contains("ssh") && typed.contains("-p 2222 "), "{typed}");
         assert!(typed.contains("trusted.com@evil.example"), "{typed}");
         assert_eq!(typed.matches(['\r', '\n']).count(), 1, "只有結尾的 Enter：{typed}");
+    }
+
+    #[test]
+    fn clicking_an_ssh_link_in_the_preview_asks_instead_of_opening_the_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        // 滑鼠從上往下找到連結再點；回傳：交給瀏覽器的網址、點完之後的 App
+        let click = |text: &str| -> (Vec<String>, App) {
+            std::fs::write(&path, text).unwrap();
+            let mut app = App::new(None, Settings::default());
+            app.preview_plugins.clear();
+            app.open_path(&path);
+            app.toggle_preview();
+            let ctx = egui::Context::default();
+            let (mut time, mut opened) = (0.0, Vec::new());
+            let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+                time += 0.05;
+                let mut raw = egui::RawInput::default();
+                raw.screen_rect = Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100.0, 600.0),
+                ));
+                raw.time = Some(time);
+                raw.focused = true;
+                raw.events = events;
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        app.panes_ui(ui);
+                    });
+                });
+                output.textures_delta.clear();
+                for c in &output.platform_output.commands {
+                    if let egui::OutputCommand::OpenUrl(u) = c {
+                        opened.push(u.url.clone());
+                    }
+                }
+                output.platform_output.cursor_icon == egui::CursorIcon::PointingHand
+            };
+            // 預覽在背景轉換，所以多試幾輪
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let pos = 'found: loop {
+                assert!(std::time::Instant::now() < deadline, "預覽裡找不到連結");
+                for y in (20..200).step_by(6) {
+                    let pos = egui::pos2(620.0, y as f32);
+                    frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+                    if frame(&mut app, vec![]) {
+                        break 'found pos;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            };
+            for pressed in [true, false] {
+                let event = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(&mut app, vec![event]);
+            }
+            (opened, app)
+        };
+
+        let label = "LINK".repeat(12);
+        let (opened, mut app) = click(&format!("[{label}](ssh://me@example.com:2222)"));
+        assert!(opened.is_empty(), "不能交給瀏覽器：{opened:?}");
+        app.ask_next_ssh();
+        assert!(app.all_terminals_mut().is_empty(), "回答之前不能連線");
+        let asked = app.modal.take().expect("要先問");
+        assert!(asked.spec.message.contains("example.com"));
+        assert!(matches!(asked.then, Then::ConnectSsh(_)));
+
+        // 不合格的 ssh 連結也不交給瀏覽器，只說明
+        let (opened, mut app) = click(&format!("[{label}](ssh:example.com)"));
+        assert!(opened.is_empty(), "{opened:?}");
+        app.ask_next_ssh();
+        assert!(matches!(app.modal.take().expect("要說明").then, Then::Notice));
+
+        // 其他網址照舊
+        let (opened, app) = click(&format!("[{label}](https://example.com/)"));
+        assert_eq!(opened, ["https://example.com/"]);
+        assert!(app.pending_ssh.is_empty());
     }
 
     #[test]

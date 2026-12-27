@@ -531,6 +531,12 @@ impl App {
                     if let Some(p) = self.previews.get_mut(&id) {
                         p.sync = sync;
                     }
+                    // 點了 ssh:// 連結：不交給瀏覽器，下一個畫面問要不要連線（`App::ask_next_ssh`）
+                    let ssh = crate::open_url::take_ssh_urls(ui.ctx());
+                    if !ssh.is_empty() {
+                        self.queue_ssh(ssh);
+                        ui.ctx().request_repaint();
+                    }
                     // 點了指向本機檔案的連結：在編輯器開啟（其他連結已經交給瀏覽器了）
                     if let Some(url) = crate::preview_ui::take_clicked_link(ui.ctx()) {
                         if let crate::preview_ui::LinkTarget::File(path) = crate::preview_ui::classify_link(&url, base_dir.as_deref()) {

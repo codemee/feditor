@@ -229,7 +229,7 @@ A ` ```mermaid ` code block in Markdown is drawn as a **flowchart, sequence diag
 
 - **Math**: `$E = mc^2$` (inline, baseline aligned with the text beside it) and `$$…$$` (display, centered) in Markdown are drawn as typeset LaTeX formulas, also in headings, quotes and tables; the color and size follow the preview, and **Copy** / **Save** buttons appear over a formula: copy its LaTeX source, image or SVG, or save it as an SVG / PNG file. A mistake shows the source and the reason. See [Math preview](docs/math-preview.en.md).
 
-Links in the preview: URLs, e-mail addresses and the like go to the default browser; a link to a **local file** (a relative path is relative to the document's folder) opens in a new editor tab, or switches to it if it is already open. While the preview pane has input focus (click it), you can browse the Markdown preview with the keyboard:
+Links in the preview: URLs, e-mail addresses and the like go to the default browser; a link to a **local file** (a relative path is relative to the document's folder) opens in a new editor tab, or switches to it if it is already open; an `ssh://` link first shows the host, user and port, and runs `ssh` in a new terminal tab only after you press "Connect" (the `ssh` command must be installed). While the preview pane has input focus (click it), you can browse the Markdown preview with the keyboard:
 
 | Key | Action |
 |---|---|

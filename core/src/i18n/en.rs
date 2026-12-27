@@ -790,8 +790,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("使用者：{}", "User: {}"),
     ("連接埠：{}", "Port: {}"),
     (
-        "這是網頁或其他程式要求的連線，請確認是你認得的主機。",
-        "A web page or another program asked for this connection. Make sure you recognize the host.",
+        "連結可能來自別人寫的文件、網頁或其他程式，請確認是你認得的主機。",
+        "The link may come from a document someone else wrote, a web page or another program. Make sure you recognize the host.",
     ),
     ("連線(&N)", "Co&nnect"),
     ("無法開啟這個 ssh 網址", "Cannot open this ssh link"),
